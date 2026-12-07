@@ -23,7 +23,7 @@ from pyrogram import types
 from pyrogram.errors import BadRequest
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 
-from leechbot.utility.variables import BOT, MSG, BotTimes, Paths
+from leechbot.utility.variables import BOT, MSG, BotTimes, Messages, Paths
 
 logger = logging.getLogger(__name__)
 
@@ -768,6 +768,18 @@ async def status_bar(down_msg: str, speed: str, percentage: float, eta: str,
         pass
 
     elapsed = getTime((datetime.now() - BotTimes.start_time).total_seconds())
+
+    # Publish to the web console — every engine funnels progress through here,
+    # so one hook keeps the dashboard's live transfer panel truthful.
+    try:
+        import console_api
+        console_api.set_progress(
+            percent=float(percentage),
+            speed=speed, eta=eta, downloaded=done, total=left, engine=engine,
+            name=Messages.download_name or "",
+        )
+    except Exception:
+        pass
 
     text = uikit.progress_panel("", percentage, speed, eta, done, left, engine)
     text += f"\n<b>⏱️ Elapsed:</b> <code>{elapsed}</code>"

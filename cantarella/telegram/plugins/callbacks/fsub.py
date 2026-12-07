@@ -1,6 +1,6 @@
 from pyrogram import Client, filters
 from pyrogram.enums import ParseMode, ChatMemberStatus
-from pyrogram.types import InlineKeyboardMarkup, ChatMemberUpdated
+from pyrogram.types import InlineKeyboardMarkup, ChatMemberUpdated, LinkPreviewOptions
 from cantarella.button import Button as InlineKeyboardButton
 from config import *
 from cantarella.core.database import db
@@ -30,7 +30,7 @@ async def cb_fsub_mode(client: Client, callback_query):
     await callback_query.edit_message_text(
         "<b>⚡ ꜱᴇʟᴇᴄᴛ ᴀ ᴄʜᴀɴɴᴇʟ ᴛᴏ ᴛᴏɢɢʟᴇ ꜰᴏʀᴄᴇ-ꜱᴜʙ ᴍᴏᴅᴇ:</b>",
         reply_markup=InlineKeyboardMarkup(buttons),
-        disable_web_page_preview=True
+        link_preview_options=LinkPreviewOptions(is_disabled=True)
     )
 
 

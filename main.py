@@ -58,6 +58,10 @@ if _missing:
 import shared  # noqa: E402
 from shared import app  # noqa: E402
 
+# WZGram: transparently sleep through short FloodWaits instead of dropping the
+# update (configurable with FLOOD_SLEEP_THRESHOLD=0 to disable).
+shared.install_global_flood_wait_guard(config.FLOOD_SLEEP_THRESHOLD)
+
 import leechbot  # noqa: E402,F401  (client wiring + logging)
 import leechbot.aliases  # noqa: E402,F401  (alias pre-processor — first)
 import leechbot.commands  # noqa: E402,F401
@@ -112,29 +116,34 @@ async def handle_health(request):
 async def start_health_server():
     web_app = web.Application()
     web_app.router.add_get("/health", handle_health)
-    web_app.router.add_get("/", handle_health)   # Render HEAD / probes → 200
 
-    # Dashboard on the PRIMARY port — the only port Render exposes publicly.
-    # (The 8081 standalone server stays up for local debugging, but on
-    # Render only $PORT is reachable, so /dashboard must live here.)
-    html_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                             "public", "index.html")
-    if os.path.exists(html_path):
-        async def _serve_dashboard(request):
-            return web.FileResponse(html_path)
-        web_app.router.add_get("/dashboard", _serve_dashboard)
-        web_app.router.add_static("/static", os.path.dirname(html_path))
+    # Console (dashboard) + v1 API live on the PRIMARY port — the only port
+    # Render exposes publicly. console_api mounts:
+    #   /            → the console SPA (public/index.html)
+    #   /assets/*    → its stylesheet + script
+    #   /api/v1/*    → aggregated JSON (status / logs / cancel / probe …)
+    # The 8081 standalone server stays up for local debugging and mounts the
+    # same API, so either port works.
+    import console_api
+    console_api.register_routes(web_app)
+    # Mirror WARNING+ logs into the console activity feed (once, globally).
+    console_api.install_log_bridge()
+    web_app.router.add_get("/probe", handle_health)   # Render HEAD / probes → 200
+
     runner = web.AppRunner(web_app)
     await runner.setup()
     port = int(os.environ.get("PORT", "8080"))
     site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
     ext = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
-    logger.warning("🌐 Health: %s/health", ext or f"http://0.0.0.0:{port}")
-    if os.path.exists(html_path):
-        logger.warning("📊 Dashboard: %s/dashboard", ext or f"http://0.0.0.0:{port}")
+    base = ext or f"http://0.0.0.0:{port}"
+    logger.warning("🖥️  Console: %s/", base)
+    logger.warning("🌐 Health : %s/health", base)
+    logger.warning("🔌 API    : %s/api/v1/status", base)
+    if not console_api.auth_token():
+        logger.warning("🔓 Console is OPEN — set WEB_TOKEN to require a token")
     else:
-        logger.info("Health server listening on 0.0.0.0:%s", port)
+        logger.warning("🔐 Console is token-protected (WEB_TOKEN set)")
 
 
 # ---------------------------------------------------------------------------
@@ -286,7 +295,21 @@ async def run():
     import reliability
     reliability.start(app)
 
-    logger.info("🚀 AnimeDL v%s fully started", config.VERSION)
+    # Console: record the boot event so the dashboard activity feed starts
+    # with something meaningful instead of an empty list.
+    try:
+        import console_api
+        console_api.add_activity(f"Bot online — v{config.VERSION}", "ok")
+        console_api.add_activity("Keep-alive pinger + watchdog started", "info")
+        _public = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+        if _public:
+            console_api.add_activity(f"Console reachable at {_public}/", "acc")
+    except Exception:
+        pass
+
+    _fw = shared.framework_info()
+    logger.info("🚀 AnimeDL v%s fully started — %s %s",
+                config.VERSION, _fw["name"], _fw["version"])
     _lt, _lsrc = _log_target()
     if _lt is None:
         logger.warning("📣 No LOG_CHANNEL / DUMP_ID set — start/stop posts disabled")
@@ -324,6 +347,11 @@ async def run():
         pass
     _up = int((datetime.utcnow() - START_TIME).total_seconds()) // 60
     logger.warning("🛑 Stop signal received (uptime %dm) — draining…", _up)
+    try:
+        import console_api
+        console_api.add_activity(f"Shutdown requested — uptime {_up}m", "warn")
+    except Exception:
+        pass
     await _announce(
         f"<blockquote>🛑 <b>ʙᴏᴛ ꜱᴛᴏᴘᴘᴇᴅ</b> — ᴠ{config.VERSION}</blockquote>\n"
         f"<blockquote>⏱ ᴜᴘᴛɪᴍᴇ: {_up}ᴍ · ʀᴇꜱᴛᴀʀᴛɪɴɢ/ꜱʟᴇᴇᴘɪɴɢ…</blockquote>"

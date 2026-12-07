@@ -1,130 +1,429 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark" data-accent="violet">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AnimeDL — Dashboard</title>
-<style>
-  :root {
-    --bg: #0b0e14; --card: #131824; --line: #232b3d;
-    --text: #e8ecf4; --dim: #8b94a7; --acc: #7c5cff; --ok: #2fd07f; --warn: #ffb02e; --bad: #ff5470;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    background: var(--bg); color: var(--text);
-    font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
-    min-height: 100vh; padding: 24px;
-  }
-  .wrap { max-width: 980px; margin: 0 auto; }
-  header {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 18px 22px; border-radius: 16px; margin-bottom: 18px;
-    background: linear-gradient(120deg, #1a1440, #231a5e 45%, #0e2a4a);
-    border: 1px solid var(--line);
-  }
-  h1 { font-size: 20px; letter-spacing: .3px; }
-  h1 span { color: var(--acc); }
-  .ver { color: var(--dim); font-size: 13px; margin-top: 4px; }
-  .pill {
-    font-size: 12px; padding: 6px 12px; border-radius: 999px; font-weight: 600;
-    background: rgba(47,208,127,.12); color: var(--ok); border: 1px solid rgba(47,208,127,.35);
-  }
-  .pill.bad { background: rgba(255,84,112,.12); color: var(--bad); border-color: rgba(255,84,112,.35); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
-  .card {
-    background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px;
-  }
-  .card h2 {
-    font-size: 11px; text-transform: uppercase; letter-spacing: 1.4px;
-    color: var(--dim); margin-bottom: 12px;
-  }
-  .kv { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; font-size: 14px; }
-  .kv b { color: var(--dim); font-weight: 500; }
-  .kv span { font-family: ui-monospace, Menlo, monospace; text-align: right; }
-  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
-  footer { margin-top: 18px; text-align: center; color: var(--dim); font-size: 12px; }
-  a { color: var(--acc); text-decoration: none; }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#08090f">
+<title>AnimeDL — Console</title>
+<meta name="description" content="Live operations console for the AnimeDL Telegram bot: transfers, queue, system vitals, sources and logs.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop stop-color='%237c5cff'/%3E%3Cstop offset='1' stop-color='%2322d3ee'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M16 7l2.6 5.6 6.1.8-4.5 4.3 1.2 6L16 20.8 10.6 23.7l1.2-6L7.3 13.4l6.1-.8z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <div>
-      <h1>🌸 AnimeDL <span>Dashboard</span></h1>
-      <div class="ver" id="ver">connecting…</div>
-    </div>
-    <div class="pill" id="status">…</div>
-  </header>
 
-  <div class="grid">
-    <div class="card">
-      <h2>💓 Keep-alive (anti-spin-down)</h2>
-      <div class="kv"><b>Pings</b><span id="ka-pings">–</span></div>
-      <div class="kv"><b>Failed</b><span id="ka-failed">–</span></div>
-      <div class="kv"><b>Last OK</b><span id="ka-last">–</span></div>
-      <div class="kv"><b>External URL</b><span id="ka-ext">–</span></div>
-      <div class="kv"><b>Last error</b><span id="ka-err">–</span></div>
-    </div>
-    <div class="card">
-      <h2>🐕 Watchdog</h2>
-      <div class="kv"><b>Checks</b><span id="wd-checks">–</span></div>
-      <div class="kv"><b>Memory</b><span id="wd-mem">–</span></div>
-      <div class="kv"><b>Disk free</b><span id="wd-disk">–</span></div>
-      <div class="kv"><b>Restarts</b><span id="wd-restarts">–</span></div>
-      <div class="kv"><b>Heartbeat</b><span id="wd-hb">–</span></div>
-    </div>
-    <div class="card">
-      <h2>⚙️ Runtime</h2>
-      <div class="kv"><b>Uptime</b><span id="rt-up">–</span></div>
-      <div class="kv"><b>Leech task</b><span id="rt-leech">–</span></div>
-      <div class="kv"><b>Queue</b><span id="rt-queue">–</span></div>
-      <div class="kv"><b>Health JSON</b><span><a href="/health">/health</a></span></div>
-    </div>
-  </div>
+<!-- ─────────────────────────── icons ─────────────────────────── -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-star" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.6l2.9 6.1 6.7.9-4.9 4.7 1.2 6.6L12 17.7 6.1 20.9l1.2-6.6L2.4 9.6l6.7-.9z"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="17" r="3"/></symbol>
+  <symbol id="i-pulse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l2.5-7 4 14 2.5-7h7"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></symbol>
+  <symbol id="i-term" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7.5 9.5l2.5 2.5-2.5 2.5M13 15h4"/></symbol>
+  <symbol id="i-scroll" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h11a2 2 0 012 2v13a3 3 0 01-3 3H6a3 3 0 01-3-3V6a3 3 0 013-3z"/><path d="M8 8h7M8 12h7M8 16h4"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 5v6h-6"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 019.5 4a8.5 8.5 0 1010.5 10.5z"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="3"/><rect x="10" y="10" width="4" height="4" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol>
+  <symbol id="i-mem" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="7" width="19" height="10" rx="2"/><path d="M6 11v2M10 11v2M14 11v2M18 11v2"/></symbol>
+  <symbol id="i-disk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+  <symbol id="i-dl" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V9"/><path d="M7 13l5-5 5 5"/><path d="M4 4h16"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5.5l3.5 2"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4.5 13.5H11L10 22l8.5-11.5H12z"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7.5-4.6-7.5-9.4A4.6 4.6 0 0112 7.5a4.6 4.6 0 017.5 3.1C19.5 15.4 12 20 12 20z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4.5-3 7.6-7 9-4-1.4-7-4.5-7-9V6z"/><path d="M9 12.2l2.1 2.1L15.4 10"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5l5 5 10-11"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17.2v.1"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.6v.1"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5M15 3v5"/><path d="M6.5 8h11v3a5.5 5.5 0 01-11 0z"/><path d="M12 16.5V21"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></symbol>
+  <symbol id="i-fork" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.4"/><circle cx="18" cy="5" r="2.4"/><circle cx="12" cy="19" r="2.4"/><path d="M6 7.4v2.1a3 3 0 003 3h6a3 3 0 003-3V7.4M12 12.5v4.1"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="4"/><path d="M11 11l9 9M17 17l2-2M14 14l2-2"/></symbol>
+</defs></svg>
 
-  <footer>auto-refreshes every 10s · same origin as the bot service</footer>
+<!-- ─────────────────────────── auth gate ─────────────────────────── -->
+<div class="gate" id="gate" hidden>
+  <form class="gate-card" id="gateForm" autocomplete="off">
+    <div class="brand-mark"><svg><use href="#i-star"/></svg></div>
+    <h2>Console locked</h2>
+    <p>This dashboard is protected by <code>WEB_TOKEN</code>. Paste the token printed in the bot logs to continue.</p>
+    <div class="gate-form">
+      <input type="password" id="gateInput" placeholder="Dashboard token" aria-label="Dashboard token" required>
+      <button class="btn primary" type="submit">Unlock</button>
+    </div>
+    <div class="gate-err" id="gateErr" role="alert"></div>
+  </form>
 </div>
 
-<script>
-const $ = (id) => document.getElementById(id);
-const fmtUp = (s) => {
-  if (s == null) return "–";
-  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
-  return (d ? d + "d " : "") + (h ? h + "h " : "") + m + "m";
-};
-async function refresh() {
-  try {
-    const r = await fetch("/health", { cache: "no-store" });
-    const j = await r.json();
-    $("ver").textContent = "v" + (j.version || "?") + " · uptime " + fmtUp(j.uptime_s);
-    const st = $("status");
-    st.textContent = j.status === "ok" ? "● healthy" : "● " + (j.status || "?");
-    st.className = "pill" + (j.status === "ok" ? "" : " bad");
-    const ka = j.keepalive || {};
-    $("ka-pings").textContent = ka.total_pings ?? "–";
-    $("ka-failed").textContent = ka.failed_pings ?? "–";
-    $("ka-failed").className = ka.failed_pings ? "warn" : "ok";
-    $("ka-last").textContent = ka.last_ok_ago_s != null ? ka.last_ok_ago_s + "s ago" : "pending";
-    $("ka-ext").textContent = ka.external_url || "NOT SET ⚠";
-    $("ka-ext").className = ka.external_url ? "ok" : "bad";
-    $("ka-err").textContent = ka.last_error || "none";
-    $("ka-err").className = ka.last_error ? "warn" : "";
-    const wd = j.watchdog || {};
-    $("wd-checks").textContent = wd.checks ?? "–";
-    $("wd-mem").textContent = wd.mem_rss_mb != null ? wd.mem_rss_mb + " MB" : "–";
-    $("wd-disk").textContent = wd.disk_free_mb != null ? wd.disk_free_mb + " MB" : "–";
-    $("wd-restarts").textContent = wd.restarts ?? "–";
-    $("wd-hb").textContent = wd.heartbeat_age_s != null ? wd.heartbeat_age_s + "s ago" : "–";
-    $("rt-up").textContent = fmtUp(j.uptime_s);
-    $("rt-leech").textContent = j.leech_task_active ? "active" : "idle";
-    $("rt-queue").textContent = j.queue_size ?? "–";
-  } catch (e) {
-    $("status").textContent = "● offline";
-    $("status").className = "pill bad";
-  }
-}
-refresh();
-setInterval(refresh, 10000);
-</script>
+<!-- ─────────────────────────── shell ─────────────────────────── -->
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark"><svg><use href="#i-star"/></svg></div>
+      <div class="brand-text">
+        <div class="brand-name">AnimeDL <span>Console</span></div>
+        <div class="brand-sub" id="brandVersion">v—</div>
+      </div>
+    </div>
+
+    <div class="nav-label">Monitor</div>
+    <nav class="nav" aria-label="Main">
+      <a class="nav-item" href="#/overview" data-view="overview">
+        <svg><use href="#i-grid"/></svg><span>Overview</span>
+      </a>
+      <a class="nav-item" href="#/queue" data-view="queue">
+        <svg><use href="#i-queue"/></svg><span>Queue</span>
+        <em class="nav-badge" id="navQueueBadge" hidden>0</em>
+      </a>
+      <a class="nav-item" href="#/activity" data-view="activity">
+        <svg><use href="#i-scroll"/></svg><span>Activity</span>
+      </a>
+      <a class="nav-item" href="#/system" data-view="system">
+        <svg><use href="#i-pulse"/></svg><span>System</span>
+      </a>
+    </nav>
+
+    <div class="nav-label">Engine</div>
+    <nav class="nav" aria-label="Engine">
+      <a class="nav-item" href="#/sources" data-view="sources">
+        <svg><use href="#i-layers"/></svg><span>Sources</span>
+      </a>
+      <a class="nav-item" href="#/commands" data-view="commands">
+        <svg><use href="#i-term"/></svg><span>Commands</span>
+      </a>
+      <a class="nav-item" href="#/logs" data-view="logs">
+        <svg><use href="#i-clip"/></svg><span>Logs</span>
+      </a>
+      <a class="nav-item" href="#/settings" data-view="settings">
+        <svg><use href="#i-sliders"/></svg><span>Settings</span>
+      </a>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="sidebar-note" id="sidebarNote">
+        <b>Tip</b> — press <code>⌘K</code> to jump anywhere.
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <div class="page-title" id="pageTitle">Overview</div>
+        <div class="page-sub" id="pageSub">Live bot operations</div>
+      </div>
+      <div class="topbar-spacer"></div>
+
+      <button class="searchbtn" id="paletteOpen" aria-label="Search console">
+        <svg><use href="#i-search"/></svg><span>Search or jump…</span><kbd>⌘K</kbd>
+      </button>
+
+      <div class="live" id="livePill" data-state="offline" title="Connection status">
+        <i class="dot"></i><span id="liveText">connecting</span>
+      </div>
+
+      <button class="iconbtn" id="btnTheme" title="Toggle theme" aria-label="Toggle theme">
+        <svg><use href="#i-moon"/></svg>
+      </button>
+      <button class="iconbtn" id="btnRefresh" title="Refresh now" aria-label="Refresh now">
+        <svg><use href="#i-refresh"/></svg>
+      </button>
+    </header>
+
+    <div class="content">
+
+      <!-- ══════════════ OVERVIEW ══════════════ -->
+      <section class="view" id="view-overview">
+        <div class="hero">
+          <div>
+            <h2 id="heroTitle">Good evening 👋</h2>
+            <p id="heroSub">Everything is running smoothly. Transfers, queue and reliability are all live below.</p>
+            <div class="hero-badges" id="heroBadges"></div>
+          </div>
+          <div class="hero-side">
+            <div class="gauge" style="width:112px;height:112px" id="heroGauge"></div>
+          </div>
+        </div>
+
+        <div class="grid cols-4" id="kpis"></div>
+
+        <div class="grid cols-3">
+          <article class="card span-2" id="taskCard">
+            <div class="card-head">
+              <div class="card-title"><svg><use href="#i-dl"/></svg> Active transfer</div>
+              <div class="card-actions">
+                <button class="btn sm danger" id="btnCancel" hidden>
+                  <svg><use href="#i-x"/></svg> Cancel task
+                </button>
+              </div>
+            </div>
+            <div id="taskBody"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div class="card-title"><svg><use href="#i-heart"/></svg> Vitals</div>
+            </div>
+            <div class="vitals" id="vitals"></div>
+            <div class="card-hint" id="vitalsHint">Sampled every few seconds from the bot process.</div>
+          </article>
+        </div>
+
+        <div class="grid cols-2">
+          <article class="card">
+            <div class="card-head">
+              <div class="card-title"><svg><use href="#i-clock"/></svg> Recent activity</div>
+              <div class="card-actions">
+                <button class="btn sm ghost" data-nav="activity">View all</button>
+              </div>
+            </div>
+            <div class="feed" id="feedPreview"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <div class="card-title"><svg><use href="#i-queue"/></svg> Up next</div>
+              <div class="card-actions">
+                <span class="chip" id="queueChip">0 queued</span>
+                <button class="btn sm ghost" data-nav="queue">Open</button>
+              </div>
+            </div>
+            <div class="list" id="queuePreview"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ══════════════ QUEUE ══════════════ -->
+      <section class="view" id="view-queue" hidden>
+        <div class="grid cols-3">
+          <article class="card"><div class="kpi"><div class="kpi-label">Pending</div>
+            <div class="kpi-value" id="qPending">0</div></div></article>
+          <article class="card"><div class="kpi"><div class="kpi-label">Running now</div>
+            <div class="kpi-value" id="qCurrent">idle</div></div></article>
+          <article class="card"><div class="kpi"><div class="kpi-label">Files delivered</div>
+            <div class="kpi-value" id="qFiles">0</div></div></article>
+        </div>
+
+        <article class="card">
+          <div class="card-head">
+            <div class="card-title"><svg><use href="#i-queue"/></svg> Download queue</div>
+            <div class="card-actions">
+              <button class="btn sm" id="btnQueueRefresh"><svg><use href="#i-refresh"/></svg> Refresh</button>
+              <button class="btn sm danger" id="btnQueueClear">Clear queue</button>
+            </div>
+          </div>
+          <div class="list" id="queueList"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <div class="card-title"><svg><use href="#i-up"/></svg> Files sent this session</div>
+          </div>
+          <div class="list" id="sentList"></div>
+        </article>
+      </section>
+
+      <!-- ══════════════ ACTIVITY ══════════════ -->
+      <section class="view" id="view-activity" hidden>
+        <article class="card">
+          <div class="card-head">
+            <div class="card-title"><svg><use href="#i-scroll"/></svg> Event stream</div>
+            <div class="card-actions">
+              <div class="segmented" id="feedFilter">
+                <button data-filter="all" aria-pressed="true">All</button>
+                <button data-filter="ok" aria-pressed="false">Success</button>
+                <button data-filter="warn" aria-pressed="false">Warnings</button>
+                <button data-filter="bad" aria-pressed="false">Errors</button>
+              </div>
+            </div>
+          </div>
+          <div class="feed" id="feedFull" style="max-height:none"></div>
+        </article>
+      </section>
+
+      <!-- ══════════════ SYSTEM ══════════════ -->
+      <section class="view" id="view-system" hidden>
+        <div class="grid cols-3">
+          <article class="card"><div class="card-head"><div class="card-title"><svg><use href="#i-cpu"/></svg> CPU</div></div>
+            <div class="vital" id="sysCpu"></div><div class="kpi-foot"><span class="kpi-delta" id="sysCpuNote"></span></div>
+          </article>
+          <article class="card"><div class="card-head"><div class="card-title"><svg><use href="#i-mem"/></svg> Memory</div></div>
+            <div class="vital" id="sysRam"></div><div class="kpi-foot"><span class="kpi-delta" id="sysRamNote"></span></div>
+          </article>
+          <article class="card"><div class="card-head"><div class="card-title"><svg><use href="#i-disk"/></svg> Disk</div></div>
+            <div class="vital" id="sysDisk"></div><div class="kpi-foot"><span class="kpi-delta" id="sysDiskNote"></span></div>
+          </article>
+        </div>
+
+        <div class="grid cols-2">
+          <article class="card">
+            <div class="card-head"><div class="card-title"><svg><use href="#i-heart"/></svg> Keep-alive</div>
+              <div class="card-actions"><span class="chip" id="kaChip">—</span></div></div>
+            <div class="kv" id="kaBody"></div>
+          </article>
+          <article class="card">
+            <div class="card-head"><div class="card-title"><svg><use href="#i-shield"/></svg> Watchdog</div>
+              <div class="card-actions"><span class="chip" id="wdChip">—</span></div></div>
+            <div class="kv" id="wdBody"></div>
+          </article>
+        </div>
+
+        <div class="grid cols-2">
+          <article class="card">
+            <div class="card-head"><div class="card-title"><svg><use href="#i-bolt"/></svg> Runtime</div></div>
+            <div class="kv" id="rtBody"></div>
+          </article>
+          <article class="card">
+            <div class="card-head"><div class="card-title"><svg><use href="#i-fork"/></svg> Framework</div>
+              <div class="card-actions"><span class="chip acc" id="fwChip">—</span></div></div>
+            <div class="kv" id="fwBody"></div>
+          </article>
+          <article class="card">
+            <div class="card-head"><div class="card-title"><svg><use href="#i-up"/></svg> Throughput</div></div>
+            <div class="kv" id="tpBody"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ══════════════ SOURCES ══════════════ -->
+      <section class="view" id="view-sources" hidden>
+        <article class="card">
+          <div class="card-head">
+            <div class="card-title"><svg><use href="#i-layers"/></svg> Anime sources</div>
+            <div class="card-actions"><button class="btn sm" id="btnSourcePing"><svg><use href="#i-plug"/></svg> Test now</button></div>
+          </div>
+          <div class="list" id="sourceList"></div>
+          <div class="card-hint">Each source is probed with a real search. A tripped circuit breaker is retried automatically every 15&nbsp;minutes.</div>
+        </article>
+
+        <div class="grid cols-2">
+          <article class="card">
+            <div class="card-head"><div class="card-title"><svg><use href="#i-star"/></svg> Engines</div></div>
+            <div class="list" id="engineList"></div>
+          </article>
+          <article class="card">
+            <div class="card-head"><div class="card-title"><svg><use href="#i-key"/></svg> Configuration</div></div>
+            <div class="kv" id="configBody"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ══════════════ COMMANDS ══════════════ -->
+      <section class="view" id="view-commands" hidden>
+        <article class="card" style="padding-bottom:6px">
+          <div class="card-head" style="margin-bottom:6px">
+            <div class="card-title"><svg><use href="#i-term"/></svg> Command reference</div>
+            <div class="card-actions">
+              <input type="text" id="cmdSearch" placeholder="Filter commands…" aria-label="Filter commands" style="width:220px">
+            </div>
+          </div>
+          <div id="cmdGroups"></div>
+        </article>
+      </section>
+
+      <!-- ══════════════ LOGS ══════════════ -->
+      <section class="view" id="view-logs" hidden>
+        <article class="card">
+          <div class="card-head">
+            <div class="card-title"><svg><use href="#i-clip"/></svg> Bot log</div>
+            <div class="card-actions">
+              <div class="segmented" id="logLevel">
+                <button data-level="all" aria-pressed="true">All</button>
+                <button data-level="info" aria-pressed="false">Info</button>
+                <button data-level="warning" aria-pressed="false">Warn</button>
+                <button data-level="error" aria-pressed="false">Error</button>
+              </div>
+              <button class="btn sm" id="btnLogRefresh"><svg><use href="#i-refresh"/></svg> Refresh</button>
+            </div>
+          </div>
+          <div class="list" id="logList" style="font-family:var(--mono);font-size:12px"></div>
+          <div class="card-hint" id="logHint">Tail of <code>leechbot.log</code> — newest first.</div>
+        </article>
+      </section>
+
+      <!-- ══════════════ SETTINGS ══════════════ -->
+      <section class="view" id="view-settings" hidden>
+        <div class="grid cols-2">
+          <article class="card">
+            <div class="card-head"><div class="card-title"><svg><use href="#i-sun"/></svg> Appearance</div></div>
+            <div class="setting">
+              <div class="setting-body">
+                <div class="setting-name">Theme</div>
+                <div class="setting-desc">Follow the system or pin a theme.</div>
+              </div>
+              <div class="segmented" id="themeSel">
+                <button data-theme="auto" aria-pressed="true">Auto</button>
+                <button data-theme="dark" aria-pressed="false">Dark</button>
+                <button data-theme="light" aria-pressed="false">Light</button>
+              </div>
+            </div>
+            <div class="setting">
+              <div class="setting-body">
+                <div class="setting-name">Accent</div>
+                <div class="setting-desc">Personalises highlights across the console.</div>
+              </div>
+              <div class="swatches" id="accentSel"></div>
+            </div>
+            <div class="setting">
+              <div class="setting-body">
+                <div class="setting-name">Live updates</div>
+                <div class="setting-desc">Stream state over WebSocket when available, fall back to polling.</div>
+              </div>
+              <button class="switch" id="toggleLive" role="switch" aria-checked="true" aria-label="Live updates"></button>
+            </div>
+            <div class="setting">
+              <div class="setting-body">
+                <div class="setting-name">Connection</div>
+                <div class="setting-desc" id="connDesc">—</div>
+              </div>
+              <button class="btn sm" id="btnReconnect">Reconnect</button>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head"><div class="card-title"><svg><use href="#i-sliders"/></svg> Bot settings</div>
+              <div class="card-actions"><span class="chip" id="settingsChip">read-only</span></div>
+            </div>
+            <div class="kv" id="botSettings"></div>
+            <div class="card-hint">Change these inside Telegram: /settings · /format · /autorename · /speed</div>
+          </article>
+        </div>
+
+        <article class="card">
+          <div class="card-head"><div class="card-title"><svg><use href="#i-shield"/></svg> Session</div></div>
+          <div class="kv" id="sessionBody"></div>
+        </article>
+      </section>
+
+      <footer class="foot">
+        <span id="footVersion">AnimeDL</span><span class="sep">·</span>
+        <span>Console</span><span class="sep">·</span>
+        <a href="/health" target="_blank" rel="noopener">/health</a><span class="sep">·</span>
+        <a href="/api/v1/status" target="_blank" rel="noopener">API</a><span class="sep">·</span>
+        <span id="footConn">–</span>
+      </footer>
+    </div>
+  </main>
+</div>
+
+<!-- ─────────────────────────── command palette ─────────────────────────── -->
+<div class="overlay" id="palette" hidden>
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="palette-input">
+      <svg><use href="#i-search"/></svg>
+      <input type="text" id="paletteInput" placeholder="Jump to a page, action or command…" aria-label="Search" autocomplete="off">
+      <kbd>esc</kbd>
+    </div>
+    <div class="palette-list" id="paletteList"></div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="app.js" defer></script>
 </body>
 </html>

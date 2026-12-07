@@ -214,6 +214,13 @@ async def handle_start(client: Client, message):
         InlineKeyboardButton("Hᴇʟᴘ •", callback_data="help")
     ])
 
+    # Public web console link (only when the deployment exposes one)
+    _web = (_os.getenv("WEB_URL") or _os.getenv("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+    if _web:
+        if not _web.startswith(("http://", "https://")):
+            _web = "https://" + _web
+        buttons.append([InlineKeyboardButton("📊 ᴡᴇʙ ᴄᴏɴsᴏʟᴇ", url=_web)])
+
     inline_buttons = InlineKeyboardMarkup(buttons)
 
     try:

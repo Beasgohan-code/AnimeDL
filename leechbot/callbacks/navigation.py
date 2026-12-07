@@ -38,7 +38,7 @@ ABOUT_TEXT = """<b>ℹ️ About AnimeDL</b>
 
 <b>📊 Stats:</b>
 • Supports <b>2000+</b> download sources
-• <b>Kurigram</b> (Pyrogram fork) + asyncio
+• <b>{framework}</b> (high-performance Pyrogram fork) + asyncio
 
 <b>🛠 Features:</b>
 • Telegram, Google Drive, direct-URL, YouTube, galleries
@@ -55,9 +55,17 @@ async def _handle_about(client, callback_query):
     """Show the About card with random photo."""
     import config
 
+    try:
+        import shared
+        _fw = shared.framework_info()
+        framework = f"{_fw['name']} {_fw['version']}"
+    except Exception:
+        framework = "WZGram"
+
     text = ABOUT_TEXT.format(
         version=config.VERSION,
         build_date=config.BUILD_DATE,
+        framework=framework,
     )
 
     keyboard = InlineKeyboardMarkup([

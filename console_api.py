@@ -1,0 +1,943 @@
+# ============================================================================
+#  AnimeDL — Dashboard API (v1)
+# ============================================================================
+#  One aggregated, JSON-only view of the running bot for the web console
+#  (public/index.html). Both HTTP servers mount it:
+#
+#    • main.py health server  → /api/v1/*  (primary port; what Render exposes)
+#    • leechbot/web/server.py → /api/v1/*  (WEB_PORT, legacy dashboard)
+#
+#  Everything here is defensive: a dashboard probe must never 500 because a
+#  scraper module, psutil or Mongo is unavailable. Every collector returns a
+#  sane default instead of raising.
+#
+#  Auth: when config.WEB_TOKEN is set, every endpoint except /api/v1/ping
+#  requires `Authorization: Bearer <token>` or `?token=<token>`. The console
+#  accepts `?token=` once, stores it, and sends the header afterwards.
+# ============================================================================
+
+from __future__ import annotations
+
+import logging
+import os
+import platform
+import re
+import socket
+import sys
+import time
+from collections import deque
+from datetime import datetime, timezone
+from pathlib import Path
+
+from aiohttp import web
+
+import config
+
+logger = logging.getLogger(__name__)
+
+# Repository root (this file lives at the repo root). NOTE: config.BASE_DIR is
+# the *data* directory (/tmp/animedl, /content/... on Colab) — never use it to
+# locate shipped assets like public/ or binary/.
+REPO_ROOT = Path(__file__).resolve().parent
+
+# ── module state ────────────────────────────────────────────────────────────
+_auth_token: str = config.WEB_TOKEN or ""
+_started_monotonic = time.monotonic()
+_started_at = datetime.now(timezone.utc)
+_activity: deque = deque(maxlen=220)        # newest-first event ring buffer
+_source_cache: dict = {"at": 0.0, "items": []}
+_progress: dict = {}          # live transfer progress pushed by the engines
+_log_cache: dict = {"at": 0.0, "path": None, "size": 0, "lines": []}
+
+SOURCE_LABELS = {
+    "hianime": ("Hianime", "hianime.at"),
+    "allanime": ("AllAnime", "api.allanime.day"),
+    "gogo": ("GogoAnime", "anitaku"),
+    "animepahe": ("AnimePahe", "animepahe"),
+    "animegg": ("AnimeGG", "animegg.org"),
+    "tokyoinsider": ("TokyoInsider", "tokyoinsider.com"),
+    "zangetsu": ("Zangetsu", "zangetsu"),
+    "aniworld": ("AniWorld", "aniworld.to"),
+    "animeworldind": ("AnimeWorld India", "animeworld"),
+    "aniwatch": ("AniWatch", "aniwatchtv"),
+    "animetsu": ("Animetsu", "animetsu"),
+    "anikoto": ("Anikoto", "anikototv.to"),
+    "animesalt": ("AnimeSalt", "animesalt.to"),
+    "consumet": ("Consumet API", "self-hosted"),
+    "aniwatchapi": ("Aniwatch API", "self-hosted"),
+}
+
+
+# ---------------------------------------------------------------------------
+# Activity ring buffer
+# ---------------------------------------------------------------------------
+_LEVEL_WORDS = {
+    "error": ("error", "failed", "failure", "exception", "traceback", "fatal",
+              "❌", "⛔", "🛑"),
+    "warn": ("warning", "warn", "retry", "timeout", "degraded", "⚠", "🐌", "💽"),
+}
+
+
+def add_activity(text: str, level: str = "info") -> None:
+    """Record a console event (newest first). Safe to call from anywhere."""
+    try:
+        clean = re.sub(r"\x1b\[[0-9;]*m", "", str(text)).strip()
+        if not clean:
+            return
+        _activity.appendleft({
+            "text": clean[:400],
+            "level": level if level in ("ok", "warn", "bad", "info", "acc") else "info",
+            "ts": int(time.time()),
+        })
+    except Exception:  # pragma: no cover - never break a caller over telemetry
+        pass
+
+
+def set_progress(*, percent=None, speed="", eta="", downloaded="", total="",
+                 engine="", name="") -> None:
+    """Publish live transfer progress (called from every progress funnel)."""
+    try:
+        _progress.clear()
+        _progress.update(
+            at=time.monotonic(), percent=percent, speed=speed, eta=eta,
+            downloaded=downloaded, total=total, engine=engine, name=name,
+        )
+    except Exception:
+        pass
+
+
+def clear_progress() -> None:
+    try:
+        _progress.clear()
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Log → activity bridge
+# ---------------------------------------------------------------------------
+class ActivityLogHandler(logging.Handler):
+    """Mirror WARNING+ log records into the console activity feed.
+
+    This is the cheapest way to make the console genuinely useful: every
+    engine in the repo already logs through ``logging``, so one handler keeps
+    the feed populated (circuit breakers, retries, watchdog actions …) without
+    touching 200 files. Identical messages are throttled to one per 60s and
+    noisy access logs are ignored.
+    """
+
+    SKIP = ("aiohttp.access", "pyrogram", "asyncio", "urllib3", "httpx")
+
+    def __init__(self, level: int = logging.WARNING) -> None:
+        super().__init__(level=level)
+        self._seen: dict = {}
+
+    def emit(self, record: logging.LogRecord) -> None:  # noqa: D401
+        try:
+            if any(record.name.startswith(prefix) for prefix in self.SKIP):
+                return
+            message = record.getMessage()
+            if not message:
+                return
+            low = message.lower()
+            if "traceback" in low or "task was destroyed" in low:
+                return
+            key = message[:120]
+            now = time.monotonic()
+            if now - self._seen.get(key, 0) < 60:
+                return
+            self._seen[key] = now
+            if len(self._seen) > 400:
+                self._seen.clear()
+            level = "bad" if record.levelno >= logging.ERROR else "warn"
+            add_activity(message, level)
+        except Exception:
+            pass
+
+
+def install_log_bridge(root: logging.Logger | None = None) -> None:
+    """Attach the activity bridge exactly once to the root logger."""
+    root = root or logging.getLogger()
+    for handler in root.handlers:
+        if isinstance(handler, ActivityLogHandler):
+            return
+    root.addHandler(ActivityLogHandler())
+
+
+def classify(text: str) -> str:
+    low = (text or "").lower()
+    for level, words in _LEVEL_WORDS.items():
+        if any(w in low for w in words):
+            return "bad" if level == "error" else "warn"
+    return "info"
+
+
+# ---------------------------------------------------------------------------
+# Small collectors (each fully guarded)
+# ---------------------------------------------------------------------------
+def _safe_import(name):
+    try:
+        return __import__(name, fromlist=["*"])
+    except Exception:
+        return None
+
+
+def _leech():
+    """The leech engine's mutable state classes, or None when not loaded."""
+    try:
+        from leechbot.utility import variables as v
+        return v
+    except Exception:
+        return None
+
+
+def _system() -> dict:
+    out = {
+        "cpu": 0, "cpu_cores": os.cpu_count() or 0, "load": None,
+        "ram_used": 0, "ram_total": 0, "ram_percent": 0,
+        "disk_used": 0, "disk_total": 0, "disk_free": 0, "disk_percent": 0,
+        "process_rss": 0, "python": platform.python_version(), "pid": os.getpid(),
+    }
+    try:
+        import psutil
+        ps = psutil
+    except Exception:
+        ps = None
+
+    if ps is not None:
+        try:
+            out["cpu"] = round(ps.cpu_percent(interval=None), 1)
+        except Exception:
+            pass
+        try:
+            out["cpu_cores"] = ps.cpu_count(logical=True) or out["cpu_cores"]
+        except Exception:
+            pass
+        try:
+            out["load"] = round(os.getloadavg()[0], 2)
+        except Exception:
+            pass
+        try:
+            mem = ps.virtual_memory()
+            out.update(
+                ram_used=mem.used, ram_total=mem.total,
+                ram_percent=round(mem.percent, 1),
+            )
+        except Exception:
+            pass
+        try:
+            disk = ps.disk_usage(str(config.WORK_PATH if Path(str(config.WORK_PATH)).exists() else "/"))
+            out.update(
+                disk_used=disk.used, disk_total=disk.total,
+                disk_free=disk.free, disk_percent=round(disk.percent, 1),
+            )
+        except Exception:
+            pass
+        try:
+            out["process_rss"] = ps.Process(os.getpid()).memory_info().rss
+        except Exception:
+            pass
+    else:
+        # crude fallback: /proc/meminfo + os.statvfs
+        try:
+            with open("/proc/meminfo") as fh:
+                info = {k: int(v.split()[0]) * 1024 for k, v in
+                        (line.split(":", 1) for line in fh if ":" in line)}
+            total, avail = info.get("MemTotal", 0), info.get("MemAvailable", 0)
+            out.update(ram_total=total, ram_used=max(0, total - avail),
+                       ram_percent=round(100 * (total - avail) / total, 1) if total else 0)
+        except Exception:
+            pass
+        try:
+            st = os.statvfs("/")
+            total, free = st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
+            out.update(disk_total=total, disk_free=free, disk_used=total - free,
+                       disk_percent=round(100 * (total - free) / total, 1) if total else 0)
+        except Exception:
+            pass
+
+    return out
+
+
+def _task() -> dict:
+    """Current transfer, shaped for the console's task panel."""
+    task = {
+        "active": False, "mode": "leech", "type": "normal", "engine": "idle",
+        "name": "", "percent": None, "speed": "", "eta": "", "downloaded": "",
+        "total": "", "elapsed_human": "", "files_done": 0, "files_total": 0,
+    }
+    # Live progress wins — it is pushed by every progress funnel (leech
+    # status_bar, yt-dlp hook, anime download monitor) into set_progress().
+    live = dict(_progress)
+    if live and time.monotonic() - live.get("at", 0) < 25:
+        task.update({
+            "percent": live.get("percent") if isinstance(live.get("percent"), (int, float)) else None,
+            "speed": live.get("speed") or "",
+            "eta": live.get("eta") or "",
+            "downloaded": live.get("downloaded") or "",
+            "total": live.get("total") or "",
+            "engine": live.get("engine") or "transfer",
+            "name": live.get("name") or "",
+            "active": True,
+        })
+
+    v = _leech()
+    if v is None:
+        return task
+
+    try:
+        bot, msg, transfer, times = v.BOT, v.Messages, v.Transfer, v.BotTimes
+        active = bool(getattr(bot.State, "task_going", False))
+        mode = getattr(bot.Mode, "mode", "leech")
+        if getattr(bot.Mode, "ytdl", False):
+            engine = "yt-dlp"
+        elif getattr(bot.Mode, "gallery", False):
+            engine = "gallery-dl"
+        elif mode == "mirror":
+            engine = "Google Drive"
+        else:
+            engine = "aria2 / direct"
+        task.update(
+            active=active or task["active"],
+            mode=mode,
+            type=getattr(bot.Mode, "type", "normal"),
+            engine=task["engine"] if task["engine"] != "idle" else (engine if active else "idle"),
+            name=task["name"] or getattr(msg, "download_name", "") or getattr(msg, "src_link", "") or "",
+        )
+        if active:
+            try:
+                elapsed = int((datetime.now() - times.start_time).total_seconds())
+            except Exception:
+                elapsed = 0
+            task["elapsed_human"] = _human_duration(elapsed)
+
+            # live progress payloads are pushed into Messages.status_head by the
+            # leech engine; when present, surface them as a percent/speed pair.
+            if task["percent"] is None:
+                task["percent"] = _percent_from(getattr(msg, "status_head", "") or "")
+            if not task["downloaded"]:
+                task["downloaded"] = _size_human(getattr(transfer, "total_down_size", 0))
+            files = getattr(transfer, "sent_file", []) or []
+            task["files_done"] = len(files)
+    except Exception as exc:  # pragma: no cover
+        logger.debug("task collector: %s", exc)
+    return task
+
+
+def _percent_from(text: str):
+    m = re.search(r"(\d{1,3}(?:\.\d+)?)\s*%", text or "")
+    if not m:
+        return None
+    try:
+        return max(0.0, min(100.0, float(m.group(1))))
+    except Exception:
+        return None
+
+
+def _size_human(n) -> str:
+    n = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit == "B" or n >= 100 else f"{n:.1f} {unit}"
+        n /= 1024
+    return "0 B"
+
+
+def _human_duration(seconds: int) -> str:
+    seconds = max(0, int(seconds or 0))
+    d, rem = divmod(seconds, 86400)
+    h, rem = divmod(rem, 3600)
+    m, s = divmod(rem, 60)
+    if d:
+        return f"{d}d {h}h"
+    if h:
+        return f"{h}h {m}m"
+    if m:
+        return f"{m}m {s}s"
+    return f"{s}s"
+
+
+def _queue() -> dict:
+    out = {"pending": 0, "current": False, "items": []}
+    v = _leech()
+    if v is None:
+        return out
+    try:
+        out["pending"] = int(getattr(v.Queue, "pending", 0) or 0)
+        out["current"] = bool(getattr(v.Queue, "current", False))
+        raw = list(getattr(v.Queue, "_queue", []) or [])
+        for i, item in enumerate(raw[:40], 1):
+            links = item.get("links") or []
+            first = str(links[0]) if links else ""
+            out["items"].append({
+                "index": i,
+                "links": len(links),
+                "first_link": first[:160],
+                "title": _guess_title(first),
+                "mode": item.get("mode", "leech"),
+                "added_at": _as_epoch(item.get("added_at")),
+            })
+    except Exception as exc:  # pragma: no cover
+        logger.debug("queue collector: %s", exc)
+    return out
+
+
+def _guess_title(link: str) -> str:
+    if not link:
+        return ""
+    try:
+        path = link.split("?")[0].rstrip("/").split("/")[-1]
+        return path.replace("_", " ").replace("%20", " ")[:120] or link[:120]
+    except Exception:
+        return link[:120]
+
+
+def _as_epoch(value):
+    try:
+        if isinstance(value, datetime):
+            return int(value.timestamp())
+        if isinstance(value, (int, float)):
+            return int(value)
+        if isinstance(value, str):
+            return int(datetime.fromisoformat(value).timestamp())
+    except Exception:
+        pass
+    return int(time.time())
+
+
+def _transfer() -> dict:
+    out = {"total_down_bytes": 0, "files_sent": 0, "files": []}
+    v = _leech()
+    if v is None:
+        return out
+    try:
+        t = v.Transfer
+        out["total_down_bytes"] = int(getattr(t, "total_down_size", 0) or 0)
+        names = list(getattr(t, "sent_file_names", []) or [])[-30:]
+        out["files_sent"] = len(getattr(t, "sent_file", []) or names)
+        out["files"] = [{"name": str(n)[:180]} for n in names]
+    except Exception as exc:  # pragma: no cover
+        logger.debug("transfer collector: %s", exc)
+    return out
+
+
+def _stats() -> dict:
+    out = {"total_tasks": 0, "failed_tasks": 0, "total_downloaded_bytes": 0,
+           "total_uploaded_bytes": 0}
+    v = _leech()
+    if v is None:
+        return out
+    try:
+        s = v.BotStats
+        out.update(
+            total_tasks=int(getattr(s, "total_tasks", 0) or 0),
+            failed_tasks=int(getattr(s, "failed_tasks", 0) or 0),
+            total_downloaded_bytes=int(getattr(s, "total_downloaded", 0) or 0),
+            total_uploaded_bytes=int(getattr(s, "total_uploaded", 0) or 0),
+        )
+    except Exception as exc:  # pragma: no cover
+        logger.debug("stats collector: %s", exc)
+    return out
+
+
+def _settings() -> dict:
+    out: dict = {}
+    v = _leech()
+    if v is not None:
+        try:
+            s = v.BOT.Setting
+            out = {
+                "stream_upload": getattr(s, "stream_upload", "media"),
+                "convert_video": getattr(s, "convert_video", "—"),
+                "split_video": getattr(s, "split_video", "—"),
+                "caption": getattr(s, "caption", "regular"),
+                "prefix": getattr(s, "prefix", ""),
+                "suffix": getattr(s, "suffix", ""),
+                "thumbnail": bool(getattr(s, "thumbnail", False)),
+                "photo_mode": getattr(s, "photo_mode", "group"),
+                "auto_delete": bool(getattr(s, "auto_delete", False)),
+                "auto_delete_delay": getattr(s, "auto_delete_delay", 30),
+                "bandwidth_limit": getattr(v.BOT.Options, "bandwidth_limit", "") or "unlimited",
+            }
+        except Exception:
+            pass
+    return out
+
+
+def _telegram() -> dict:
+    out = {"connected": False, "username": "", "framework": "Pyrogram",
+           "framework_version": "?"}
+    try:
+        from shared import app
+        me = getattr(app, "me", None)
+        out["connected"] = getattr(app, "is_connected", False)
+        out["username"] = getattr(me, "username", "") or ""
+        try:
+            import shared
+            info = shared.framework_info()
+            out["framework"] = info["name"]
+            out["framework_version"] = info["version"]
+            out["sleep_threshold"] = int(getattr(app, "sleep_threshold", 0) or 0)
+            out["workers"] = int(getattr(app, "workers", 0) or 0)
+        except Exception:
+            pass
+    except Exception as exc:
+        logger.debug("telegram collector: %s", exc)
+    return out
+
+
+def _keepalive_watchdog() -> tuple[dict, dict]:
+    try:
+        import reliability
+        return reliability.keepalive.stats(), reliability.watchdog.stats()
+    except Exception:
+        return {}, {}
+
+
+def _engines() -> list:
+    engines = []
+    try:
+        from anime_sources.streamdl import find_binary  # type: ignore
+        engines.append({"name": "N_m3u8DL-RE", "ok": bool(find_binary()), "note": "HLS downloader"})
+    except Exception:
+        binary = REPO_ROOT / "binary" / "N_m3u8DL-RE"
+        engines.append({"name": "N_m3u8DL-RE", "ok": binary.exists(), "note": "HLS downloader"})
+    try:
+        from anime_sources.subtitles import find_ffmpeg  # type: ignore
+        engines.append({"name": "ffmpeg", "ok": bool(find_ffmpeg()), "note": "muxing & conversion"})
+    except Exception:
+        import shutil
+        engines.append({"name": "ffmpeg", "ok": shutil.which("ffmpeg") is not None,
+                        "note": "muxing & conversion"})
+    for name, mod, note in (
+        ("yt-dlp", "yt_dlp", "2000+ sites"),
+        ("gallery-dl", "gallery_dl", "image galleries"),
+        ("aria2", "shutil", "multi-connection"),
+        ("pymongo", "pymongo", "database driver"),
+    ):
+        if mod == "shutil":
+            import shutil
+            ok = shutil.which("aria2c") is not None
+        else:
+            ok = _safe_import(mod) is not None
+        engines.append({"name": name, "ok": ok, "note": note})
+    return engines
+
+
+def _manga() -> dict:
+    out = {"sources": 35, "installed": False}
+    try:
+        out["installed"] = (REPO_ROOT / "mangarepo").is_dir()
+    except Exception:
+        pass
+    return out
+
+
+def _commands() -> list:
+    """Grouped Telegram command reference from the running handlers."""
+    groups = [
+        {"name": "Anime", "items": [
+            {"cmd": "/start", "desc": "Open the main menu"},
+            {"cmd": "<anime name>", "desc": "Search & download, multi-quality"},
+            {"cmd": "<episode URL>", "desc": "Open episode / series download"},
+            {"cmd": "/anime <name>", "desc": "AniList info card"},
+            {"cmd": "/nextep <name>", "desc": "Next episode countdown (sub/dub)"},
+            {"cmd": "/history", "desc": "Continue watching"},
+            {"cmd": "/ongoing", "desc": "Today's airing schedule"},
+            {"cmd": "/sources", "desc": "Check which sources are alive", "admin": True},
+            {"cmd": "/manage", "desc": "Anime bot settings", "admin": True},
+            {"cmd": "/autodel", "desc": "Auto-delete timer for posted files", "admin": True},
+        ]},
+        {"name": "Manga", "items": [
+            {"cmd": "/search <name>", "desc": "Search all 35 manga sources"},
+            {"cmd": "/list", "desc": "Your tracked series"},
+            {"cmd": "/check", "desc": "Force a chapter check now"},
+            {"cmd": "/msettings", "desc": "Quality · interval · watermark · promo"},
+        ]},
+    ]
+    try:
+        from leechbot.commands.start_help import MODULES  # type: ignore
+        by_cat: dict = {}
+        for module in MODULES:
+            cat = module.get("cat") or "Leech"
+            by_cat.setdefault(cat, []).extend(
+                {"cmd": c.get("cmd", ""), "desc": c.get("desc", "")}
+                for c in module.get("cmds", []))
+        for cat, items in by_cat.items():
+            groups.append({"name": cat, "items": items})
+    except Exception as exc:
+        logger.debug("commands collector: %s", exc)
+    return groups
+
+
+# ---------------------------------------------------------------------------
+# Log tail
+# ---------------------------------------------------------------------------
+_LOG_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[ T][\d:,.]+\s*[-–]\s*(\S+)\s*[-–]\s*(\w+)", re.I)
+
+
+def tail_logs(limit: int = 200) -> list:
+    """Newest-first tail of the bot log, with level + timestamp parsed out."""
+    limit = max(1, min(int(limit or 200), 1000))
+    path = None
+    for candidate in (
+        getattr(config, "LOGS_PATH", None) and Path(config.LOGS_PATH) / "leechbot.log",
+        REPO_ROOT / "logs" / "leechbot.log",
+    ):
+        try:
+            if candidate and Path(candidate).exists():
+                path = Path(candidate)
+                break
+        except Exception:
+            continue
+    if not path:
+        return []
+
+    try:
+        size = path.stat().st_size
+        with open(path, "rb") as fh:
+            # read at most the last 512 KB — log tails don't need more
+            fh.seek(max(0, size - 512 * 1024))
+            chunk = fh.read().decode("utf-8", "replace")
+    except Exception as exc:
+        logger.debug("log read failed: %s", exc)
+        return []
+
+    lines = [ln for ln in chunk.splitlines() if ln.strip()]
+    parsed = []
+    for raw in lines[-limit:][::-1]:
+        clean = re.sub(r"\x1b\[[0-9;]*m", "", raw).strip()
+        level, ts, text = "info", "", clean
+        m = _LOG_RE.match(clean)
+        if m:
+            ts = clean[:clean.find(" - ") if " - " in clean else 19]
+            lvl = m.group(2).lower()
+            level = {"warning": "warning", "warn": "warning"}.get(lvl, lvl)
+            if level not in ("info", "warning", "error", "debug", "critical"):
+                level = "info"
+            text = clean[m.end():].lstrip(" -–")
+        parsed.append({"ts": ts, "level": level, "text": text[:600]})
+    return parsed
+
+
+# ---------------------------------------------------------------------------
+# Auth
+# ---------------------------------------------------------------------------
+def _check_auth(request) -> bool:
+    if not _auth_token:
+        return True
+    token = request.headers.get("Authorization", "").replace("Bearer ", "").strip()
+    if not token:
+        token = request.query.get("token", "").strip()
+    return bool(token) and _safe_compare(token, _auth_token)
+
+
+def _safe_compare(a: str, b: str) -> bool:
+    if len(a) != len(b):
+        return False
+    diff = 0
+    for x, y in zip(a.encode(), b.encode()):
+        diff |= x ^ y
+    return diff == 0
+
+
+def _deny():
+    return web.json_response({"error": "unauthorized"}, status=401)
+
+
+# ---------------------------------------------------------------------------
+# Snapshot
+# ---------------------------------------------------------------------------
+def snapshot() -> dict:
+    system = _system()
+    keepalive, watchdog = _keepalive_watchdog()
+    status = "ok"
+    if watchdog.get("disk_pressure"):
+        status = "degraded"
+    if system.get("disk_percent", 0) >= 95:
+        status = "degraded"
+
+    if not _source_cache["items"]:
+        _warm_sources()
+
+    activity = list(_activity)
+    if not activity:
+        activity = [{
+            "text": "Console started — waiting for the first event.",
+            "level": "info", "ts": int(time.time()),
+        }]
+
+    return {
+        "status": status,
+        "version": config.VERSION,
+        "uptime_s": int(time.monotonic() - _started_monotonic),
+        "started_at": _started_at.strftime("%Y-%m-%d %H:%M UTC"),
+        "task": _task(),
+        "queue": _queue(),
+        "transfer": _transfer(),
+        "stats": _stats(),
+        "system": system,
+        "settings": _settings(),
+        "keepalive": keepalive,
+        "watchdog": watchdog,
+        "telegram": _telegram(),
+        "engines": _engines(),
+        "manga": _manga(),
+        "sources": _source_cache["items"],
+        "commands": _commands(),
+        "activity": activity,
+        "session": {
+            "host": socket.gethostname(),
+            "platform": f"{platform.system()} {platform.release()}",
+            "python": platform.python_version(),
+            "pid": os.getpid(),
+            "auth": bool(_auth_token),
+            "owner_set": bool(getattr(config, "OWNER_ID", 0)),
+            "mongo": bool(getattr(config, "MONGO_URL", "")),
+        },
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Handlers
+# ---------------------------------------------------------------------------
+async def h_status(request):
+    if not _check_auth(request):
+        return _deny()
+    return web.json_response(snapshot(), dumps=_json_dumps)
+
+
+async def h_ping(request):
+    return web.json_response({"status": "ok", "bot": "AnimeDL", "version": config.VERSION})
+
+
+async def h_logs(request):
+    if not _check_auth(request):
+        return _deny()
+    try:
+        n = int(request.query.get("n", 200))
+    except Exception:
+        n = 200
+    return web.json_response({"lines": tail_logs(n)}, dumps=_json_dumps)
+
+
+async def h_cancel(request):
+    if not _check_auth(request):
+        return _deny()
+    try:
+        from leechbot.utility.handler import cancelTask
+        from leechbot.utility.variables import BOT
+        if not BOT.State.task_going:
+            return web.json_response({"ok": False, "message": "No active task"})
+        await cancelTask("Cancelled from the web console")
+        add_activity("Transfer cancelled from the console", "warn")
+        return web.json_response({"ok": True, "message": "Task cancelled"})
+    except Exception as exc:
+        logger.warning("console cancel failed: %s", exc)
+        return web.json_response({"ok": False, "message": f"Cancel failed: {exc}"}, status=500)
+
+
+async def h_clear(request):
+    if not _check_auth(request):
+        return _deny()
+    try:
+        from leechbot.utility.variables import Queue
+        count = int(getattr(Queue, "pending", 0) or 0)
+        Queue.clear()
+        add_activity(f"Queue cleared ({count} task(s))", "warn")
+        return web.json_response({"ok": True, "message": "Queue cleared"})
+    except Exception as exc:
+        logger.warning("console clear failed: %s", exc)
+        return web.json_response({"ok": False, "message": f"Clear failed: {exc}"}, status=500)
+
+
+def probe_sources_blocking() -> list:
+    """Probe every in-process anime source with a cheap search. Blocking."""
+    results = []
+    try:
+        from anime_sources import SOURCE_NAMES
+    except Exception:
+        SOURCE_NAMES = list(SOURCE_LABELS)
+
+    for source_id in SOURCE_NAMES:
+        label, host = SOURCE_LABELS.get(source_id, (source_id.title(), ""))
+        entry = {"id": source_id, "label": label, "host": host,
+                 "ok": False, "latency_ms": None, "note": "", "breaker": False}
+        started = time.monotonic()
+        try:
+            breaker_open = False
+            try:
+                import anime_sources as engine
+                breaker_open = engine.breaker_open(source_id)
+            except Exception:
+                pass
+            entry["breaker"] = bool(breaker_open)
+
+            from anime_sources import search_provider
+            found = search_provider(source_id, "naruto")
+            entry["latency_ms"] = round((time.monotonic() - started) * 1000)
+            if found:
+                entry.update(ok=True, note=f"{len(found)} result(s)")
+            elif breaker_open:
+                entry.update(ok=False, note="circuit breaker open — host unreachable")
+            else:
+                entry.update(ok=False, note="reachable, but returned no results")
+        except Exception as exc:
+            entry["latency_ms"] = round((time.monotonic() - started) * 1000)
+            entry["note"] = str(exc)[:160]
+        results.append(entry)
+    return results
+
+
+async def h_probe(request):
+    if not _check_auth(request):
+        return _deny()
+    import asyncio
+    try:
+        items = await asyncio.wait_for(
+            asyncio.get_event_loop().run_in_executor(None, probe_sources_blocking),
+            timeout=120,
+        )
+    except Exception as exc:
+        return web.json_response({"ok": False, "message": f"Probe failed: {exc}"}, status=500)
+    _source_cache.update(at=time.time(), items=items)
+    up = sum(1 for i in items if i["ok"])
+    add_activity(f"Source probe: {up}/{len(items)} reachable", "ok" if up else "bad")
+    return web.json_response({"ok": True, "sources": items, "state": snapshot()}, dumps=_json_dumps)
+
+
+def _warm_sources():
+    """Populate the source cache lazily (import-time, best effort)."""
+    try:
+        _source_cache.update(at=time.time(), items=[
+            {"id": sid, "label": SOURCE_LABELS.get(sid, (sid, ""))[0],
+             "host": SOURCE_LABELS.get(sid, ("", ""))[1],
+             "ok": True, "latency_ms": None, "note": "not probed yet", "breaker": False}
+            for sid in SOURCE_NAMES
+        ])
+    except Exception:
+        pass
+
+
+try:
+    from anime_sources import SOURCE_NAMES  # noqa: WPS433
+except Exception:  # pragma: no cover
+    SOURCE_NAMES = list(SOURCE_LABELS)
+
+
+# ---------------------------------------------------------------------------
+# Live stream (WebSocket) — pushes a snapshot every few seconds
+# ---------------------------------------------------------------------------
+async def h_ws(request):
+    """Stream console state to a browser.
+
+    Auth accepts the token as a query param (browsers can't set headers on a
+    WebSocket handshake) or the standard Bearer header. Sends ``{"type":
+    "state", "data": {...}}`` frames, and answers ``ping`` keepalives.
+    """
+    if _auth_token:
+        token = request.query.get("token", "") or request.headers.get(
+            "Authorization", "").replace("Bearer ", "").strip()
+        if not _safe_compare(token, _auth_token):
+            return web.Response(status=401, text="unauthorized")
+
+    from aiohttp import WSMsgType
+
+    ws = web.WebSocketResponse(heartbeat=25)
+    await ws.prepare(request)
+
+    try:
+        await ws.send_json({"type": "state", "data": snapshot()}, dumps=_json_dumps)
+        while not ws.closed:
+            try:
+                msg = await ws.receive(timeout=3.0)
+            except Exception:
+                msg = None
+            if msg is not None:
+                if msg.type == WSMsgType.TEXT:
+                    if msg.data == "ping":
+                        await ws.send_str("pong")
+                        continue
+                    if msg.data == "status":
+                        await ws.send_json({"type": "state", "data": snapshot()}, dumps=_json_dumps)
+                        continue
+                elif msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
+                    break
+            await ws.send_json({"type": "state", "data": snapshot()}, dumps=_json_dumps)
+    except Exception as exc:  # pragma: no cover — client went away
+        logger.debug("ws stream ended: %s", exc)
+    finally:
+        try:
+            await ws.close()
+        except Exception:
+            pass
+    return ws
+
+
+# ---------------------------------------------------------------------------
+# JSON helper (datetime-safe)
+# ---------------------------------------------------------------------------
+def _json_dumps(data) -> str:
+    import json
+    def default(o):
+        if isinstance(o, (datetime,)):
+            return o.isoformat()
+        if isinstance(o, Path):
+            return str(o)
+        if isinstance(o, set):
+            return list(o)
+        return str(o)
+    return json.dumps(data, default=default, ensure_ascii=False)
+
+
+# ---------------------------------------------------------------------------
+# Mount
+# ---------------------------------------------------------------------------
+def register_routes(app: web.Application, *, include_console: bool = True,
+                    static_dir: str | Path | None = None) -> None:
+    """Attach the v1 API (and optionally the console itself) to an app."""
+    global _auth_token
+    _auth_token = config.WEB_TOKEN or ""
+
+    def add(method, path, handler):
+        """Register a route unless an equivalent one already exists.
+
+        Both servers mount this API; the legacy dashboard also declares a
+        couple of the same paths. Rather than blow up on aiohttp's duplicate
+        route guard, skip what is already there.
+        """
+        for existing in app.router.routes():
+            if existing.method == method and existing.resource is not None \
+                    and getattr(existing.resource, "canonical", "") == path:
+                return
+        app.router.add_route(method, path, handler)
+
+    add("GET", "/api/v1/ping", h_ping)
+    add("GET", "/api/v1/status", h_status)
+    add("GET", "/api/v1/logs", h_logs)
+    add("POST", "/api/v1/cancel", h_cancel)
+    add("POST", "/api/v1/queue/clear", h_clear)
+    add("POST", "/api/v1/sources/probe", h_probe)
+    add("GET", "/ws", h_ws)
+
+    # Legacy aliases (old dashboard / external scripts)
+    add("GET", "/api/status", h_status)
+    add("GET", "/api/health", h_ping)
+
+    public = Path(static_dir) if static_dir else REPO_ROOT / "public"
+    if include_console and public.is_dir():
+        try:
+            app.router.add_static("/assets", public, name="console-assets")
+        except Exception:  # already mounted by the other server
+            pass
+
+        async def _console(_request):
+            return web.FileResponse(public / "index.html")
+
+        for route in ("/dashboard", "/console", "/"):
+            add("GET", route, _console)
+
+
+def auth_token() -> str:
+    return _auth_token

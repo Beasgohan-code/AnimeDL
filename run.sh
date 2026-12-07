@@ -7,6 +7,23 @@
 set -e
 cd "$(dirname "$0")"
 
+# ── Framework integrity (WZGram) ───────────────────────────────────────────
+# A leftover Kurigram install leaves `pyrogram/utils/` shadowing WZGram's
+# `utils.py`; every @Client.on_* decorator then dies. Detect and fix in place.
+if ! python3 -c "import pyrogram.utils as u; raise SystemExit(0 if hasattr(u,'unbound_handler_args') else 1)" 2>/dev/null; then
+    echo "[AnimeDL] broken/stale Telegram framework detected — reinstalling WZGram…"
+    python3 -m pip uninstall -y kurigram pyrogram wzgram >/dev/null 2>&1 || true
+    python3 - <<'PYEOF' || true
+import site, shutil, pathlib
+for d in set(site.getsitepackages()):
+    p = pathlib.Path(d) / "pyrogram"
+    if p.exists():
+        shutil.rmtree(p, ignore_errors=True)
+PYEOF
+    python3 -m pip install --no-cache-dir --force-reinstall 'wzgram>=3.1.7' || \
+        echo "[AnimeDL] WZGram install failed — continuing with whatever is present."
+fi
+
 # Ensure the N_m3u8DL-RE binary is present and executable
 if [ ! -f binary/N_m3u8DL-RE ]; then
     echo "[AnimeDL] N_m3u8DL-RE missing — fetching…"

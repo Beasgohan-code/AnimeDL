@@ -151,6 +151,30 @@ def _check_auth(request) -> bool:
 # REST API Routes
 # =============================================================================
 
+def _guard(fn):
+    """Never let a legacy endpoint 500 the dashboard.
+
+    These handlers touch the bot's mutable state; before the engine is fully
+    imported (or if a module is missing) the imports raise. Answer with a
+    structured "not ready" instead of a traceback + 500.
+    """
+    import functools
+
+    @functools.wraps(fn)
+    async def wrapper(request):
+        try:
+            return await fn(request)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("legacy dashboard endpoint %s failed: %s",
+                           request.path, exc)
+            return web.json_response(
+                {"ok": False, "message": "bot not ready", "detail": str(exc)[:200]},
+                status=503,
+            )
+
+    return wrapper
+
+
 async def handle_status(request):
     """GET /api/status — full bot state."""
     if not _check_auth(request):
@@ -329,37 +353,35 @@ async def cors_middleware(request, handler):
 
 async def start_web_server(port: int = 8080, token: str = ""):
     """
-    Start the web dashboard server.
+    Start the standalone dashboard server (WEB_PORT).
+
+    The console UI + REST API are owned by ``console_api`` so the primary
+    port (main.py health server) and this port always serve identical
+    responses. The legacy /api/* endpoints below stay mounted for scripts.
 
     Args:
         port: HTTP port to listen on
         token: Auth token for API access
     """
-    global _auth_token
+    global _auth_token, _broadcast_task, _runner
     _auth_token = token
+
+    import console_api
 
     app = web.Application(middlewares=[cors_middleware])
 
-    # Routes
-    app.router.add_get("/api/health", handle_health)
-    app.router.add_get("/api/status", handle_status)
-    app.router.add_get("/api/queue", handle_queue)
-    app.router.add_get("/api/stats", handle_stats)
-    app.router.add_get("/api/settings", handle_settings)
-    app.router.add_post("/api/cancel", handle_cancel)
-    app.router.add_post("/api/queue/clear", handle_queue_clear)
-    app.router.add_get("/ws", handle_ws)
+    # Legacy routes (kept for external integrations)
+    app.router.add_get("/api/queue", _guard(handle_queue))
+    app.router.add_get("/api/stats", _guard(handle_stats))
+    app.router.add_get("/api/settings", _guard(handle_settings))
+    app.router.add_post("/api/cancel", _guard(handle_cancel))
+    app.router.add_post("/api/queue/clear", _guard(handle_queue_clear))
+    # NOTE: /ws and /api/health are mounted by console_api (single source of
+    # truth for the streaming protocol and the health payload).
 
-    # Serve the dashboard HTML
-    html_path = os.path.join(os.path.dirname(__file__), "..", "..", "public", "index.html")
-    if os.path.exists(html_path):
-        app.router.add_static("/static", os.path.dirname(html_path))
-        async def serve_dashboard(request):
-            return web.FileResponse(html_path)
-        app.router.add_get("/dashboard", serve_dashboard)
-        app.router.add_get("/", serve_dashboard)
+    # Console + current API (/api/v1/*, /dashboard, /)
+    console_api.register_routes(app)
 
-    global _broadcast_task, _runner
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)
@@ -369,9 +391,9 @@ async def start_web_server(port: int = 8080, token: str = ""):
     # Start auto-broadcast background task (kept so shutdown can cancel it)
     _broadcast_task = asyncio.create_task(_auto_broadcast())
 
-    logger.info("🌐 Web dashboard running on http://0.0.0.0:%d", port)
-    logger.info("📊 Dashboard URL: http://0.0.0.0:%d/dashboard", port)
-    logger.info("🔑 Auth token: %s****", token[:4] if token else "NONE")
+    logger.info("🖥️  Console dashboard: http://0.0.0.0:%d/", port)
+    logger.info("🔌 Dashboard API    : http://0.0.0.0:%d/api/v1/status", port)
+    logger.info("🔑 Auth token       : %s****", token[:4] if token else "NONE (open)")
 
     return port
 

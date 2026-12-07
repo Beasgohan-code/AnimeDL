@@ -41,7 +41,12 @@ def fetch_schedule_list(source="aniwatch"):
         url = f"{BASE_URL}/ajax/schedule/list?date={date_str}&tzOffset=-330"
         resp = session.get(url, headers=HEADERS, impersonate="chrome")
         if resp.status_code == 200:
-            html = resp.json().get('html', '')
+            # Hianime sometimes answers 200 with an HTML/Cloudflare body; a bare
+            # .json() would raise and kill the whole scheduler tick.
+            try:
+                html = resp.json().get('html', '')
+            except ValueError:
+                return []
             if not html.strip() or "No data to display" in html:
                 return []
 

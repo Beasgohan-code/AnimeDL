@@ -3,10 +3,39 @@ from pyrogram.types import InlineKeyboardMarkup, InputMediaPhoto
 from cantarella.button import Button as InlineKeyboardButton
 from pyrogram.enums import ParseMode
 from config import *
+import config
 from Script import Dead
 import logging
+import os
+import uikit
 
 logger = logging.getLogger(__name__)
+
+
+def _framework_label() -> str:
+    """Live framework string for the About panel (e.g. "WZGram 3.1.7")."""
+    try:
+        import shared
+        info = shared.framework_info()
+        return f"{info['name']} {info['version']}"
+    except Exception:
+        return "WZGram"
+
+
+def _console_url() -> str:
+    """Public URL of the web console, when the deployment has one.
+
+    Render exposes RENDER_EXTERNAL_URL automatically; other hosts can set
+    WEB_URL. The button is simply omitted when neither is configured.
+    """
+    raw = (os.getenv("WEB_URL")
+           or os.getenv("RENDER_EXTERNAL_URL")
+           or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    if not raw.startswith(("http://", "https://")):
+        raw = "https://" + raw
+    return raw
 
 # ─────────────────────────────────────────────
 #  Start / About / Help  (navigation callbacks)
@@ -33,6 +62,10 @@ async def cb_start(client: Client, callback_query):
         InlineKeyboardButton("✦ ᴀʙᴏᴜᴛ", callback_data="adl_about"),
         InlineKeyboardButton("ʜᴇʟᴘ ✦",  callback_data="help")
     ])
+
+    console_url = _console_url()
+    if console_url:
+        buttons.append([InlineKeyboardButton("📊 ᴡᴇʙ ᴄᴏɴsᴏʟᴇ", url=console_url)])
 
     inline_buttons = InlineKeyboardMarkup(buttons)
     try:
@@ -66,15 +99,39 @@ async def cb_start(client: Client, callback_query):
 
 @Client.on_callback_query(filters.regex("^adl_about$"))
 async def cb_about(client: Client, callback_query):
-    await callback_query.edit_message_media(
-        InputMediaPhoto("https://files.catbox.moe/is7q4q.jpg", Dead.ABOUT_TXT),
-        reply_markup=InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton("⬅️ ʙᴀᴄᴋ",  callback_data="start"),
-                InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ", callback_data="adl_close")
-            ]
+    """About panel — rich layout with a graceful classic fallback."""
+    console = _console_url()
+    body = (
+        uikit.heading("✦ ᴀʙᴏᴜᴛ ᴀɴɪᴍᴇᴅʟ", level=3)
+        + uikit.note(
+            "ᴏɴᴇ ʙᴏᴛ · ᴛᴡᴏ ᴇɴɢɪɴᴇs — ᴀ ꜰᴜʟʟ ᴀɴɪᴍᴇ ᴅᴏᴡɴʟᴏᴀᴅᴇʀ ᴀɴᴅ ᴀ "
+            "ᴜɴɪᴠᴇʀsᴀʟ ꜰɪʟᴇ ʟᴇᴇᴄʜᴇʀ, ʀᴜɴɴɪɴɢ ɪɴ ᴀ sɪɴɢʟᴇ ᴘʀᴏᴄᴇss.")
+        + uikit.kv([
+            ("🎬 Anime sources", uikit.code("8")),
+            ("📖 Manga sources", uikit.code("35")),
+            ("📥 Leech hosts", uikit.code("2000+")),
+            ("⚙️ Database", uikit.code("MongoDB")),
+            ("🧩 Framework", uikit.code(_framework_label())),
+            ("🎞️ Engine", uikit.code("ffmpeg · aria2 · N_m3u8DL-RE")),
+            ("🛡️ Reliability", uikit.code("keep-alive + watchdog")),
         ])
+        + uikit.details("🔗 ʟɪɴᴋs", uikit.kv([
+            ("GitHub", f'<a href="{config.BOT_REPO}">repo</a>'),
+            ("Console", f'<a href="{console}">open</a>' if console else "not configured"),
+        ]))
+        + uikit.footer()
     )
+    keyboard = InlineKeyboardMarkup([[
+        InlineKeyboardButton("⬅️ ʙᴀᴄᴋ", callback_data="start"),
+        InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ", callback_data="adl_close"),
+    ]])
+    try:
+        await uikit.edit(callback_query.message, body, client=client,
+                         reply_markup=keyboard)
+    except Exception:
+        # classic fallback
+        await callback_query.edit_message_text(
+            Dead.ABOUT_TXT, reply_markup=keyboard, parse_mode=ParseMode.HTML)
 
 
 @Client.on_callback_query(filters.regex("^help$"))

@@ -4,8 +4,15 @@
 # ============================================================================
 
 # ── Core framework ──
+# WZGram 3.1.7+ — high-performance Pyrogram fork (warpcrypto MTProto core,
+# newer Telegram layers, sqlite sessions, extra Bot API helpers).
+# It installs the `pyrogram` module name, so all existing imports keep working.
+# NEVER install kurigram/pyrogram alongside it (stale files shadow utils.py).
+wzgram>=3.1.7
+warpcrypto>=2.1.0
 richgram>=0.2.0
-kurigram>=2.2.24
+# tgcrypto is Pyrogram's legacy crypto backend; WZGram uses warpcrypto
+# (installed automatically). Kept pinned to the last release for 3.11 wheels.
 tgcrypto>=1.2.5
 
 # ── Configuration ──

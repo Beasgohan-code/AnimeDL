@@ -64,6 +64,12 @@ pipeline with per-provider referers.
 - **Process watchdog** — `run.sh` restarts on crashes with growing backoff, gives up after `MAX_RESTARTS`, resets after 10 stable minutes
 - ❇️ **`/health` command** — rich reliability dashboard: memory/disk bars, watchdog counters, keep-alive stats, leech state
 
+### ⚡ Framework
+- **WZGram 3.1.7+** — high-performance Pyrogram fork with the native
+  `warpcrypto` MTProto core, newer Telegram layers and sqlite sessions
+- FloodWait-aware dispatcher (`FLOOD_SLEEP_THRESHOLD`), tunable worker pool
+- Upgrade-integrity guard + automatic repair on boot (Docker/Render/VPS)
+
 ### 🧩 One bot, one process
 Both cores share a single Telegram session. Command menus, callbacks and
 message routing are de-conflicted so `/start`, search, leech and settings all
@@ -80,6 +86,82 @@ Powered by [richgram](https://github.com/Badmunda05/richgram):
   clean classic-HTML version of the same panel
 
 ---
+
+## ⚡ Framework: WZGram
+
+The whole bot runs on **[WZGram](https://github.com/rjriajul/wzgram)** — a
+high-performance Pyrogram fork (v3.1.7+):
+
+| | |
+|---|---|
+| **Crypto core** | `warpcrypto` — MTProto AES/IGE in optimized native code instead of pure-Python `tgcrypto` |
+| **API coverage** | Newer Telegram layers, sqlite session storage, extra Bot API helpers (rich messages, widgets) |
+| **Cleanup** | Faster dispatcher, no legacy `MIN_CHANNEL_ID` patch needed, modern Python (3.10 – 3.15) |
+| **Compatibility** | Installs as the `pyrogram` module name, so every import in this repo is unchanged |
+
+Upgrading from Kurigram/Pyrogram:
+
+```bash
+pip uninstall -y kurigram pyrogram wzgram
+pip install --force-reinstall --no-cache-dir 'wzgram>=3.1.7'
+```
+
+> **Heads-up:** never install Kurigram/Pyrogram *next to* WZGram. An old install
+> leaves a `pyrogram/utils/` **package** that shadows WZGram's `utils.py`, and
+> every `@Client.on_*` decorator then fails with
+> `AttributeError: module 'pyrogram.utils' has no attribute 'unbound_handler_args'`.
+> `run.sh` and the Dockerfile now detect and repair that automatically, and
+> `shared.py` refuses to boot with an actionable message instead of a mystery
+> traceback.
+
+WZGram-specific wiring in this repo:
+- `shared.py` — single client, framework detection, upgrade-integrity guard,
+  `FLOOD_SLEEP_THRESHOLD` auto-sleep for short FloodWaits
+- `CLIENT_WORKERS` / `MAX_CONCURRENT_TRANSMISSIONS` — tuning knobs in `config.py`
+- Console → **System → Framework** card shows the live fork + version
+- `/about` and the rich About panel report the running framework
+
+## 🖥️ AnimeDL Console (web dashboard)
+
+A first-class operations console ships with the bot — no build step, no
+framework, no CDN. It is served by the same process on `$PORT` at `/` (and on
+`WEB_PORT` at `/` for local work), so on Render it is simply
+`https://<your-app>.onrender.com/`.
+
+| | |
+|---|---|
+| **Live overview** | Active transfer with ring gauge, speed / ETA / size, KPI cards with sparklines, ring-gauge vitals |
+| **Queue** | Pending tasks, the running item, files delivered this session, one-click cancel / clear |
+| **Activity** | Event stream fed by task lifecycle, uploads, watchdog actions and a `WARNING+` log bridge |
+| **System** | CPU / RAM / disk gauges, full keep-alive and watchdog telemetry, runtime + throughput tables |
+| **Sources** | Live probe of every anime provider (latency, circuit-breaker state) and engine availability |
+| **Commands** | Searchable reference of every Telegram command, click to copy |
+| **Logs** | Colour-coded tail of `logs/leechbot.log` with level filters |
+| **Settings** | Theme (auto/dark/light), 5 accent presets, live-update toggle, bot settings snapshot |
+
+Quality-of-life: `⌘K`/`Ctrl K` command palette, `/` to search, `R` to refresh,
+deep links (`#/system`), auto light/dark, mobile + tablet layouts, and
+`?token=…` login that remembers the token.
+
+```text
+GET  /                     console (public/index.html)
+GET  /api/v1/status        aggregated state (task, queue, system, sources …)
+GET  /api/v1/logs?n=200    newest-first parsed log tail
+POST /api/v1/cancel        cancel the running task
+POST /api/v1/queue/clear   drop queued tasks
+POST /api/v1/sources/probe probe every anime provider with a real search
+GET  /ws                   WebSocket stream of the same state (~3s)
+```
+
+Set `WEB_TOKEN` to require `Authorization: Bearer <token>` (or one-time
+`?token=`); leave it empty to keep the console open. `WEB_URL` (or Render's
+`RENDER_EXTERNAL_URL`) adds a **📊 Web console** button to `/start`.
+
+Preview the UI locally with demo data — no Telegram credentials needed:
+
+```bash
+python3 scripts/preview_console.py --port 8099   # → http://localhost:8099
+```
 
 ## 📋 Commands (highlights)
 
@@ -195,13 +277,15 @@ docker compose up -d
 ### VPS / Linux
 ```bash
 sudo apt install -y python3-pip ffmpeg aria2 p7zip-full unrar-free unzip
-pip install -r requirements.txt
+pip install -r requirements.txt   # installs WZGram (Telegram framework)
 bash run.sh
 ```
 
 Once running:
+- `GET /` on `$PORT` — **AnimeDL Console** (live dashboard, see below)
+- `GET /api/v1/status` — the JSON that powers it
 - `GET /health` on port **8080** — health/uptime JSON
-- `GET /dashboard` on port **8081** — leech dashboard (token printed in logs)
+- `GET /` on port **8081** — the same console, standalone (for local debugging)
 
 ### Heroku
 Deploy as-is — `Procfile`, `Aptfile` and `runtime.txt` are included.

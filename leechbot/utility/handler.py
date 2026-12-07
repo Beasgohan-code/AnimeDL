@@ -399,6 +399,12 @@ async def cancelTask(reason: str):
 
         BOT.State.task_going = False
         logger.info("Task cancelled: %s", reason)
+        try:
+            import console_api
+            console_api.clear_progress()
+            console_api.add_activity(f"Task cancelled — {reason}", "warn")
+        except Exception:
+            pass
 
         # Clean up status message
         try:
@@ -617,3 +623,14 @@ async def SendLogs(is_leech: bool):
 
     BOT.State.started = False
     BOT.State.task_going = False
+
+    # Console: task lifecycle → activity feed + clear live progress
+    try:
+        import console_api
+        from leechbot.utility.variables import BotStats
+        console_api.clear_progress()
+        console_api.add_activity(
+            f"Task finished — {BotStats.total_tasks} task(s) this session, "
+            f"{len(Transfer.sent_file)} file(s) delivered", "ok")
+    except Exception:
+        pass

@@ -153,6 +153,11 @@ async def upload_file(file_path: str, real_name: str, _retry_depth: int = 0):
         # Track sent files
         Transfer.sent_file.append(MSG.sent_msg)
         Transfer.sent_file_names.append(real_name)
+        try:
+            import console_api
+            console_api.add_activity(f"Uploaded to Telegram — {real_name}", "ok")
+        except Exception:
+            pass
 
     except asyncio.CancelledError:
         # Bot is shutting down (SIGINT/SIGTERM, Colab runtime disconnect,

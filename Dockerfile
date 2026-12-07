@@ -36,7 +36,13 @@ RUN apt-get update && \
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+# WZGram ships the `pyrogram` module name. Purge any stale pyrogram/kurigram
+# layer left over from an earlier image before installing, otherwise the old
+# `pyrogram/utils/` package shadows WZGram's `utils.py` and every
+# @Client.on_* decorator fails with AttributeError.
+RUN pip uninstall -y kurigram pyrogram wzgram >/dev/null 2>&1 || true && \
+    rm -rf /usr/local/lib/python3.11/site-packages/pyrogram && \
+    pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 

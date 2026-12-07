@@ -19,6 +19,7 @@ from pyrogram.errors import (
 from cantarella.button import Button as InlineKeyboardButton
 from pyrogram.types import (
     InlineKeyboardMarkup,
+    LinkPreviewOptions,
     Message, ChatMemberUpdated
 )
 
@@ -332,7 +333,7 @@ async def handle_admin_states(client: Client, message: Message):
                 f"<b>✅ ꜰᴏʀᴄᴇ-ꜱᴜʙ ᴄʜᴀɴɴᴇʟ ᴀᴅᴅᴇᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ!</b>\n\n"
                 f"<b>ɴᴀᴍᴇ:</b> <a href='{link}'>{chat.title}</a>\n"
                 f"<b>ɪᴅ:</b> <code>{channel_id}</code>",
-                disable_web_page_preview=True
+                link_preview_options=LinkPreviewOptions(is_disabled=True)
             )
         except Exception as e:
             await message.reply(
@@ -507,7 +508,7 @@ async def cb_listchnl(client: Client, callback_query):
 
     await callback_query.edit_message_text(
         result,
-        disable_web_page_preview=True,
+        link_preview_options=LinkPreviewOptions(is_disabled=True),
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("⬅️ ʙᴀᴄᴋ", callback_data="admin_panel")]
         ]),

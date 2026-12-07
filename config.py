@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 # Version
 # ============================================================================
-VERSION = os.getenv("VERSION", "6.0.0")
+VERSION = os.getenv("VERSION", "7.0.0")
 BUILD_DATE = os.getenv("BUILD_DATE", "2026-10-11")
 BOT_REPO = os.getenv("BOT_REPO", "https://github.com/Beasgohan-code/AnimeDL")
 
@@ -163,6 +163,18 @@ MAX_VIDEO_SPLIT_SIZE = 1992294400   # 1.9 GB safe splitting threshold
 AUTO_RETRY_COUNT = int(os.getenv("AUTO_RETRY_COUNT", "3"))
 DEFAULT_UPLOAD_MODE = os.getenv("DEFAULT_UPLOAD_MODE", "media")  # media | document
 BANDWIDTH_LIMIT = os.getenv("BANDWIDTH_LIMIT", "")  # e.g. "10M"
+
+# ─── Telegram client tuning (WZGram) ───
+# Worker tasks used by the shared client. WZGram's dispatcher is cheaper per
+# update than upstream Pyrogram, so a high count is fine on small dynos; lower
+# it if you see memory pressure in the console's watchdog card.
+CLIENT_WORKERS = int(os.getenv("CLIENT_WORKERS", "100"))
+# Parallel file transmissions per client (Telegram allows ~10-12).
+MAX_CONCURRENT_TRANSMISSIONS = int(
+    os.getenv("MAX_CONCURRENT_TRANSMISSIONS", "10"))
+# Auto-sleep through FloodWaits up to this many seconds instead of dropping the
+# update. 0 disables the guard.
+FLOOD_SLEEP_THRESHOLD = int(os.getenv("FLOOD_SLEEP_THRESHOLD", "60"))
 
 # ─── Health/dashboard web server ───
 WEB_PORT = int(os.getenv("WEB_PORT", "8081"))  # dashboard port (health server uses PORT, default 8080)

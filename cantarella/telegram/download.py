@@ -287,6 +287,13 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                         filename = info['filename']
                         title = info['title']
                         current_episode_title = title
+                        try:
+                            import console_api
+                            console_api.clear_progress()
+                            console_api.add_activity(
+                                f"Download complete — {title}", "ok")
+                        except Exception:
+                            pass
                         if is_video_file(filename):
                             active_uploads[0] += 1
                             text = f"<blockquote>📤 **ᴅᴏᴡɴʟᴏᴀᴅ ᴄᴏᴍᴘʟᴇᴛᴇ!**\nꜱᴛᴀʀᴛɪɴɢ ᴜᴘʟᴏᴀᴅ: {title}...</blockquote>"
@@ -312,6 +319,19 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                                 current=primary['downloaded'],
                                 total=primary['total']
                             )
+
+                            # Publish live progress to the web console
+                            try:
+                                import console_api
+                                console_api.set_progress(
+                                    percent=pct,
+                                    speed=str(primary.get("speed") or ""),
+                                    downloaded=str(primary.get("downloaded") or ""),
+                                    total=str(primary.get("total") or ""),
+                                    engine="N_m3u8DL-RE", name=current_episode_title,
+                                )
+                            except Exception:
+                                pass
 
                             # ETA from parsed speed + remaining bytes
                             eta_str = ""

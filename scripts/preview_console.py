@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Local preview harness for the AnimeDL console.
+
+Serves public/ with a *demo* /api/v1/status payload so the dashboard can be
+developed and screenshotted without Telegram credentials, Mongo, or the
+scrapers. Never used in production — main.py + leechbot/web serve the real API.
+
+    python3 scripts/preview_console.py --port 8099
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import random
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from aiohttp import web
+
+ROOT = Path(__file__).resolve().parent.parent
+PUBLIC = ROOT / "public"
+START = time.monotonic()
+
+SOURCES = [
+    ("hianime", "Hianime", "hianime.at", True, 412),
+    ("allanime", "AllAnime", "api.allanime.day", True, 268),
+    ("gogo", "GogoAnime", "anitaku", False, 30001),
+    ("animepahe", "AnimePahe", "animepahe.si", True, 690),
+    ("animegg", "AnimeGG", "animegg.org", True, 517),
+    ("tokyoinsider", "TokyoInsider", "tokyoinsider.com", True, 388),
+    ("zangetsu", "Zangetsu", "zangetsu.io", True, 604),
+    ("aniworld", "AniWorld", "aniworld.to", True, 455),
+    ("anikoto", "Anikoto", "anikototv.to", True, 331),
+    ("animesalt", "AnimeSalt", "animesalt.to", True, 372),
+]
+
+COMMANDS = [
+    {"name": "Anime", "items": [
+        {"cmd": "/start", "desc": "Open the main menu"},
+        {"cmd": "<anime name>", "desc": "Search & download, multi-quality"},
+        {"cmd": "/anime <name>", "desc": "AniList info card"},
+        {"cmd": "/nextep <name>", "desc": "Next episode countdown (sub/dub)"},
+        {"cmd": "/history", "desc": "Continue watching"},
+        {"cmd": "/ongoing", "desc": "Today's airing schedule"},
+        {"cmd": "/sources", "desc": "Which sources are alive", "admin": True},
+        {"cmd": "/manage", "desc": "Anime bot settings", "admin": True},
+    ]},
+    {"name": "Downloads", "items": [
+        {"cmd": "/tupload", "desc": "Upload files to Telegram"},
+        {"cmd": "/gdupload", "desc": "Mirror files to Google Drive"},
+        {"cmd": "/ytupload", "desc": "Download via yt-dlp"},
+        {"cmd": "/glupload", "desc": "Download image galleries via gallery-dl"},
+        {"cmd": "/setname <name>", "desc": "Set custom filename"},
+        {"cmd": "/format", "desc": "Choose yt-dlp quality"},
+    ]},
+    {"name": "Manga", "items": [
+        {"cmd": "/search <name>", "desc": "Search all 35 manga sources"},
+        {"cmd": "/list", "desc": "Your tracked series"},
+        {"cmd": "/check", "desc": "Force a chapter check now"},
+        {"cmd": "/msettings", "desc": "Quality · interval · watermark · promo"},
+    ]},
+]
+
+ACTIVITY = [
+    ("Frieren S01E12 downloaded — 1080p Dual Audio", "ok"),
+    ("Uploaded “Frieren - 12.mkv” to Telegram (1.2 GB)", "ok"),
+    ("Circuit breaker tripped on gogo — host unreachable, skipping 900s", "warn"),
+    ("Queue cleared by owner via /cancel_all", "warn"),
+    ("New ongoing episode detected: One Piece E1082", "info"),
+    ("Source probe: 9/10 reachable", "ok"),
+    ("yt-dlp extraction finished in 14.2s", "info"),
+    ("Watchdog: memory at 71% — gc ran, cache trimmed", "warn"),
+]
+
+
+def status() -> dict:
+    t = time.monotonic() - START
+    wave = (math.sin(t / 7) + 1) / 2
+    pct = (t * 3.2) % 100
+    cpu = 18 + wave * 26
+    ram_pct = 54 + wave * 9
+    sources = []
+    for sid, label, host, ok, lat in SOURCES:
+        sources.append({"id": sid, "label": label, "host": host, "ok": ok,
+                        "latency_ms": lat, "note": "12 result(s)" if ok else "unreachable",
+                        "breaker": not ok})
+    activity = []
+    for i, (text, lvl) in enumerate(ACTIVITY):
+        activity.append({"text": text, "level": lvl, "ts": int(time.time()) - i * 47})
+    return {
+        "status": "degraded" if any(not s["ok"] for s in sources) else "ok",
+        "version": "7.0.0",
+        "uptime_s": int(t) + 41040,
+        "started_at": "2025-12-04 21:14 UTC",
+        "task": {
+            "active": True, "mode": "leech", "type": "normal", "engine": "aria2 / direct",
+            "name": "[S01-E12] Frieren Beyond Journeys End [1080p] [Dual Audio].mkv",
+            "percent": pct, "speed": "18.4 MB/s", "eta": "1m 12s",
+            "downloaded": "1.09 GB", "total": "1.24 GB", "elapsed_human": "1m 58s",
+            "files_done": 3, "files_total": 4,
+        },
+        "queue": {
+            "pending": 3, "current": True,
+            "items": [
+                {"index": 1, "links": 1, "title": "One Piece - 1082 [1080p].mkv", "first_link": "https://cdn.example/op-1082", "mode": "leech", "added_at": int(time.time()) - 120},
+                {"index": 2, "links": 2, "title": "Jujutsu Kaisen S02 batch", "first_link": "https://cdn.example/jjk-batch", "mode": "mirror", "added_at": int(time.time()) - 260},
+                {"index": 3, "links": 1, "title": "Dandadan E09 720p", "first_link": "https://cdn.example/ddd-09", "mode": "leech", "added_at": int(time.time()) - 400},
+            ],
+        },
+        "transfer": {
+            "total_down_bytes": 8_734_003_200, "files_sent": 12,
+            "files": [
+                {"name": "Frieren - 11.mkv", "size_human": "1.1 GB", "chat": "DUMP"},
+                {"name": "Frieren - 10.mkv", "size_human": "1.0 GB", "chat": "DUMP"},
+                {"name": "Dandadan - 08.mkv", "size_human": "780 MB", "chat": "DUMP"},
+            ],
+        },
+        "stats": {"total_tasks": 214, "failed_tasks": 3,
+                  "total_downloaded_bytes": 412_316_057_600,
+                  "total_uploaded_bytes": 398_908_293_120},
+        "system": {"cpu": round(cpu, 1), "cpu_cores": 8, "load": 1.42,
+                   "ram_used": int(ram_pct / 100 * 16 * 1024 ** 3), "ram_total": 16 * 1024 ** 3,
+                   "ram_percent": round(ram_pct, 1),
+                   "disk_used": 212 * 1024 ** 3, "disk_total": 320 * 1024 ** 3,
+                   "disk_free": 108 * 1024 ** 3, "disk_percent": 66.2,
+                   "process_rss": 486 * 1024 ** 2, "python": "3.11.9", "pid": 4242},
+        "settings": {"stream_upload": "media", "convert_video": "Yes", "split_video": "Split",
+                     "caption": "Regular", "prefix": "", "suffix": "", "thumbnail": True,
+                     "photo_mode": "Group", "auto_delete": True, "auto_delete_delay": 120,
+                     "bandwidth_limit": "unlimited"},
+        "keepalive": {"enabled": True, "interval": 300,
+                      "external_url": "https://animedl.onrender.com/health",
+                      "total_pings": 137, "failed_pings": 1, "last_ok_ago_s": 42.6,
+                      "last_error": None},
+        "watchdog": {"enabled": True, "interval": 60, "checks": 684,
+                     "mem_rss_mb": 486, "mem_action": "ok", "disk_free_mb": 110592,
+                     "disk_pressure": False, "task_idle_s": 0.0, "stall_actions": 2,
+                     "restarts": 0, "heartbeat_age_s": 12.4},
+        "telegram": {"connected": True, "username": "AnimeDLBot",
+                     "framework": "WZGram", "framework_version": "3.1.7",
+                     "workers": 100, "sleep_threshold": 60},
+        "engines": [
+            {"name": "N_m3u8DL-RE", "ok": True, "note": "HLS downloader"},
+            {"name": "ffmpeg", "ok": True, "note": "muxing & conversion"},
+            {"name": "yt-dlp", "ok": True, "note": "2000+ sites"},
+            {"name": "gallery-dl", "ok": True, "note": "image galleries"},
+            {"name": "aria2", "ok": True, "note": "multi-connection"},
+            {"name": "pymongo", "ok": True, "note": "database driver"},
+        ],
+        "manga": {"sources": 35, "installed": True},
+        "sources": sources,
+        "commands": COMMANDS,
+        "activity": activity,
+        "session": {"host": "animedl-7d9f", "platform": "Linux 5.15.0", "python": "3.11.9",
+                    "pid": 4242, "auth": False, "owner_set": True, "mongo": True},
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+LOGS = [
+    {"ts": "2025-12-06 21:02:11", "level": "info", "text": "main - 🚀 AnimeDL v6.0.0 fully started"},
+    {"ts": "2025-12-06 21:02:12", "level": "info", "text": "reliability - 💓 Keep-alive active — self-ping every 300s"},
+    {"ts": "2025-12-06 21:03:40", "level": "warning", "text": "anime_sources.gogo - circuit breaker OPEN — host unreachable, skipping for 900s"},
+    {"ts": "2025-12-06 21:04:02", "level": "info", "text": "cantarella.download - 📥 Downloading: Frieren [1080p]"},
+    {"ts": "2025-12-06 21:05:18", "level": "info", "text": "leechbot.uploader - Uploaded Frieren - 11.mkv (1.1 GB)"},
+    {"ts": "2025-12-06 21:06:31", "level": "error", "text": "leechbot.downloader - aria2 exited with code 3, retrying (1/3)"},
+    {"ts": "2025-12-06 21:06:58", "level": "info", "text": "leechbot.downloader - retry 1 succeeded"},
+]
+
+
+async def h_status(_request):
+    return web.json_response(status())
+
+
+async def h_logs(_request):
+    return web.json_response({"lines": LOGS})
+
+
+async def h_ping(_request):
+    return web.json_response({"status": "ok", "bot": "AnimeDL", "version": "7.0.0"})
+
+
+async def h_ok(_request):
+    return web.json_response({"ok": True, "message": "demo"})
+
+
+async def h_index(_request):
+    return web.FileResponse(PUBLIC / "index.html")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8099)))
+    args = parser.parse_args()
+
+    app = web.Application()
+    app.router.add_get("/api/v1/status", h_status)
+    app.router.add_get("/api/v1/logs", h_logs)
+    app.router.add_get("/api/v1/ping", h_ping)
+    app.router.add_post("/api/v1/cancel", h_ok)
+    app.router.add_post("/api/v1/queue/clear", h_ok)
+    app.router.add_post("/api/v1/sources/probe", h_status)
+    app.router.add_get("/health", h_ping)
+    app.router.add_static("/assets", PUBLIC)
+    for route in ("/", "/dashboard", "/console"):
+        app.router.add_get(route, h_index)
+
+    print(f"Console preview → http://0.0.0.0:{args.port}/  (demo data)")
+    web.run_app(app, host="0.0.0.0", port=args.port, print=None)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
