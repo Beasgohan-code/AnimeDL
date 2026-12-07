@@ -99,7 +99,16 @@ async def cb_fsub_back(client: Client, callback_query):
             continue
 
     if not buttons:
-        buttons.append([InlineKeyboardButton("ɴᴏ ᴄʜᴀɴɴᴇʟꜱ ꜰᴏᴜɴᴅ", callback_data="no_channels")])
+        # The admin-only "add channel" prompt would be a dead tap for
+        # non-admins, so only offer it inside an admin-gated flow.
+        is_admin = (callback_query.from_user.id == OWNER_ID
+                    or await db.is_admin(callback_query.from_user.id))
+        if is_admin:
+            buttons.append([InlineKeyboardButton("➕ ᴀᴅᴅ ᴀ ᴄʜᴀɴɴᴇʟ",
+                                                 callback_data="admin_addchnl_prompt")])
+        else:
+            buttons.append([InlineKeyboardButton("ɴᴏ ᴄʜᴀɴɴᴇʟꜱ ᴀᴅᴅᴇᴅ ʏᴇᴛ",
+                                                 callback_data="adl_close")])
 
     await callback_query.message.edit_text(
         "ꜱᴇʟᴇᴄᴛ ᴀ ᴄʜᴀɴɴᴇʟ ᴛᴏ ᴛᴏɢɢʟᴇ ɪᴛꜱ ꜰᴏʀᴄᴇ-ꜱᴜʙ ᴍᴏᴅᴇ:",

@@ -16,9 +16,9 @@
 #  pages expose a data-id + getSources JSON with a plain m3u8.
 # ============================================================================
 
+import logging
 import base64
 import json
-import logging
 import re
 import time
 from typing import Optional
@@ -241,8 +241,13 @@ def _keyless_extract(embed_url: str) -> Optional[dict]:
                     data["sources"] = parsed
         return data if data.get("sources") else None
       except Exception as e:
+        # Keep the reason instead of discarding it: a failed source is silent
+        # in the UI, so make it visible in logs (de-duplicated by logger level).
         last_err = e
+        logger.debug("megacloud stream extract failed: %s: %s", type(e).__name__, e)
         continue
+    if last_err is not None:
+        logger.debug("megacloud: all hosts exhausted (%s)", last_err)
     return None
 
 

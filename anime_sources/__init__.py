@@ -411,7 +411,7 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
         stream = resolved.streams[0]
         progress_queue.put({"status": f"ℹ️ {qual_str}ᴘ ɴᴏᴛ ᴀᴠᴀɪʟᴀʙʟᴇ — ᴜꜱɪɴɢ {stream.get('quality', 'auto')}"})
     if not stream:
-        progress_queue.put({"error": f"No stream available on this source."})
+        progress_queue.put({"error": "No stream available on this source."})
         return False
 
     save_name = f"{base_name}_{provider_id}"
@@ -462,6 +462,3 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
         progress_queue.put({"error": f"{provider.name}: {e}"})
         return False
 
-
-import os  # noqa: E402  (used in download_provider_episode)
-import re  # noqa: F402

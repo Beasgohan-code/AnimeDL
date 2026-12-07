@@ -320,7 +320,9 @@ async def handle_health_cmd(client: Client, message):
             ("🟢 Status", uikit.code("healthy" if not kd["disk_pressure"] and kd["mem_action"] != "hard" else "degraded")),
             ("⏱️ Uptime", uikit.code(uptime)),
             ("🧠 Memory", uikit.code(f"{uikit.bar(mem_pct, 12)} {kd['mem_rss_mb']} MB")),
-            ("💽 Disk free", uikit.code(f"{kd['disk_free_mb']} MB" if kd["disk_free_mb"] else "?")),
+            ("💽 Disk", uikit.code(
+                f"{uikit.bar(disk_pct, 12)} {disk_pct}% · "
+                f"{kd['disk_free_mb']} MB free" if kd["disk_free_mb"] else "?")),
             ("💓 Heartbeat", uikit.code(f"{kd['heartbeat_age_s']}s ago" if kd["heartbeat_age_s"] is not None else "n/a")),
         ])
         + uikit.details("🐕 Watchdog", uikit.kv([

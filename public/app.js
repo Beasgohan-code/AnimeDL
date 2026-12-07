@@ -738,6 +738,7 @@
       state.connected = true;
       state.lastSync = Date.now();
       hideGate();
+      $$(".skel-block[data-skel]").forEach((n) => n.remove());
       render();
       const btn = $("#btnRefresh");
       btn.disabled = false;
@@ -977,7 +978,16 @@
 
     $("#btnCancel").addEventListener("click", cancelTask);
     $("#btnQueueClear").addEventListener("click", clearQueue);
-    $("#btnQueueRefresh").addEventListener("click", () => { refresh({ silent: false }); loadLogs; });
+    $("#btnQueueRefresh").addEventListener("click", async () => {
+      const b = $("#btnQueueRefresh");
+      b.disabled = true;
+      try {
+        await Promise.all([
+          refresh({ silent: false }),
+          state.route === "logs" ? loadLogs() : Promise.resolve(),
+        ]);
+      } finally { b.disabled = false; }
+    });
     $("#btnSourcePing")?.addEventListener("click", probeSources);
     $("#btnLogRefresh")?.addEventListener("click", loadLogs);
     $("#btnReconnect")?.addEventListener("click", () => {
@@ -1053,6 +1063,25 @@
     });
   }
 
+  function paintSkeleton() {
+    if (state.data) return;               // already painted real data
+    const rows = (n) => Array.from({ length: n }, (_, i) =>
+      `<div class="skel-row"><div class="skel skel-w${40 + ((i * 17) % 45)}"></div>` +
+      `<div class="skel skel-sm"></div></div>`).join("");
+    ["#view-overview", "#view-system", "#view-sources", "#view-commands"].forEach((sel) => {
+      const node = $(sel);
+      if (node && !node.querySelector(".skel")) {
+        node.insertAdjacentHTML("afterbegin",
+          `<div class="skel-block" data-skel>${rows(4)}</div>`);
+      }
+    });
+    const task = $("#taskBody");
+    if (task && !task.textContent.trim()) {
+      task.innerHTML = `<div class="skel-block"><div class="skel skel-lg"></div>` +
+                       `<div class="skel skel-w70"></div><div class="skel skel-w50"></div></div>`;
+    }
+  }
+
   function scrollPalette() {
     const sel = $("#paletteList .palette-item[aria-selected='true']");
     if (sel) sel.scrollIntoView({ block: "nearest" });
@@ -1073,10 +1102,10 @@
     buildPalette();
     navigate(routeFromHash(), { push: false });
 
+    // First paint: skeleton placeholders while the first snapshot is in flight,
+    // so a cold/slow console never shows a blank page.
+    paintSkeleton();
     await refresh({ silent: true });
-    if (!$("#gate").hidden === false && !state.token) {
-      // First load without a token: probe once. If the API is open, we're in.
-    }
     connectWS();
     startPolling();
 

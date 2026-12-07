@@ -1,3 +1,4 @@
+from pyrogram import Client, filters
 from pyrogram.enums import ChatMemberStatus
 from pyrogram.errors import UserNotParticipant
 from cantarella.core.database import db
@@ -45,7 +46,6 @@ async def check_fsub(client, user_id):
     return True
 
 async def send_fsub_prompt(client, message):
-    user_id = message.chat.id
     buttons = []
 
     try:
@@ -98,3 +98,50 @@ async def send_fsub_prompt(client, message):
 
     except Exception as e:
         logger.error(f"Error in send_fsub_prompt: {e}")
+
+
+# ─────────────────────────────────────────────
+#  Retry a failed search (no retyping)
+# ─────────────────────────────────────────────
+@Client.on_callback_query(filters.regex("^retry_search_"))
+async def cb_retry_search(client: Client, callback_query):
+    """Replay the last failed query for this user.
+
+    The search handler stores (query, chat_id) in state.pending_queries when it
+    comes back empty, so the "retry" button on that card is actionable even
+    after the site recovers minutes later.
+    """
+    user_id = callback_query.from_user.id
+    try:
+        from cantarella.core.state import pending_queries
+        query, _chat_id = pending_queries.get(user_id, (None, None))
+    except Exception:
+        query = None
+
+    if not query:
+        return await callback_query.answer("⌛ ɴᴏ ᴘᴇɴᴅɪɴɢ ꜱᴇᴀʀᴄʜ — ꜱᴇɴᴅ ᴛʜᴇ ɴᴀᴍᴇ ᴀɢᴀɪɴ.",
+                                           show_alert=True)
+
+    await callback_query.answer("🔁 ʀᴇᴛʀʏɪɴɢ…")
+    try:
+        await callback_query.message.delete()
+    except Exception:
+        pass
+
+    # Re-enter the normal search path through the public handler. handle_url only
+    # touches .text/.from_user/.chat/.id/.reply, so a tiny shim is enough and
+    # keeps the retry following exactly the same code path as a typed query.
+    from types import SimpleNamespace
+    from cantarella.telegram.plugins.search import handle_url
+
+    shim = SimpleNamespace(
+        text=query,
+        from_user=callback_query.from_user,
+        chat=callback_query.message.chat,
+        id=callback_query.message.id,
+        reply=callback_query.message.reply,
+    )
+    try:
+        await handle_url(client, shim)
+    except Exception as e:
+        await client.send_message(user_id, f"<blockquote>❌ ʀᴇᴛʀʏ ꜰᴀɪʟᴇᴅ: {e}</blockquote>")

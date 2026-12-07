@@ -133,6 +133,7 @@ framework, no CDN. It is served by the same process on `$PORT` at `/` (and on
 | **Live overview** | Active transfer with ring gauge, speed / ETA / size, KPI cards with sparklines, ring-gauge vitals |
 | **Queue** | Pending tasks, the running item, files delivered this session, one-click cancel / clear |
 | **Activity** | Event stream fed by task lifecycle, uploads, watchdog actions and a `WARNING+` log bridge |
+| **First paint** | Skeleton rows while the first snapshot is in flight — never a blank console on a cold start |
 | **System** | CPU / RAM / disk gauges, full keep-alive and watchdog telemetry, runtime + throughput tables |
 | **Sources** | Live probe of every anime provider (latency, circuit-breaker state) and engine availability |
 | **Commands** | Searchable reference of every Telegram command, click to copy |
@@ -162,6 +163,45 @@ Preview the UI locally with demo data — no Telegram credentials needed:
 ```bash
 python3 scripts/preview_console.py --port 8099   # → http://localhost:8099
 ```
+
+### Console static assets
+
+The bundle is served under `/assets/` **and** at bare `/styles.css`, `/app.js`,
+so the console renders correctly behind a reverse proxy that rewrites the base
+path. A missing asset used to fail silently as an unstyled page.
+
+## 🧪 Quality gate
+
+Every change is checked by four suites plus a static-analysis gate. All of it
+runs without Telegram credentials or a live MongoDB.
+
+```bash
+# 1. static analysis — the crash-class set must stay empty
+ruff check --select E9,F63,F7,F82,F821,F823,B006,B008,B904,B012 .
+
+# 2. unit/behaviour suites
+python3 tests/test_manga.py         # manga engine
+python3 tests/test_admin.py         # admin surface
+python3 tests/test_v4202.py         # download pipeline invariants
+python3 tests/test_ux_guards.py     # UX regressions (see below)
+
+# 3. console smoke test (headless)
+python3 scripts/preview_console.py --port 8099 &
+npm i jsdom && node tests/web/console_smoke.js 8099
+```
+
+**`tests/test_ux_guards.py`** fences off three bug classes that shipped before
+and were invisible in logs:
+
+| Guard | What it catches |
+|---|---|
+| **Dead buttons** | A button whose `callback_data` no handler routes — taps did nothing at all. Understands `filters.regex` handlers, the leech catch-all whitelist, and string-compare dispatchers. |
+| **Unbound locals** | Augmented assignment on a module global without a `global` declaration → `UnboundLocalError` swallowed by `try/except`, feature silently dead. |
+| **Missing indexes** | Ban / force-sub / favourites / continue-watching lookups are per-message hot paths; the index plan must cover them. |
+
+**`tests/web/console_smoke.js`** boots `index.html` + `app.js` in jsdom, walks
+all eight views, and fails on any JS error, a blank view, a skeleton that never
+clears, or an unpopulated Framework card.
 
 ## 📋 Commands (highlights)
 

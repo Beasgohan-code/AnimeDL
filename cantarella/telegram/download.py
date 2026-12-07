@@ -1,3 +1,4 @@
+import logging
 from pyrogram.enums import ParseMode
 from pyrogram import Client
 import re
@@ -11,6 +12,8 @@ from cantarella.core.utils import is_video_file
 from cantarella.core.images import get_random_image
 from cantarella.core.database import db
 from config import LOG_CHANNEL
+
+logger = logging.getLogger(__name__)
 
 
 async def schedule_deletion(client: Client, chat_id: int, message_id: int, delay: int, notify_msg_id: int = None):
@@ -65,7 +68,7 @@ async def run_episode_batch(client, message, episodes, quality, target_chat,
                 else:
                     fail_n[0] += 1
             except Exception as e:
-                print(f"Batch episode failed ({ep.get('title', '?')}): {e}")
+                logger.warning(f"Batch episode failed ({ep.get('title', '?')}): {e}")
                 msgs = None
                 fail_n[0] += 1
             done[0] += 1
@@ -101,11 +104,11 @@ async def _handle_download(client: Client, message, url, status_msg, is_playlist
             status_msg = new_status_msg
             await asyncio.sleep(0.3)
         except FloodWait as e:
-            print(f"FloodWait on progress message: {e}. Suppressing.")
+            logger.info(f"FloodWait on progress message: {e}. Suppressing.")
             progress_chat_id = None # Disable progress updates for this run if we hit floodwait
             pass
         except Exception as e:
-            print(f"Failed to send status to LOG_CHANNEL: {e}")
+            logger.warning(f"Failed to send status to LOG_CHANNEL: {e}")
             progress_chat_id = None
             pass
 
@@ -169,7 +172,8 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
 
                 def format_size(b):
                     for unit in ['B', 'KB', 'MB', 'GB']:
-                        if b < 1024: return f"{b:.1f} {unit}"
+                        if b < 1024:
+                            return f"{b:.1f} {unit}"
                         b /= 1024
                     return f"{b:.1f} TB"
 
@@ -221,7 +225,7 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                         if await _db.get_user_setting(0, "dm_copy", False):
                             await client.copy_message(user_chat_id, chat_id, up_msg.id)
                 except Exception as _dm_err:
-                    print(f"DM copy failed (user must have started the bot): {_dm_err}")
+                    logger.warning(f"DM copy failed (user must have started the bot): {_dm_err}")
 
                 # --- Auto-Delete Logic for User PM ---
                 # Check if this is a private chat (user PM) or if we should delete in the target chat too
@@ -265,8 +269,6 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
         current_episode_title = "Unknown"
         last_text = ""
         last_edit_time = 0
-        last_user_edit_time = 0
-        last_user_text = ""
         dl_status = {'sub': None, 'dub': None}
 
         while thread.is_alive() or not progress_q.empty() or not upload_q.empty() or active_uploads[0] > 0:

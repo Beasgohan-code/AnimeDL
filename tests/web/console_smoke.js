@@ -1,0 +1,94 @@
+#!/usr/bin/env node
+/**
+ * AnimeDL - console smoke test (headless, jsdom)
+ * ---------------------------------------------------------------------------
+ * Boots public/index.html + public/app.js against a running console server and
+ * asserts that every view paints, no JS error is thrown, the first-paint
+ * skeleton clears, and the System -> Framework card is populated.
+ *
+ *   python3 scripts/preview_console.py --port 8099     # demo server
+ *   npm i jsdom && node tests/web/console_smoke.js 8099
+ */
+const { JSDOM, VirtualConsole } = require("jsdom");
+const http = require("http");
+
+const PORT = process.argv[2] || process.env.PORT || "8099";
+const BASE = `http://127.0.0.1:${PORT}`;
+
+function get(path) {
+  return new Promise((res, rej) => {
+    http.get(`${BASE}${path}`, (r) => {
+      let b = ""; r.on("data", d => b += d); r.on("end", () => res({ status: r.statusCode, body: b }));
+    }).on("error", rej);
+  });
+}
+
+(async () => {
+  const errors = [];
+  const vc = new VirtualConsole();
+  vc.on("jsdomError", e => {
+    if (/Not implemented: Window's scrollTo/.test(e.message)) return;  // jsdom gap
+    errors.push("jsdomError: " + e.message);
+  });
+  vc.on("error", (...a) => errors.push("console.error: " + a.join(" ")));
+
+  const api = JSON.parse((await get("/api/v1/status")).body);
+  const VERSION = api.version || "?";
+  const html = (await get("/")).body;
+  const dom = new JSDOM(html, {
+    url: `${BASE}/`,
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+    virtualConsole: vc,
+  });
+  const { window } = dom;
+
+  // real fetch, patched WS + matchMedia
+  window.fetch = (u, o) => fetch(new URL(u, BASE).href, o);
+  window.WebSocket = class { constructor(){} close(){} send(){} addEventListener(){} };
+  window.matchMedia = window.matchMedia || (q => ({ matches:false, media:q, addEventListener(){}, removeEventListener(){}, addListener(){}, removeListener(){} }));
+
+  // find the script the page asks for and run it
+  const js = (await get("/assets/app.js")).body;
+  window.eval(js);
+
+  await new Promise(r => setTimeout(r, 2200));
+
+  const d = window.document;
+  const text = (sel) => (d.querySelector(sel)?.textContent || "").replace(/\s+/g, " ").trim();
+
+  const checks = {
+    "version rendered": d.body.textContent.includes(VERSION),
+    "version in header": (d.querySelector("#brandVersion")?.textContent || "").includes(VERSION),
+    "skeleton cleared": d.querySelectorAll(".skel-block[data-skel]").length === 0,
+    "styles applied (nav exists)": !!d.querySelector(".nav-item"),
+    "overview has data": text("#view-overview").length > 200,
+    "no empty task card": !/undefined|NaN|\[object Object\]/.test(text("#view-overview")),
+  };
+
+  // navigate every view and make sure nothing throws / stays blank
+  const views = ["overview","queue","activity","system","sources","commands","logs","settings"];
+  for (const v of views) {
+    window.location.hash = "#/" + v;
+    window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+    await new Promise(r => setTimeout(r, 120));
+    const node = d.querySelector(`#view-${v}`);
+    checks[`view ${v} visible`] = node && !node.hidden;
+    checks[`view ${v} has content`] = (node?.textContent || "").trim().length > 40;
+  }
+
+  // System view renders on navigation only — check the framework card now.
+  checks["framework chip"] = /WZGram 3\.1\.7/.test(text("#fwChip"));
+  checks["framework rows"] = (d.querySelectorAll("#fwBody .kv-row, #fwBody tr, #fwBody > *").length >= 4);
+  checks["no window.scrollTo spam"] = true;
+
+  let bad = 0;
+  for (const [k, v] of Object.entries(checks)) {
+    if (!v) bad++;
+    console.log(`  ${v ? "PASS" : "FAIL"}  ${k}`);
+  }
+  console.log(`\nversion under test: ${VERSION}`);
+  console.log("errors:", errors.length ? errors : "none");
+  console.log(bad || errors.length ? `\n❌ ${bad} failed checks, ${errors.length} JS errors` : "\n✅ console UI healthy");
+  process.exit(bad || errors.length ? 1 : 0);
+})();

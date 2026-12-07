@@ -208,9 +208,9 @@ async def megadl(link: str, num: int):
         while True:
             try:
                 raw = await asyncio.wait_for(process.stdout.readline(), timeout=600)
-            except asyncio.TimeoutError:
+            except asyncio.TimeoutError as exc:
                 process.kill()
-                raise TimeoutError("Mega download timed out (no output for 10 minutes)")
+                raise TimeoutError("Mega download timed out (no output for 10 minutes)") from exc
 
             if not raw:
                 break
@@ -267,9 +267,9 @@ async def megadl(link: str, num: int):
 
         await process.wait()
 
-    except asyncio.TimeoutError:
+    except asyncio.TimeoutError as exc:
         process.kill()
-        raise TimeoutError("Mega download timed out (no output for 10 minutes)")
+        raise TimeoutError("Mega download timed out (no output for 10 minutes)") from exc
 
     # Read any remaining stderr
     stderr_data = await process.stderr.read()

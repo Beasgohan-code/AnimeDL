@@ -932,6 +932,14 @@ def register_routes(app: web.Application, *, include_console: bool = True,
         except Exception:  # already mounted by the other server
             pass
 
+        # Bare filenames as well: index.html is reachable at "/" and some
+        # reverse proxies strip the prefix, which used to 404 the stylesheet
+        # and script and render the console completely unstyled.
+        for asset in ("styles.css", "app.js"):
+            if (public / asset).is_file():
+                add("GET", f"/{asset}",
+                    lambda _r, _p=public / asset: web.FileResponse(_p))
+
         async def _console(_request):
             return web.FileResponse(public / "index.html")
 

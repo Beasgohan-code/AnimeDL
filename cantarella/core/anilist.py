@@ -1,15 +1,18 @@
+import logging
 from aiohttp import ClientSession
 from asyncio import sleep as asleep
 from random import choice
 from datetime import datetime
 import re
 
+logger = logging.getLogger(__name__)
+
 # Simple cache for AniList data
 ani_cache = {}
 # Dummy reporting utility
 class Report:
     async def report(self, message, level="info", log=True):
-        print(f"[{level.upper()}] {message}")
+        logger.info(f"[{level.upper()}] {message}")
 
 rep = Report()
 
@@ -19,7 +22,7 @@ def handle_logs(func):
         try:
             return await func(*args, **kwargs)
         except Exception as e:
-            print(f"Error in {func.__name__}: {e}")
+            logger.warning(f"Error in {func.__name__}: {e}")
             return None
     return wrapper
 

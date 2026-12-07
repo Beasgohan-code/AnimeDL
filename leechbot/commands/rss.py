@@ -77,7 +77,7 @@ async def rss_list_command(client, message):
         )
 
     msg = await message.reply_text(
-        f"<b>📰 RSS Feeds</b>\n\n" + "\n\n".join(lines),
+        "<b>📰 RSS Feeds</b>\n\n" + "\n\n".join(lines),
         link_preview_options=types.LinkPreviewOptions(is_disabled=True),
     )
     await message_deleter(message, msg)

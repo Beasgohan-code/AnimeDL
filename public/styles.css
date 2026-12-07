@@ -846,3 +846,24 @@ input:focus, select:focus { outline: none; border-color: var(--acc); box-shadow:
     transition-duration: 0.001ms !important;
   }
 }
+
+/* --------------------------------------------------------------------------
+   19. First-paint skeleton rows
+   -------------------------------------------------------------------------- */
+.skel-block { display: flex; flex-direction: column; gap: 12px; margin-bottom: 4px; }
+.skel-row { display: flex; align-items: center; gap: 12px; }
+.skel { height: 12px; border-radius: 7px; flex: 0 0 auto; }
+.skel-sm { width: 74px; height: 12px; }
+.skel-lg { width: 58%; height: 18px; }
+.skel-w70 { width: 70%; }
+.skel-w50 { width: 50%; }
+.skel-w40 { width: 40%; }
+.skel-w45 { width: 45%; }
+.skel-w55 { width: 55%; }
+.skel-w60 { width: 60%; }
+.skel-w65 { width: 65%; }
+.skel-w75 { width: 75%; }
+.skel-w80 { width: 80%; }
+@media (prefers-reduced-motion: reduce) {
+  .skel { animation: none; }
+}

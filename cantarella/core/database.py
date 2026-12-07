@@ -34,6 +34,19 @@ class Database:
             self.col    = self.user_data
             self.users  = self.user_data
             self.admins = self.admins_data
+
+            # Hot-path indexes. Everything else in the bot is a $set on an
+            # _id key, but these collections are scanned by field on every
+            # message (ban check, fsub check, favourites, watch next), so
+            # without them a growing deployment does a full COLLSCAN per
+            # update. create_index is idempotent — safe on every boot.
+            self._index_plan = [
+                (self.fsub_data,      [("channel_id", 1)], {}),
+                (self.favorites,      [("user_id", 1)], {}),
+                (self.watch_history,  [("user_id", 1)], {}),
+                (self.manga_subs,     [("uid", 1)], {}),
+                (self.mapped_channels,[("anime_names", 1)], {}),
+            ]
         else:
             # Graceful no-op when MONGO_URL is not set
             self.client = self.db = None
@@ -44,7 +57,23 @@ class Database:
             self.rqst_fsub_data = self.rqst_fsub_Channel_data = None
             self.sequence_mode = self.processed = self.settings = None
             self.col = self.users = self.admins = None
+            self._index_plan = []
             logging.warning("MONGO_URL not set — database features will be disabled.")
+
+    async def ensure_indexes(self) -> dict:
+        """Create the hot-path indexes once per boot (idempotent, non-fatal)."""
+        created, failed = 0, []
+        for collection, keys, opts in getattr(self, "_index_plan", []):
+            if collection is None:
+                continue
+            try:
+                await collection.create_index(keys, **opts)
+                created += 1
+            except Exception as exc:
+                failed.append(f"{collection.name}: {exc}")
+        if created or failed:
+            logging.info("DB indexes ready (%d ok, %d failed)", created, len(failed))
+        return {"created": created, "failed": failed}
 
     # ══════════════════════════════════════════════════════
     #  USER MANAGEMENT
@@ -331,9 +360,13 @@ class Database:
     async def get_mapped_channel(self, title: str):
         if self.mapped_channels is None:
             return None
-        cursor = self.mapped_channels.find({})
-        channels = await cursor.to_list(None)
-        title_lower = title.lower()
+        # Cap the scan: mappings are a handful of channels, but a runaway
+        # collection must never block a publish. Cache is unneeded at this size.
+        cursor = self.mapped_channels.find({}).limit(500)
+        channels = await cursor.to_list(500)
+        title_lower = (title or "").lower()
+        if not title_lower:
+            return None
 
         for doc in channels:
             for mapped_name in doc.get("anime_names", []):

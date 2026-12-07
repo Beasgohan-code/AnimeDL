@@ -98,10 +98,10 @@ class AniWorldSource(BaseProvider):
                            r'/staffel-\d+)"', page)
         # de-dup preserving order; fall back to season 1
         seen, out = set(), []
-        for l in links:
-            if l not in seen:
-                seen.add(l)
-                out.append(l)
+        for season_link in links:
+            if season_link not in seen:
+                seen.add(season_link)
+                out.append(season_link)
         return out or [f"/anime/stream/{slug}/staffel-1"]
 
     def _fetch_episodes(self, slug: str) -> list:

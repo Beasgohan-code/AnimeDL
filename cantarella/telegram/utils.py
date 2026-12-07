@@ -1,5 +1,8 @@
+import logging
 from pyrogram import Client
 from pyrogram.types import BotCommand
+
+logger = logging.getLogger(__name__)
 
 async def set_bot_commands(client: Client):
     """Automatically register the unified AnimeDL command menu
@@ -74,6 +77,6 @@ async def set_bot_commands(client: Client):
     ]
     try:
         await client.set_bot_commands(commands)
-        print("Bot commands setup successfully!")
+        logger.info("Bot commands setup successfully!")
     except Exception as e:
-        print(f"Failed to setup bot commands: {e}")
+        logger.warning(f"Failed to setup bot commands: {e}")

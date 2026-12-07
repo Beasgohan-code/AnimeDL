@@ -296,6 +296,8 @@ async def handle_ws(request):
 
 async def broadcast_update(data: dict = None):
     """Send update to all connected WebSocket clients."""
+    global _ws_clients
+
     if not _ws_clients:
         return
 
@@ -303,12 +305,13 @@ async def broadcast_update(data: dict = None):
         data = _get_bot_state()
 
     dead = set()
-    for ws in _ws_clients:
+    for ws in list(_ws_clients):
         try:
             await ws.send_json(data)
         except Exception:
             dead.add(ws)
-    _ws_clients -= dead
+    if dead:
+        _ws_clients -= dead
 
 
 _broadcast_task = None

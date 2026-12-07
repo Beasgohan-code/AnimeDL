@@ -1,3 +1,4 @@
+import logging
 from cantarella.core.proxy import get_random_proxy, get_proxy_dict
 from curl_cffi import requests as c_requests
 import json
@@ -6,6 +7,8 @@ import subprocess
 import shutil
 import os
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 class AnimetsuScraper:
     BASE_URL = "https://animetsu.live"
@@ -37,9 +40,11 @@ class AnimetsuScraper:
             Path("/usr/local/bin/N_m3u8DL-RE"),
         ]
         for p in candidates:
-            if p.exists(): return p
+            if p.exists():
+                return p
         which_path = shutil.which("N_m3u8DL-RE")
-        if which_path: return Path(which_path)
+        if which_path:
+            return Path(which_path)
         return None
 
     def search_anime(self, query):
@@ -60,7 +65,7 @@ class AnimetsuScraper:
                     })
                 return results
         except Exception as e:
-            print(f"Animetsu search error: {e}")
+            logger.warning(f"Animetsu search error: {e}")
         return []
 
     def get_anime_info(self, anime_id):
@@ -70,7 +75,7 @@ class AnimetsuScraper:
             if resp.status_code == 200:
                 return resp.json()
         except Exception as e:
-            print(f"Animetsu info error: {e}")
+            logger.warning(f"Animetsu info error: {e}")
         return None
 
     def list_episodes(self, anime_id):
@@ -93,7 +98,7 @@ class AnimetsuScraper:
                     })
                 return results
         except Exception as e:
-            print(f"Animetsu list episodes error: {e}")
+            logger.warning(f"Animetsu list episodes error: {e}")
         return []
 
     def get_episode_servers(self, anime_id, ep_num):
@@ -103,7 +108,7 @@ class AnimetsuScraper:
             if resp.status_code == 200:
                 return resp.json()
         except Exception as e:
-            print(f"Animetsu servers error: {e}")
+            logger.warning(f"Animetsu servers error: {e}")
         return []
 
     def get_schedule(self, date_str=None):
@@ -141,7 +146,7 @@ class AnimetsuScraper:
                     })
                 return results
         except Exception as e:
-            print(f"Animetsu schedule error: {e}")
+            logger.warning(f"Animetsu schedule error: {e}")
         return []
 
     def get_episode_sources(self, anime_id, ep_num, server='default', source_type='sub'):
@@ -157,7 +162,7 @@ class AnimetsuScraper:
                         src['url'] = f"{self.BASE_URL}{src['url']}"
                 return data
         except Exception as e:
-            print(f"Animetsu sources error: {e}")
+            logger.warning(f"Animetsu sources error: {e}")
         return None
 
     def fetch_recently_updated(self, page=1, per_page=12):
@@ -179,7 +184,7 @@ class AnimetsuScraper:
                     })
                 return results
         except Exception as e:
-            print(f"Animetsu recent error: {e}")
+            logger.warning(f"Animetsu recent error: {e}")
         return []
 
     def get_home_sections(self):
@@ -189,7 +194,7 @@ class AnimetsuScraper:
             if resp.status_code == 200:
                 return resp.json()
         except Exception as e:
-            print(f"Animetsu home sections error: {e}")
+            logger.warning(f"Animetsu home sections error: {e}")
         return {}
 
     def download_episode(self, url, quality="auto", name_override=None, season_override=None, ep_num_override=None):
@@ -205,7 +210,8 @@ class AnimetsuScraper:
 
         info = self.get_anime_info(anime_id)
         if not info or not isinstance(info, dict):
-            if self.progress_queue: self.progress_queue.put({'error': 'Could not fetch anime info from Animetsu.'})
+            if self.progress_queue:
+                self.progress_queue.put({'error': 'Could not fetch anime info from Animetsu.'})
             return False
 
         title_dict = info.get('title', {})
@@ -216,8 +222,10 @@ class AnimetsuScraper:
         # 1. Fetch Sub & Dub data
         sub_data = self.get_episode_sources(anime_id, ep_num, source_type='sub')
         dub_data = self.get_episode_sources(anime_id, ep_num, source_type='dub')
-        if not isinstance(sub_data, dict): sub_data = None
-        if not isinstance(dub_data, dict): dub_data = None
+        if not isinstance(sub_data, dict):
+            sub_data = None
+        if not isinstance(dub_data, dict):
+            dub_data = None
 
         is_dub_only = False
         if not sub_data or not sub_data.get('sources'):
@@ -228,14 +236,16 @@ class AnimetsuScraper:
                 is_dub_only = True
 
         if not sub_data or not sub_data.get('sources'):
-            if self.progress_queue: self.progress_queue.put({'error': 'Could not find video sources on Animetsu.'})
+            if self.progress_queue:
+                self.progress_queue.put({'error': 'Could not find video sources on Animetsu.'})
             return False
 
         # 2. Select Source and Quality (dict-only — junk/string entries would
         # crash src.get with "'str' object has no attribute 'get'")
         sources = [s for s in (sub_data.get('sources') or []) if isinstance(s, dict)]
         if not sources:
-            if self.progress_queue: self.progress_queue.put({'error': 'No usable video sources on Animetsu.'})
+            if self.progress_queue:
+                self.progress_queue.put({'error': 'No usable video sources on Animetsu.'})
             return False
         selected_source = sources[0]
         if quality != "auto":
@@ -249,8 +259,10 @@ class AnimetsuScraper:
 
         # 3. Preparation
         def sanitize(name): return re.sub(r'[\\/*?:"<>|]', "", name)
-        try: from config import FORMAT
-        except ImportError: FORMAT = "[S{season}-E{episode}] {title} [{quality}] [{audio}]"
+        try:
+            from config import FORMAT
+        except ImportError:
+            FORMAT = "[S{season}-E{episode}] {title} [{quality}] [{audio}]"
 
         if is_dub_only:
             audio_label = "EN"
@@ -290,12 +302,14 @@ class AnimetsuScraper:
                 "--download-retry-count", "5",
                 "--auto-select"
             ]
-            if self.proxy: cmd.extend(["--custom-proxy", self.proxy])
+            if self.proxy:
+                cmd.extend(["--custom-proxy", self.proxy])
 
             process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
             while True:
                 line = process.stdout.readline()
-                if not line: break
+                if not line:
+                    break
                 line = line.decode('utf-8', errors='replace').strip()
 
                 if "%" in line and self.progress_queue:
@@ -325,7 +339,8 @@ class AnimetsuScraper:
 
         # Download Sub (Main Video)
         if not run_n_m3u8dl(m3u8_url, f"{base_filename}_sub", 'sub'):
-            if self.progress_queue: self.progress_queue.put({'error': 'Video download failed'})
+            if self.progress_queue:
+                self.progress_queue.put({'error': 'Video download failed'})
             return False
 
         # Download Dub (Audio Only) if available
@@ -346,42 +361,56 @@ class AnimetsuScraper:
                 try:
                     r = self.session.get(s['url'], timeout=10)
                     if r.status_code == 200:
-                        with open(sub_path, 'wb') as f: f.write(r.content)
+                        with open(sub_path, 'wb') as f:
+                            f.write(r.content)
                         sub_files.append((sub_path, lang))
-                except: pass
+                except:
+                    pass
 
         # 6. Merge with ffmpeg
         # Identify downloaded files
         for f in task_dir.iterdir():
-            if f.name.startswith(f"{base_filename}_sub."): f.rename(video_temp)
-            elif f.name.startswith(f"{base_filename}_dub."): f.rename(audio_temp)
+            if f.name.startswith(f"{base_filename}_sub."):
+                f.rename(video_temp)
+            elif f.name.startswith(f"{base_filename}_dub."):
+                f.rename(audio_temp)
 
         if not video_temp.exists():
-            if self.progress_queue: self.progress_queue.put({'error': 'Video file missing after download.'})
+            if self.progress_queue:
+                self.progress_queue.put({'error': 'Video file missing after download.'})
             return False
 
         if not dub_downloaded and not sub_files:
             video_temp.replace(final_file)
         else:
-            if self.progress_queue: self.progress_queue.put({'status': f"🎬 **Merging Tracks for: Episode {ep_num}**"})
+            if self.progress_queue:
+                self.progress_queue.put({'status': f"🎬 **Merging Tracks for: Episode {ep_num}**"})
             cmd = ['ffmpeg', '-y', '-i', str(video_temp)]
-            if dub_downloaded: cmd.extend(['-i', str(audio_temp)])
-            for s_path, _ in sub_files: cmd.extend(['-i', str(s_path)])
+            if dub_downloaded:
+                cmd.extend(['-i', str(audio_temp)])
+            for s_path, _ in sub_files:
+                cmd.extend(['-i', str(s_path)])
 
             cmd.extend(['-map', '0:v', '-map', '0:a'])
-            if dub_downloaded: cmd.extend(['-map', '1:a:0'])
+            if dub_downloaded:
+                cmd.extend(['-map', '1:a:0'])
 
             sub_offset = 2 if dub_downloaded else 1
-            for i in range(len(sub_files)): cmd.extend(['-map', f'{i + sub_offset}:s'])
+            for i in range(len(sub_files)):
+                cmd.extend(['-map', f'{i + sub_offset}:s'])
 
             cmd.extend(['-c', 'copy', '-c:s', 'srt'])
             cmd.extend(['-metadata:s:a:0', 'language=jpn', '-metadata:s:a:0', 'title=Japanese'])
-            if dub_downloaded: cmd.extend(['-metadata:s:a:1', 'language=eng', '-metadata:s:a:1', 'title=English'])
-            if sub_files: cmd.extend(['-disposition:s:0', 'default'])
+            if dub_downloaded:
+                cmd.extend(['-metadata:s:a:1', 'language=eng', '-metadata:s:a:1', 'title=English'])
+            if sub_files:
+                cmd.extend(['-disposition:s:0', 'default'])
 
             cmd.append(str(final_file))
-            try: subprocess.run(cmd, check=True, capture_output=True)
-            except: video_temp.replace(final_file)
+            try:
+                subprocess.run(cmd, check=True, capture_output=True)
+            except:
+                video_temp.replace(final_file)
 
         shutil.rmtree(task_dir, ignore_errors=True)
         if self.progress_queue:
@@ -390,4 +419,4 @@ class AnimetsuScraper:
 
 if __name__ == '__main__':
     scraper = AnimetsuScraper()
-    print(scraper.search_anime('naruto'))
+    logger.info(scraper.search_anime('naruto'))

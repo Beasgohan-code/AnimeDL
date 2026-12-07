@@ -1,7 +1,10 @@
+import logging
 from cantarella.core.proxy import get_random_proxy, get_proxy_dict
 import requests
 from bs4 import BeautifulSoup
 from curl_cffi import requests as c_requests
+
+logger = logging.getLogger(__name__)
 BASE_URL = "https://aniwatchtv.to"
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -18,7 +21,7 @@ def search_anime(query, source="aniwatch"):
         if source in ("hianime", "allanime", "gogo", "animepahe", "consumet", "aniwatchapi"):
             return search_provider(source, query)
     except Exception as engine_error:
-        print(f"Multi-source search error: {engine_error}")
+        logger.warning(f"Multi-source search error: {engine_error}")
 
     search_url = f"{BASE_URL}/search?keyword={query.replace(' ', '+')}"
     try:
@@ -65,11 +68,11 @@ def search_anime(query, source="aniwatch"):
 
         return results
     except Exception as e:
-        print(f"Search error: {e}")
+        logger.warning(f"Search error: {e}")
         return []
 
 if __name__ == '__main__':
-    print(search_anime('naruto'))
+    logger.info(search_anime('naruto'))
 
 
 _SEARCH_POOL = None  # shared, never joined — slow sources can't stall answers

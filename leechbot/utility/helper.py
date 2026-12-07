@@ -790,7 +790,6 @@ async def status_bar(down_msg: str, speed: str, percentage: float, eta: str,
     try:
         if isTimeOver():
             # Always strip from full prefix to prevent duplicate sysinfo blocks
-            from leechbot.utility.variables import Messages
             full_prefix = _strip_sysinfo(Messages.task_msg + Messages.status_head)
             await uikit.edit_where(
                 app, MSG.status_msg.chat.id, MSG.status_msg.id,

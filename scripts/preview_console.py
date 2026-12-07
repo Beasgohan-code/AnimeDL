@@ -93,7 +93,7 @@ def status() -> dict:
         activity.append({"text": text, "level": lvl, "ts": int(time.time()) - i * 47})
     return {
         "status": "degraded" if any(not s["ok"] for s in sources) else "ok",
-        "version": "7.0.0",
+        "version": "7.1.0",
         "uptime_s": int(t) + 41040,
         "started_at": "2025-12-04 21:14 UTC",
         "task": {
@@ -181,7 +181,7 @@ async def h_logs(_request):
 
 
 async def h_ping(_request):
-    return web.json_response({"status": "ok", "bot": "AnimeDL", "version": "7.0.0"})
+    return web.json_response({"status": "ok", "bot": "AnimeDL", "version": "7.1.0"})
 
 
 async def h_ok(_request):
@@ -206,6 +206,10 @@ def main() -> int:
     app.router.add_post("/api/v1/sources/probe", h_status)
     app.router.add_get("/health", h_ping)
     app.router.add_static("/assets", PUBLIC)
+    # Bare filenames too, so the console works whether index.html is served
+    # from / or opened through a proxy that rewrites the base path.
+    app.router.add_get("/styles.css", lambda _r: web.FileResponse(PUBLIC / "styles.css"))
+    app.router.add_get("/app.js", lambda _r: web.FileResponse(PUBLIC / "app.js"))
     for route in ("/", "/dashboard", "/console"):
         app.router.add_get(route, h_index)
 

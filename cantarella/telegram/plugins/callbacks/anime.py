@@ -249,8 +249,10 @@ async def on_cancel_range(client: Client, callback_query):
     if user_id in user_range_data:
         msg_id = user_range_data[user_id].get('msg_id')
         if msg_id:
-            try: await client.delete_messages(callback_query.message.chat.id, msg_id)
-            except: pass
+            try:
+                await client.delete_messages(callback_query.message.chat.id, msg_id)
+            except:
+                pass
         del user_range_data[user_id]
     await callback_query.answer("❌ ʀᴀɴɢᴇ ᴅᴏᴡɴʟᴏᴀᴅ ᴄᴀɴᴄᴇʟʟᴇᴅ.")
 
@@ -267,7 +269,8 @@ async def handle_range_input(client: Client, message):
     try:
         await message.delete()
         await message.reply_to_message.delete()
-    except: pass
+    except:
+        pass
 
     text = message.text.strip()
     match = re.match(r"(\d+)-(\d+)", text)
@@ -390,8 +393,10 @@ async def on_start_range_dl(client: Client, callback_query):
         return await callback_query.answer("❌ ɴᴏ ᴇᴘɪꜱᴏᴅᴇꜱ ғᴏᴜɴᴅ ɪɴ ᴛʜɪꜱ ʀᴀɴɢᴇ.", show_alert=True)
 
     await callback_query.answer(f"📥 ꜱᴛᴀʀᴛɪɴɢ ʀᴀɴɢᴇ ᴅᴏᴡɴʟᴏᴀᴅ ғᴏʀ {len(selected_episodes)} ᴇᴘɪꜱᴏᴅᴇꜱ...")
-    try: await callback_query.message.delete()
-    except: pass
+    try:
+        await callback_query.message.delete()
+    except:
+        pass
 
     from cantarella.telegram.download import _handle_download, run_episode_batch
     from cantarella.telegram.pages import post_to_main_channel

@@ -262,7 +262,7 @@ async def _upload_photo_with_progress(file_path: str, caption: Optional[str], ph
 
     except FloodWait as e:
         if _retry_depth >= 10:
-            logger.error(f"FloodWait max retries (10) reached for photo upload")
+            logger.error("FloodWait max retries (10) reached for photo upload")
             return None
         logger.warning(f"Flood wait: waiting {e.value} seconds (retry {_retry_depth + 1}/10)")
         await sleep(e.value)

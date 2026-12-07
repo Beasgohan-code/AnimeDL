@@ -1,3 +1,4 @@
+import logging
 from pyrogram.enums import ParseMode
 from pyrogram import Client
 
@@ -7,6 +8,8 @@ from cantarella.core.anilist import TextEditor, CAPTION_FORMAT
 from cantarella.core.utils import encode_data
 from config import MAIN_CHANNEL, BOT_TOKEN
 import re
+
+logger = logging.getLogger(__name__)
 
 async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages: list, quality_map: dict, batch_ep_range: str = None, season_override: str = "1", ep_num_override: str = "1"):
     """
@@ -210,7 +213,7 @@ async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages
                         mapped_msg_id = m_msg.id
 
         except Exception as e:
-            print(f"Error handling mapped channel: {e}")
+            logger.warning(f"Error handling mapped channel: {e}")
 
         # 4a. Post to Main Channel (Download Only)
         # User requested channel invite link instead of direct message link
@@ -234,7 +237,7 @@ async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages
                 parse_mode=ParseMode.HTML
             )
         except Exception as e:
-            print(f"Error posting to main channel: {e}")
+            logger.warning(f"Error posting to main channel: {e}")
 
     else:
         # Normal behavior if no mapped channel is found
@@ -247,4 +250,4 @@ async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages
                 parse_mode=ParseMode.HTML
             )
         except Exception as e:
-            print(f"Error posting to main channel: {e}")
+            logger.warning(f"Error posting to main channel: {e}")

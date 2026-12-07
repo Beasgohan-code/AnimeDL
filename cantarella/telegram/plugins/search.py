@@ -13,6 +13,12 @@ from cantarella.core.state import current_urls, user_search_results
 from cantarella.telegram.download import _handle_download
 from config import OWNER_ID, TARGET_CHAT_ID
 
+
+def _esc_query(value: str) -> str:
+    """HTML-escape + length-limit a user query for display in a caption."""
+    import html as _h
+    return _h.escape((value or "").strip())[:80]
+
 @Client.on_message(filters.private & filters.text & ~filters.regex(r"^/"))
 async def handle_url(client: Client, message):
     url = message.text.strip()
@@ -31,8 +37,14 @@ async def handle_url(client: Client, message):
         status_msg = await client.send_photo(
             message.chat.id,
             photo=get_random_image(),
-            caption="<blockquote>🔍 <b>ꜱᴇᴀʀᴄʜɪɴɢ ᴀɴɪᴍᴇ, ᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ...</b></blockquote>",
-            parse_mode=ParseMode.HTML
+            caption=(
+                "<blockquote>🔍 <b>ꜱᴇᴀʀᴄʜɪɴɢ ᴀɴɪᴍᴇ, ᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ…</b>\n"
+                f"ᴍᴜʟᴛɪ-ꜱᴏᴜʀᴄᴇ ʀᴀᴄᴇ · <code>{_esc_query(url)}</code></blockquote>"
+            ),
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("❌ ᴄᴀɴᴄᴇʟ", callback_data="adl_cancel")]]
+            ),
         )
         active_source = await db.get_user_setting(0, "active_source", "hianime")
         from cantarella.scraper.search import search_anime_multi
@@ -48,8 +60,19 @@ async def handle_url(client: Client, message):
                 f"<blockquote>🔎 ꜱᴏᴜʀᴄᴇs ᴛʀɪᴇᴅ: {_html.escape(tried_line)}\n\n"
                 "💡 ᴛʜᴇ sɪᴛᴇs ᴍᴀʏ ʙᴇ ʙʟᴏᴄᴋɪɴɢ ᴛʜɪs sᴇʀᴠᴇʀ's ɪᴘ ᴏʀ ᴅᴏᴡɴ ʀɪɢʜᴛ ɴᴏᴡ.\n"
                 "ʀᴇᴛʀʏ ɪɴ ᴀ ᴍɪɴᴜᴛᴇ ᴏʀ ᴄʜᴀɴɢᴇ ᴛʜᴇ ꜱᴏᴜʀᴄᴇ ɪɴ /ꜱᴇᴛᴛɪɴɢꜱ.</blockquote>",
-                parse_mode=ParseMode.HTML
+                parse_mode=ParseMode.HTML,
+                # A dead end needs a way out: retry in place, or open settings.
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🔁 ʀᴇᴛʀʏ", callback_data=f"retry_search_{message.id}")],
+                    [InlineKeyboardButton("⚙️ ꜱᴏᴜʀᴄᴇ ꜱᴇᴛᴛɪɴɢꜱ", callback_data="settings_menu")],
+                ]),
             )
+            # Remember the failed query so the retry button can replay it.
+            try:
+                from cantarella.core.state import pending_queries
+                pending_queries[message.from_user.id] = (url, message.chat.id)
+            except Exception:
+                pass
             return
 
         user_search_results[message.from_user.id] = results
@@ -134,7 +157,7 @@ async def handle_url(client: Client, message):
         )
 
         keyboard = InlineKeyboardMarkup([
-            [InlineKeyboardButton("📥 ᴅᴏᴡɴʟᴏᴀᴅ ᴀʟʟ", callback_data="download_all")],
+            [InlineKeyboardButton("📥 ᴅᴏᴡɴʟᴏᴀᴅ ᴀʟʟ", callback_data="download_all_opts")],
             [InlineKeyboardButton("❌ ᴄᴀɴᴄᴇʟ", callback_data="adl_cancel")]
         ])
         await message.reply("<blockquote>ᴄʜᴏᴏꜱᴇ ᴀɴ ᴏᴘᴛɪᴏɴ:</blockquote>", reply_markup=keyboard, parse_mode=ParseMode.HTML)

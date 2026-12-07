@@ -177,8 +177,10 @@ async def handle_stats(client: Client, message):
     ongoing_enabled = await db.get_user_setting(0, "ongoing_enabled", False)
 
     def fmt(b):
-        if b < 1024*1024: return f"{b/1024:.2f} KB"
-        if b < 1024*1024*1024: return f"{b/(1024*1024):.2f} MB"
+        if b < 1024*1024:
+            return f"{b/1024:.2f} KB"
+        if b < 1024*1024*1024:
+            return f"{b/(1024*1024):.2f} MB"
         return f"{b/(1024*1024*1024):.2f} GB"
 
     bot_pairs = [

@@ -83,7 +83,7 @@ async def videoConverter(file: str) -> str:
         """Update conversion progress"""
         bar = "░" * count + "█" + "░" * (11 - count)
         messg = f"\n<code>{bar}</code>"
-        messg += f"\n• ⏳ <b>Status:</b> <code>Running</code>"
+        messg += "\n• ⏳ <b>Status:</b> <code>Running</code>"
         messg += f"\n• 🔄 <b>Attempt:</b> <code>{attempt}</code>"
         messg += f"\n• 🔧 <b>Engine:</b> <code>{engine}</code>"
         messg += f"\n• 💪 <b>Handler:</b> <code>{core}</code>"

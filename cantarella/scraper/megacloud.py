@@ -1,9 +1,12 @@
+import logging
 from cantarella.core.proxy import get_random_proxy, get_proxy_dict
 import base64
 import re
 import json
 from curl_cffi import requests
 from typing import Callable, Iterable, Any
+
+logger = logging.getLogger(__name__)
 
 def hash_str(key: str) -> int:
     key_value = 0
@@ -24,16 +27,19 @@ class Megacloud:
 
     def _extract_client_key(self, html) -> str:
         match = re.search(r'([a-zA-Z0-9]{48})|x: "([a-zA-Z0-9]{16})", y: "([a-zA-Z0-9]{16})", z: "([a-zA-Z0-9]{16})"}', html)
-        if not match: return ""
+        if not match:
+            return ""
         groups = match.groups()
-        if groups[0]: return groups[0]
+        if groups[0]:
+            return groups[0]
         return "".join(filter(None, groups[1:]))
 
     def _lcg(self, n: int) -> int:
         return (n * 1103515245 + 12345) & 0x7FFFFFFF
 
     def _shuffle_sources(self, sources: list[str], key: str) -> list[str]:
-        if not key: return sources
+        if not key:
+            return sources
         array_count = len(sources) // len(key)
         arrays = [[""] * len(key) for _ in range(array_count)]
         key_dict = {i: char for i, char in enumerate(key)}
@@ -45,7 +51,8 @@ class Megacloud:
                     arrays[arr_idx][idx] = sources[p]
                     p += 1
         res = []
-        for arr in arrays: res.extend(arr)
+        for arr in arrays:
+            res.extend(arr)
         return res
 
     def _process_sources(self, encrypted_data: str, key: str) -> str:
@@ -63,7 +70,8 @@ class Megacloud:
 
     def extract(self) -> dict:
         sid_match = re.search(r"e-1/([a-zA-Z0-9]+)", self.embed_url)
-        if not sid_match: return {"sources": [], "tracks": []}
+        if not sid_match:
+            return {"sources": [], "tracks": []}
         sid = sid_match.group(1)
 
         # Derive base_url from embed_url
@@ -96,9 +104,11 @@ class Megacloud:
                 decrypted = self._process_sources(resp['sources'], client_key)
                 resp['sources'] = json.loads(decrypted)
 
-            if "sources" not in resp: resp["sources"] = []
-            if "tracks" not in resp: resp["tracks"] = []
+            if "sources" not in resp:
+                resp["sources"] = []
+            if "tracks" not in resp:
+                resp["tracks"] = []
             return resp
         except Exception as e:
-            print(f"Megacloud error: {e}")
+            logger.warning(f"Megacloud error: {e}")
             return {"sources": [], "tracks": []}

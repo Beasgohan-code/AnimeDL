@@ -80,7 +80,7 @@ async def streamtape_download(link: str, num: int):
     logger.info(f"StreamTape: extracting from {link[:60]}")
 
     url, filename = await _extract_download_url(link)
-    logger.info(f"StreamTape: direct URL extracted, downloading via aria2c")
+    logger.info("StreamTape: direct URL extracted, downloading via aria2c")
 
     dest = ospath.join(Paths.down_path, filename)
 

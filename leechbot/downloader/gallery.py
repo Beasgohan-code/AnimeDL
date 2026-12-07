@@ -127,7 +127,7 @@ async def gallery_download(url: str, num: int):
 
         async def _read_stderr():
             """Read stderr lines in real-time for progress tracking."""
-            nonlocal file_count, total_downloaded, last_update, stderr_lines
+            nonlocal stderr_lines
             while True:
                 line = await process.stderr.readline()
                 if not line:
@@ -175,8 +175,9 @@ async def gallery_download(url: str, num: int):
                         left=f"📥 {last_file}",
                         engine="gallery-dl 📸",
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    # status rendering is cosmetic — never fail the transfer for it
+                    logger.debug("gallery status_bar update failed: %s", exc)
 
         # Wait for stderr reader to finish
         await stderr_task
@@ -207,9 +208,9 @@ async def gallery_download(url: str, num: int):
 
         logger.info(f"gallery-dl downloaded {len(files)} files to {gallery_dir}")
 
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
         logger.error("gallery-dl not installed. Run: pip install gallery-dl")
-        raise Exception("gallery-dl not installed")
+        raise RuntimeError("gallery-dl not installed") from exc
     except Exception as e:
         logger.error(f"gallery-dl error: {e}")
         raise

@@ -205,9 +205,9 @@ async def _announce(text: str):
     """Post a lifecycle event (start/stop/restart) to the log target. Non-fatal."""
     target, source = _log_target()
     if target is None:
-        logger.warning(
-            "📣 Lifecycle post skipped — set LOG_CHANNEL (or DUMP_ID) in your "
-            "Render environment to see start/stop posts in Telegram"
+        logger.info(
+            "📣 Lifecycle post skipped — set LOG_CHANNEL (or DUMP_ID) to see "
+            "start/stop posts in Telegram"
         )
         return
     try:
@@ -227,9 +227,16 @@ async def run():
     from cantarella.telegram.utils import set_bot_commands
     await set_bot_commands(app)
 
-    # Restore "restarted" marker (anime core)
+    # Hot-path DB indexes (idempotent, non-fatal) — keeps ban/fsub/favourite
+    # lookups off collection scans as the user base grows.
     try:
         from cantarella.core.database import db
+        await db.ensure_indexes()
+    except Exception as e:
+        logger.debug("index setup skipped: %s", e)
+
+    # Restore "restarted" marker (anime core)
+    try:
         restart_msg_id = await db.get_user_setting(config.OWNER_ID, "restart_msg_id")
         restart_chat_id = await db.get_user_setting(config.OWNER_ID, "restart_chat_id")
         if restart_msg_id and restart_chat_id:
@@ -289,7 +296,7 @@ async def run():
     # Ongoing-episode auto-download scheduler (anime core)
     from cantarella.telegram.ongoing import ongoing_task
     bg_tasks = [asyncio.create_task(ongoing_task(app))]
-    logger.info("📄 Manga chapter engine (mangarepo) registered")
+    logger.info("📺 Ongoing-episode auto-download scheduler started")
 
     # Reliability layer: keep-alive pinger + watchdog
     import reliability
@@ -312,9 +319,9 @@ async def run():
                 config.VERSION, _fw["name"], _fw["version"])
     _lt, _lsrc = _log_target()
     if _lt is None:
-        logger.warning("📣 No LOG_CHANNEL / DUMP_ID set — start/stop posts disabled")
+        logger.info("📣 No LOG_CHANNEL / DUMP_ID set — start/stop posts disabled")
     else:
-        logger.warning("📣 Lifecycle posts (start/stop/errors) → %s (via %s)", _lt, _lsrc)
+        logger.info("📣 Lifecycle posts (start/stop/errors) → %s (via %s)", _lt, _lsrc)
 
     # Lifecycle → Telegram log channel (visible on the phone, not just Render)
     _dash = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")

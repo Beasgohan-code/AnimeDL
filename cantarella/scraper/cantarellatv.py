@@ -1,3 +1,4 @@
+import logging
 from cantarella.core.proxy import get_random_proxy, get_proxy_dict
 from pathlib import Path
 from queue import Queue
@@ -11,6 +12,8 @@ import shutil
 import os as _os
 from threading import Thread
 from cantarella.scraper.megacloud import Megacloud
+
+logger = logging.getLogger(__name__)
 
 
 class cantarellatvDownloader:
@@ -37,12 +40,12 @@ class cantarellatvDownloader:
         ]
         for p in candidates:
             if p.exists():
-                print(f"Found N_m3u8DL-RE binary at: {p}")
+                logger.info(f"Found N_m3u8DL-RE binary at: {p}")
                 return p
         # Last resort: check PATH via shutil.which
         which_path = shutil.which("N_m3u8DL-RE")
         if which_path:
-            print(f"Found N_m3u8DL-RE in PATH: {which_path}")
+            logger.info(f"Found N_m3u8DL-RE in PATH: {which_path}")
             return Path(which_path)
         raise FileNotFoundError(f"N_m3u8DL-RE binary not found. Checked: {candidates} and PATH")
 
@@ -58,7 +61,8 @@ class cantarellatvDownloader:
     def get_episode_id(self, url):
         if "aniwatchtv.to" in url:
              match = re.search(r'ep=(\d+)', url)
-             if match: return match.group(1)
+             if match:
+                 return match.group(1)
 
         match = re.search(r'/([^/]+)-episode-(\d+)', url)
         if not match:
@@ -70,7 +74,8 @@ class cantarellatvDownloader:
             return self.search_cantarella(anime_name, ep_num)
 
         match = re.search(r'-(\d+)$', url)
-        if match: return match.group(1)
+        if match:
+            return match.group(1)
         return None
 
     def search_cantarella(self, anime_name, ep_num):
@@ -99,7 +104,8 @@ class cantarellatvDownloader:
         result = {'sub': None, 'dub': None}
         try:
             resp_servers = self.session.get(server_url, headers={"X-Requested-With": "XMLHttpRequest", **self.headers}, impersonate="chrome")
-            if resp_servers.status_code != 200: return None
+            if resp_servers.status_code != 200:
+                return None
 
             html = resp_servers.json().get('html', '')
 
@@ -115,10 +121,10 @@ class cantarellatvDownloader:
                 sorted_matches = sorted(matches, key=lambda x: priority.get(x[1], 99))
 
                 for data_id, server_id in sorted_matches:
-                    print(f"Trying server {server_id} for {data_type}...")
+                    logger.info(f"Trying server {server_id} for {data_type}...")
                     sources = self._get_sources(data_id)
                     if sources and sources.get('sources'):
-                        print(f"Success! Found sources on server {server_id}")
+                        logger.info(f"Success! Found sources on server {server_id}")
                         return sources
                 return None
 
@@ -127,7 +133,7 @@ class cantarellatvDownloader:
 
             return result if result['sub'] or result['dub'] else None
         except Exception as e:
-            print(f"Error in get_episode_data: {e}")
+            logger.warning(f"Error in get_episode_data: {e}")
             pass
         return None
 
@@ -153,7 +159,7 @@ class cantarellatvDownloader:
                     # rapid-cloud also often works similarly to MegaCloud.
                     return sources_data
         except Exception as e:
-            print(f"Error in _get_sources: {e}")
+            logger.warning(f"Error in _get_sources: {e}")
             pass
         return None
 
@@ -171,9 +177,11 @@ class cantarellatvDownloader:
 
         if not anime_id:
              match = re.search(r'watch/([^/-]+)-(\d+)', url)
-             if match: anime_id = f"{match.group(1)}-{match.group(2)}"
+             if match:
+                 anime_id = f"{match.group(1)}-{match.group(2)}"
 
-        if not anime_id: return "Anime", "0", "Unknown", "1"
+        if not anime_id:
+            return "Anime", "0", "Unknown", "1"
 
         numeric_id = anime_id.split('-')[-1]
 
@@ -195,7 +203,7 @@ class cantarellatvDownloader:
                     if og_title and og_title.get('content'):
                         anime_name = og_title['content'].split(' - ')[0].strip()
         except Exception as e:
-            print(f"Could not fetch anime title from page: {e}")
+            logger.warning(f"Could not fetch anime title from page: {e}")
 
         ep_list_url = f"{self.base_url}/ajax/v2/episode/list/{numeric_id}"
 
@@ -208,13 +216,15 @@ class cantarellatvDownloader:
                 anchor = None
                 if ep_id:
                     ep_match = re.search(rf'<a[^>]+data-id="{ep_id}"[^>]+>', html)
-                    if ep_match: anchor = ep_match.group(0)
+                    if ep_match:
+                        anchor = ep_match.group(0)
                 else:
                     num_match = re.search(r'episode-(\d+)', url)
                     if num_match:
                          ep_num = num_match.group(1)
                          ep_match = re.search(rf'<a[^>]+data-number="{ep_num}"[^>]+>', html)
-                         if ep_match: anchor = ep_match.group(0)
+                         if ep_match:
+                             anchor = ep_match.group(0)
 
                 if anchor:
                     num_match = re.search(r'data-number="(\d+)"', anchor)
@@ -239,7 +249,8 @@ class cantarellatvDownloader:
                          season = "1"
 
                     return anime_name, ep_num, ep_title, season
-        except: pass
+        except:
+            pass
 
         if anime_name:
             return anime_name, "0", "Unknown", "1"
@@ -261,9 +272,9 @@ class cantarellatvDownloader:
             try:
                 if self._download_single_episode(url, quality=quality, name_override=name_override, season_override=season_override, ep_num_override=ep_num_override):
                     return True
-                print(f"Download attempt {i+1} failed. Retrying...")
+                logger.warning(f"Download attempt {i+1} failed. Retrying...")
             except Exception as e:
-                print(f"Download error on attempt {i+1}: {e}")
+                logger.warning(f"Download error on attempt {i+1}: {e}")
             time.sleep(5)
         # CRITICAL: returning False silently left the user's chat stuck on
         # "preparing download..." forever — the monitor never learns the
@@ -385,11 +396,11 @@ class cantarellatvDownloader:
                 cmd.extend(["--auto-select"])
 
             try:
-                print(f"[{dl_type.upper()}] Running: {' '.join(cmd[:3])}... (binary: {cmd[0]})", flush=True)
+                logger.info(f"[{dl_type.upper()}] Running: {' '.join(cmd[:3])}... (binary: {cmd[0]})", flush=True)
 
                 # Verify binary exists and is executable
                 if not _os.path.isfile(cmd[0]):
-                    print(f"Binary not found at: {cmd[0]}", flush=True)
+                    logger.info(f"Binary not found at: {cmd[0]}", flush=True)
                     return False
 
                 # Use binary mode and bufsize=0 to get real-time unbuffered output
@@ -426,10 +437,10 @@ class cantarellatvDownloader:
 
                             # Print to console logs for debugging
                             if "%" in line:
-                                print(f"[{dl_type.upper()}] {line}", flush=True)
+                                logger.info(f"[{dl_type.upper()}] {line}", flush=True)
                             else:
                                 # Print non-progress lines too (errors, info)
-                                print(f"[{dl_type.upper()}] {line}", flush=True)
+                                logger.info(f"[{dl_type.upper()}] {line}", flush=True)
 
                             if "%" in line:
                                 percent_match = re.search(r"(\d+(\.\d+)?)%", line)
@@ -474,16 +485,16 @@ class cantarellatvDownloader:
                 exit_code = process.returncode
                 if exit_code != 0:
                     error_detail = '\n'.join(last_lines) if last_lines else 'No output captured'
-                    print(f"[{dl_type.upper()}] N_m3u8DL-RE exited with code {exit_code}:\n{error_detail}", flush=True)
+                    logger.warning(f"[{dl_type.upper()}] N_m3u8DL-RE exited with code {exit_code}:\n{error_detail}", flush=True)
                 return exit_code == 0
             except FileNotFoundError:
-                print(f"N_m3u8DL-RE binary not found or not executable: {cmd[0]}", flush=True)
+                logger.info(f"N_m3u8DL-RE binary not found or not executable: {cmd[0]}", flush=True)
                 return False
             except PermissionError:
-                print(f"N_m3u8DL-RE binary not executable (permission denied): {cmd[0]}", flush=True)
+                logger.info(f"N_m3u8DL-RE binary not executable (permission denied): {cmd[0]}", flush=True)
                 return False
             except Exception as e:
-                print(f"Error running N_m3u8DL-RE: {e}", flush=True)
+                logger.warning(f"Error running N_m3u8DL-RE: {e}", flush=True)
                 return False
 
         # Dub settings
@@ -504,7 +515,7 @@ class cantarellatvDownloader:
                              dub_downloaded[0] = True
                              break
                  else:
-                     self.progress_queue.put({'status': f"⚠️ **Dub download failed**\nProceeding with Japanese only."})
+                     self.progress_queue.put({'status': "⚠️ **Dub download failed**\nProceeding with Japanese only."})
 
              dub_thread = Thread(target=download_dub)
              dub_thread.start()
@@ -519,7 +530,8 @@ class cantarellatvDownloader:
                     break
         else:
             self.progress_queue.put({'error': "Video download failed"})
-            if dub_thread: dub_thread.join()
+            if dub_thread:
+                dub_thread.join()
             return False
 
         if dub_thread:
@@ -540,7 +552,8 @@ class cantarellatvDownloader:
                         with open(sub_path, 'wb') as f:
                             f.write(r.content)
                         sub_files.append((sub_path, lang))
-                except: pass
+                except:
+                    pass
 
         # 3. Merge with ffmpeg
         ffmpeg_exe = 'ffmpeg'
@@ -558,8 +571,10 @@ class cantarellatvDownloader:
                  video_temp.replace(final_file)
 
             # Cleanup task dir
-            try: shutil.rmtree(task_dir)
-            except: pass
+            try:
+                shutil.rmtree(task_dir)
+            except:
+                pass
 
             self.progress_queue.put({'finished': True, 'filename': str(final_file), 'title': base_filename})
             return True
@@ -614,8 +629,10 @@ class cantarellatvDownloader:
         try:
             subprocess.run(cmd, check=True, capture_output=True)
             # Cleanup task dir
-            try: shutil.rmtree(task_dir)
-            except: pass
+            try:
+                shutil.rmtree(task_dir)
+            except:
+                pass
 
             self.progress_queue.put({'finished': True, 'filename': str(final_file), 'title': base_filename})
             return True
@@ -631,8 +648,10 @@ class cantarellatvDownloader:
                            break
 
             # Cleanup task dir
-            try: shutil.rmtree(task_dir)
-            except: pass
+            try:
+                shutil.rmtree(task_dir)
+            except:
+                pass
 
             self.progress_queue.put({'finished': True, 'filename': str(final_file), 'title': base_filename})
             return True
@@ -648,12 +667,15 @@ class cantarellatvDownloader:
              try:
                  resp = self.session.get(search_url, headers=self.headers, impersonate="chrome")
                  m = re.search(rf'href="/([^"]+)"[^>]*title="{re.escape(anime_name)}"', resp.text, re.I)
-                 if not m: m = re.search(r'href="/([^"/]+)-(\d+)"', resp.text)
+                 if not m:
+                     m = re.search(r'href="/([^"/]+)-(\d+)"', resp.text)
                  if m:
                      anime_slug = f"{m.group(1)}-{m.group(2)}" if len(m.groups()) > 1 else m.group(1)
                      anime_id = m.group(2) if len(m.groups()) > 1 else m.group(1).split('-')[-1].split('?')[0]
-                 else: return []
-             except: return []
+                 else:
+                     return []
+             except:
+                 return []
 
         ep_list_url = f"{self.base_url}/ajax/v2/episode/list/{anime_id}"
         try:
@@ -677,7 +699,7 @@ class cantarellatvDownloader:
                         })
                 return results
         except Exception as e:
-            print(f"Error fetching episodes: {e}")
+            logger.warning(f"Error fetching episodes: {e}")
         return []
 
     def download_all_episodes(self, anime_url, quality="auto"):
@@ -696,5 +718,6 @@ class cantarellatvDownloader:
 
                 if start <= num <= end:
                     self.download_episode(ep['url'], quality=quality)
-            except: pass
+            except:
+                pass
         return True

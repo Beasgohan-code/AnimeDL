@@ -52,7 +52,7 @@ async def _with_retry(coro_factory, link: str, max_retries: int = None):
             last_error = e
             logger.warning(f"Download attempt {attempt}/{max_retries} failed for {link}: {e}")
             if attempt < max_retries:
-                logger.info(f"Retrying in 3 seconds...")
+                logger.info("Retrying in 3 seconds...")
                 await sleep(3)
 
     logger.error(f"All {max_retries} attempts failed for {link}: {last_error}")
@@ -85,7 +85,7 @@ async def downloadManager(sources: list, is_ytdl: bool):
         for i, link in enumerate(sources):
             try:
                 await _with_retry(
-                    lambda l=link, n=i+1: YTDL_Status(l, n),
+                    lambda link_obj=link, n=i+1: YTDL_Status(link_obj, n),
                     link
                 )
             except Exception as error:
@@ -111,14 +111,14 @@ async def downloadManager(sources: list, is_ytdl: bool):
 
             try:
                 if is_google_drive(link):
-                    await _with_retry(lambda l=link, n=i+1: g_DownLoad(l, n), link)
+                    await _with_retry(lambda link_obj=link, n=i+1: g_DownLoad(link_obj, n), link)
 
                 elif is_gallery(link):
-                    await _with_retry(lambda l=link, n=i+1: gallery_download(l, n), link)
+                    await _with_retry(lambda link_obj=link, n=i+1: gallery_download(link_obj, n), link)
 
                 elif is_hls_stream(link):
                     # HLS (.m3u8) and DASH (.mpd) streams → yt-dlp handles natively
-                    await _with_retry(lambda l=link, n=i+1: YTDL_Status(l, n), link)
+                    await _with_retry(lambda link_obj=link, n=i+1: YTDL_Status(link_obj, n), link)
                     try:
                         await MSG.status_msg.edit_text(
                             text=Messages.task_msg + Messages.status_head + merge_msg + sysINFO(),
@@ -131,18 +131,18 @@ async def downloadManager(sources: list, is_ytdl: bool):
 
                 elif is_gofile(link):
                     from leechbot.downloader.gofile import gofile_download
-                    await _with_retry(lambda l=link, n=i+1: gofile_download(l, n), link)
+                    await _with_retry(lambda link_obj=link, n=i+1: gofile_download(link_obj, n), link)
 
                 elif is_catbox(link):
                     from leechbot.downloader.catbox import catbox_download
-                    await _with_retry(lambda l=link, n=i+1: catbox_download(l, n), link)
+                    await _with_retry(lambda link_obj=link, n=i+1: catbox_download(link_obj, n), link)
 
                 elif is_streamtape(link):
                     from leechbot.downloader.streamtape import streamtape_download
-                    await _with_retry(lambda l=link, n=i+1: streamtape_download(l, n), link)
+                    await _with_retry(lambda link_obj=link, n=i+1: streamtape_download(link_obj, n), link)
 
                 elif is_ytdl_link(link):
-                    await _with_retry(lambda l=link, n=i+1: YTDL_Status(l, n), link)
+                    await _with_retry(lambda link_obj=link, n=i+1: YTDL_Status(link_obj, n), link)
                     try:
                         await MSG.status_msg.edit_text(
                             text=Messages.task_msg + Messages.status_head + merge_msg + sysINFO(),
@@ -154,30 +154,30 @@ async def downloadManager(sources: list, is_ytdl: bool):
                         await sleep(2)
 
                 elif is_mega(link):
-                    await _with_retry(lambda l=link, n=i+1: megadl(l, n), link)
+                    await _with_retry(lambda link_obj=link, n=i+1: megadl(link_obj, n), link)
 
                 elif is_terabox(link):
                     from leechbot.downloader.terabox import terabox_download
-                    await _with_retry(lambda l=link, n=i+1: terabox_download(l, n), link)
+                    await _with_retry(lambda link_obj=link, n=i+1: terabox_download(link_obj, n), link)
 
                 elif is_pixeldrain(link):
                     from leechbot.downloader.pixeldrain import pixeldrain_download
-                    await _with_retry(lambda l=link, n=i+1: pixeldrain_download(l, n), link)
+                    await _with_retry(lambda link_obj=link, n=i+1: pixeldrain_download(link_obj, n), link)
 
                 elif is_mediafire(link):
                     from leechbot.downloader.mediafire import mediafire_download
-                    await _with_retry(lambda l=link, n=i+1: mediafire_download(l, n), link)
+                    await _with_retry(lambda link_obj=link, n=i+1: mediafire_download(link_obj, n), link)
 
                 elif is_torrent(link):
                     try:
                         from leechbot.downloader.torrent import torrent_download
-                        await _with_retry(lambda l=link, n=i+1: torrent_download(l, n), link)
+                        await _with_retry(lambda link_obj=link, n=i+1: torrent_download(link_obj, n), link)
                     except ImportError:
                         # libtorrent not installed — fall back to aria2c
                         logger.warning("libtorrent not available, falling back to aria2c for torrent/magnet")
                         logger.warning("⚠️ libtorrent not installed — using aria2c fallback")
                         Aria2c.link_info = False
-                        await _with_retry(lambda l=link, n=i+1: aria2_Download(l, n), link)
+                        await _with_retry(lambda link_obj=link, n=i+1: aria2_Download(link_obj, n), link)
 
                 else:
                     # Default: aria2c (HTTP/FTP/torrent)
@@ -191,7 +191,7 @@ async def downloadManager(sources: list, is_ytdl: bool):
                         pass
 
                     Aria2c.link_info = False
-                    await _with_retry(lambda l=link, n=i+1: aria2_Download(l, n), link)
+                    await _with_retry(lambda link_obj=link, n=i+1: aria2_Download(link_obj, n), link)
 
             except Exception as error:
                 await cancelTask(f"Download Error: {error}")

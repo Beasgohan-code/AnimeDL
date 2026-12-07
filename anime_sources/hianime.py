@@ -233,7 +233,7 @@ class HianimeSource(BaseProvider):
             if not data_fb or not data_fb.get("file"):
                 raise SourceError(
                     f"Hianime: ZokoAnime failed ({zoko_err}) and MegaPlay fallback had no stream"
-                )
+                ) from zoko_err
             streams.append({"quality": "auto", "url": data_fb["file"]})
             for tr in (data_fb.get("tracks") or []):
                 if isinstance(tr, dict) and str(tr.get("kind")) == "captions" and tr.get("file"):

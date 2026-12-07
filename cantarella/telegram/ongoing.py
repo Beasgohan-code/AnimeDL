@@ -1,3 +1,5 @@
+import logging
+
 from pyrogram.enums import ParseMode
 from cantarella.core.proxy import get_random_proxy, get_proxy_dict
 import asyncio
@@ -14,6 +16,8 @@ from cantarella.core.database import db
 from cantarella.telegram.pages import post_to_main_channel
 from cantarella.core.anilist import TextEditor
 from config import SET_INTERVAL, TARGET_CHAT_ID, MAIN_CHANNEL, LOG_CHANNEL
+
+logger = logging.getLogger(__name__)
 
 BASE_URL = "https://aniwatchtv.to"
 HEADERS = {
@@ -69,7 +73,7 @@ def fetch_schedule_list(source="aniwatch"):
                     })
             return results
     except Exception as e:
-        print(f"Error fetching schedule: {e}")
+        logger.warning(f"Error fetching schedule: {e}")
     return []
 
 def fetch_recently_updated():
@@ -105,7 +109,7 @@ def fetch_recently_updated():
 
         # Fallback to recently-updated if home page parsing failed or returned empty
         if not results:
-            print("Could not find Latest Episodes on home page, falling back to /recently-updated")
+            logger.info("Could not find Latest Episodes on home page, falling back to /recently-updated")
             fallback_url = f"{BASE_URL}/recently-updated"
             resp = session.get(fallback_url, headers=HEADERS, impersonate="chrome")
             if resp.status_code == 200:
@@ -126,7 +130,7 @@ def fetch_recently_updated():
 
         return results
     except Exception as e:
-        print(f"Error fetching recently updated: {e}")
+        logger.warning(f"Error fetching recently updated: {e}")
         return []
 
 def fetch_animetsu_recently_updated():
@@ -155,7 +159,7 @@ def fetch_animetsu_recently_updated():
 
 async def check_and_download_ongoing(client: Client, chat_id: int):
     active_source = await db.get_user_setting(0, "active_source", "hianime")
-    print(f"Checking for recently updated anime (Source: {active_source})...")
+    logger.info(f"Checking for recently updated anime (Source: {active_source})...")
 
     # -- Cross-source fallback: these upstream sites rot / block IPs often,
     #    so if the active source returns nothing we try the other one before
@@ -185,19 +189,19 @@ async def check_and_download_ongoing(client: Client, chat_id: int):
                 recent_animes, used_source = batch, src
                 scheduled_ids = {item['id'] for item in sched}
                 break
-            print(f"Ongoing source {src}: no recently-updated data")
+            logger.info(f"Ongoing source {src}: no recently-updated data")
         except Exception as e:
-            print(f"Ongoing source {src} failed: {e}")
+            logger.warning(f"Ongoing source {src} failed: {e}")
 
     if not recent_animes:
-        print(
+        logger.warning(
             "⚠️ All ongoing sources failed or returned nothing — "
             "auto-download skipped this cycle (sites may be blocking this server)"
         )
         return
 
     if used_source != active_source:
-        print(f"↪️ Active source {active_source} unavailable — fell back to {used_source}")
+        logger.info(f"↪️ Active source {active_source} unavailable — fell back to {used_source}")
 
     for idx, anime in enumerate(recent_animes):
         try:
@@ -207,7 +211,7 @@ async def check_and_download_ongoing(client: Client, chat_id: int):
                 entries = await asyncio.to_thread(downloader.list_episodes, anime['url'])
 
             if not entries:
-                print(f"Waiting for episode: {anime['title']} (Anime page exists, but no episodes listed yet)")
+                logger.info(f"Waiting for episode: {anime['title']} (Anime page exists, but no episodes listed yet)")
                 continue
 
             # Usually the latest episode is the last one in the list
@@ -260,7 +264,7 @@ async def check_and_download_ongoing(client: Client, chat_id: int):
             similarity = SequenceMatcher(None, anime['title'].lower(), anime_name.lower()).ratio()
             # Threshold increased to 0.5 for stricter matching
             if similarity < 0.5:
-                print(f"⚠️ Low similarity ({similarity:.2f}) between site title '{anime['title']}' and AniList match '{anime_name}'. Falling back to site title.")
+                logger.info(f"⚠️ Low similarity ({similarity:.2f}) between site title '{anime['title']}' and AniList match '{anime_name}'. Falling back to site title.")
                 anime_name = anime['title']
 
             if not (romaji_title or english_title):
@@ -333,7 +337,7 @@ async def check_and_download_ongoing(client: Client, chat_id: int):
                 await db.mark_processed(ep_identifier)
                 continue
 
-            print(f"New episode found: {anime['title']} - {latest_ep.get('title', 'Unknown')} (Universal ID: {universal_ep_identifier})")
+            logger.info(f"New episode found: {anime['title']} - {latest_ep.get('title', 'Unknown')} (Universal ID: {universal_ep_identifier})")
 
             # 1. Strict Schedule check as requested
             is_scheduled = scheduled_ids is None or anime['id'] in scheduled_ids
@@ -342,7 +346,7 @@ async def check_and_download_ongoing(client: Client, chat_id: int):
             is_chinese = country_of_origin == "CN"
 
             if is_chinese and not is_scheduled:
-                print(f"⏭️ Skipping unscheduled Chinese anime (Donghua): {anime['title']}")
+                logger.warning(f"⏭️ Skipping unscheduled Chinese anime (Donghua): {anime['title']}")
                 await db.mark_processed(ep_identifier)
                 await db.mark_processed(universal_ep_identifier)
                 continue
@@ -379,10 +383,10 @@ async def check_and_download_ongoing(client: Client, chat_id: int):
                 await db.mark_processed(ep_identifier)
                 await db.mark_processed(universal_ep_identifier)
             else:
-                print(f"⏭️ No episodes uploaded for {anime['title']} (sources might not be ready), will retry in next cycle.")
+                logger.info(f"⏭️ No episodes uploaded for {anime['title']} (sources might not be ready), will retry in next cycle.")
 
         except Exception as e:
-            print(f"Error processing {anime['title']}: {e}")
+            logger.warning(f"Error processing {anime['title']}: {e}")
 
 
 _SRC_BENCH = {}  # src -> bench-until-ts (persistent across watcher runs)
@@ -401,7 +405,7 @@ async def check_mapped_anime(client: Client, chat_id: int):
     try:
         mappings = await db.get_all_mappings()
     except Exception as e:
-        print(f"Mapped watcher: cannot load mappings: {e}")
+        logger.warning(f"Mapped watcher: cannot load mappings: {e}")
         return
     if not mappings:
         return
@@ -444,20 +448,21 @@ async def check_mapped_anime(client: Client, chat_id: int):
                             "Name or service not known", "Connection refused",
                             "connection reset", "UNREACHABLE")):
                         _SRC_BENCH[src] = time.time() + 1800  # 30 min
-                        print(f"Mapped watcher: {src} unreachable "
-                              f"({_msg[:60]}…) — benching for 30 min")
+                        logger.warning(
+                            f"Mapped watcher: {src} unreachable "
+                            f"({_msg[:60]}…) — benching for 30 min")
                 if res:
                     found = res[0]
                     if suspects:
                         dead_sources.update(suspects)
-                        print(
+                        logger.info(
                             f"Mapped watcher: {', '.join(suspects)} returned nothing while "
                             f"{src} served '{name}' — benching them for this cycle"
                         )
                     break
                 suspects.append(src)
             if not found:
-                print(f"Mapped watcher: no healthy source answered for '{name}'")
+                logger.info(f"Mapped watcher: no healthy source answered for '{name}'")
                 continue
 
             provider_id, _, provider_anime_id = found["id"].partition(":")
@@ -465,7 +470,7 @@ async def check_mapped_anime(client: Client, chat_id: int):
                 provider = get_provider(provider_id)
                 eps = await asyncio.to_thread(provider.episodes, provider_anime_id)
             except Exception as e:
-                print(f"Mapped watcher: episode list failed for '{name}' ({provider_id}): {e}")
+                logger.warning(f"Mapped watcher: episode list failed for '{name}' ({provider_id}): {e}")
                 continue
 
             try:
@@ -482,7 +487,7 @@ async def check_mapped_anime(client: Client, chat_id: int):
                 except Exception as e:
                     # A DB hiccup must never look like "unprocessed" —
                     # that would re-download everything. Skip the cycle.
-                    print(f"Mapped watcher: is_processed unavailable for '{name}' — skipping this cycle ({e})")
+                    logger.warning(f"Mapped watcher: is_processed unavailable for '{name}' — skipping this cycle ({e})")
                     db_ok = False
                     break
                 if not done:
@@ -499,7 +504,7 @@ async def check_mapped_anime(client: Client, chat_id: int):
                         await db.mark_processed(retire_id)
                     except Exception:
                         pass
-                print(
+                logger.info(
                     f"Mapped watcher: '{name}' has {len(pending)} unprocessed episodes — "
                     f"history retired, downloading the 3 newest only "
                     f"(use batch 'Download All' for old episodes)"
@@ -507,7 +512,7 @@ async def check_mapped_anime(client: Client, chat_id: int):
                 pending = pending[:3]
 
             for ep, ep_id in pending:
-                print(f"Mapped watcher: new episode {ep.number} of {name} ({provider_id})")
+                logger.info(f"Mapped watcher: new episode {ep.number} of {name} ({provider_id})")
                 log_id = int(LOG_CHANNEL) if LOG_CHANNEL else chat_id
                 try:
                     status_msg = await client.send_message(
@@ -533,21 +538,21 @@ async def check_mapped_anime(client: Client, chat_id: int):
                         )
                     await db.mark_processed(ep_id)
                 except Exception as e:
-                    print(f"Mapped watcher: download failed for {name} EP {ep.number}: {e}")
+                    logger.warning(f"Mapped watcher: download failed for {name} EP {ep.number}: {e}")
 
 
 async def ongoing_task(client: Client):
     if not TARGET_CHAT_ID:
-        print("WARNING: TARGET_CHAT_ID is not set in environment or config.py. Ongoing auto-downloads are disabled.")
+        logger.warning("WARNING: TARGET_CHAT_ID is not set in environment or config.py. Ongoing auto-downloads are disabled.")
         return
 
     try:
         target_chat_id = int(TARGET_CHAT_ID)
     except ValueError:
-        print("WARNING: TARGET_CHAT_ID must be a valid integer chat ID. Ongoing auto-downloads are disabled.")
+        logger.warning("WARNING: TARGET_CHAT_ID must be a valid integer chat ID. Ongoing auto-downloads are disabled.")
         return
 
-    print(f"Starting ongoing checker. Interval: {SET_INTERVAL}s, Target Chat: {target_chat_id}")
+    logger.info(f"Starting ongoing checker. Interval: {SET_INTERVAL}s, Target Chat: {target_chat_id}")
 
     while True:
         ongoing_enabled = await db.get_user_setting(0, "ongoing_enabled", False)
@@ -564,13 +569,13 @@ async def ongoing_task(client: Client):
                 try:
                     await check_and_download_ongoing(client, target_chat_id)
                 except Exception as e:
-                    print(f"Error in ongoing task loop: {e}")
+                    logger.warning(f"Error in ongoing task loop: {e}")
             # Provider-based watcher — keeps working even when both
             # legacy site feeds are down (dead DNS / TLS blocks).
             try:
                 await check_mapped_anime(client, target_chat_id)
             except Exception as e:
-                print(f"Error in mapped-anime watcher: {e}")
+                logger.warning(f"Error in mapped-anime watcher: {e}")
         else:
             pass  # Paused via /settings, loop stays alive
 

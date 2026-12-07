@@ -26,7 +26,7 @@ def ok(name, cond, extra=""):
     PASS.append((name, bool(cond)))
     print(f"  {'✅' if cond else '❌'} {name}" + (f" — {extra}" if (extra and not cond) else ""))
 
-print("═ test_manga (v7.0.0): vendored manga chapter-update engine ═")
+print("═ test_manga (v7.1.0): vendored manga chapter-update engine ═")
 
 # ══ 1. vendor integrity ═════════════════════════════════════════════════════
 print("— vendor integrity")
@@ -253,7 +253,7 @@ for c in ("search", "list", "check", "stop", "info", "msettings",
     ok(f"menu: /{c} present", f'BotCommand("{c}"' in utils_src)
 help_src = Path("Script.py").read_text()
 ok("help shows the engine", "35 ᴍᴀɴɢᴀ ꜱᴏᴜʀᴄᴇꜱ" in help_src)
-ok("VERSION == 7.0.0", __import__("config").VERSION == "7.0.0")
+ok("VERSION == 7.1.0", __import__("config").VERSION == "7.1.0")
 
 n_fail = sum(1 for _, c in PASS if not c)
 print(f"\n═══ test_manga: {len(PASS) - n_fail}/{len(PASS)} passed ═══")
