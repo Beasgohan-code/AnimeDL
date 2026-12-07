@@ -6,6 +6,7 @@ from pyrogram.types import InlineKeyboardMarkup, Message
 from cantarella.button import Button as InlineKeyboardButton
 from cantarella.core.anilist import TextEditor, CAPTION_FORMAT
 from cantarella.core.utils import encode_data
+import config
 from config import MAIN_CHANNEL, BOT_TOKEN
 import re
 
@@ -227,7 +228,16 @@ async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages
                 invite_link = await client.export_chat_invite_link(mapped_channel_id_int)
                 mapped_channel_link = invite_link
 
-            main_buttons = [[InlineKeyboardButton("📥 Download", url=mapped_channel_link)]]
+            # The invite-link export can fail and yield None; an empty url makes
+            # Telegram reject the whole post (Button_url_invalid). Fall back to
+            # the closest public link, and drop the button rather than the post.
+            if not mapped_channel_link:
+                _user = getattr(chat, "username", None)
+                mapped_channel_link = (f"https://t.me/{_user}" if _user
+                                       else config.channel_url())
+            main_buttons = ([[InlineKeyboardButton("📥 Download",
+                                                   url=mapped_channel_link)]]
+                            if mapped_channel_link else None)
 
             await client.send_photo(
                 chat_id=int(MAIN_CHANNEL),

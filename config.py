@@ -53,8 +53,37 @@ if DUMP_ID and len(str(abs(DUMP_ID))) == 10 and not str(DUMP_ID).startswith("-10
 # ============================================================================
 # Shown on the "banned" screen and in leech help panels. Set to your
 # support channel/username link, e.g. https://t.me/YourChannel
-SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "")
-BOT_USERNAME = os.getenv("BOT_USERNAME", "")
+SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "").strip()
+BOT_USERNAME = os.getenv("BOT_USERNAME", "").strip()
+
+
+def support_url() -> str:
+    """A usable support link, or "" when none is configured.
+
+    Telegram rejects the WHOLE message (Button_url_invalid) when any url button
+    has an empty URL, so callers must build url buttons only from this.
+    Falls back to the bot's own t.me link when SUPPORT_CONTACT is unset.
+    """
+    if SUPPORT_CONTACT:
+        return SUPPORT_CONTACT
+    if BOT_USERNAME:
+        return f"https://t.me/{BOT_USERNAME.lstrip('@')}"
+    return ""
+
+
+def channel_url() -> str:
+    """Channel link for 'updates' buttons, or "" when unconfigured."""
+    raw = (MAIN_CHANNEL or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("http"):
+        return raw
+    if raw.startswith("@"):
+        return f"https://t.me/{raw.lstrip('@')}"
+    # numeric -100… ids cannot be turned into a public link
+    if raw.lstrip("-").isdigit():
+        return ""
+    return f"https://t.me/{raw.lstrip('@')}"
 
 # ============================================================================
 # Anime core — cantarella/

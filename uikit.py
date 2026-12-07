@@ -34,6 +34,11 @@ from richgram import (
 RICH = RICH_AVAILABLE
 esc = rich_esc
 
+# Telegram rejects text over 4096 chars *after* entity parsing; leave headroom
+# for the rich→HTML fallback which can expand the markup.
+CAPTION_LIMIT = 1024
+TEXT_LIMIT = 3900
+
 BAR_FILL = "▰"
 BAR_EMPTY = "▱"
 BRAND = "AnimeDL"
@@ -69,6 +74,31 @@ def note(text: str, expandable: bool = False) -> str:
 def footer(extra: str = "") -> str:
     tail = f" • {extra}" if extra else ""
     return rich_footer(f"{BRAND} v{config.VERSION}{tail}")
+
+
+def clamp_html(html_text: str, limit: int = TEXT_LIMIT) -> str:
+    """Keep a rendered card inside Telegram's limit without breaking markup.
+
+    Cuts at the last safe boundary and re-closes any tag we sliced through, so
+    a giant traceback shows its head instead of the send failing outright.
+    """
+    if not html_text or len(html_text) <= limit:
+        return html_text
+
+    cut = html_text[:limit]
+    # prefer a line boundary in the last ~200 chars
+    nl = cut.rfind("\n", limit - 200)
+    if nl > 0:
+        cut = cut[:nl]
+
+    # balance the tags we cut through
+    for tag in ("pre", "code", "blockquote", "b", "i", "tg-collapsible"):
+        opens = cut.count(f"<{tag}") 
+        closes = cut.count(f"</{tag}>")
+        if opens > closes:
+            cut += f"</{tag}>" * (opens - closes)
+
+    return cut + "\n<i>… truncated — see the log for full detail</i>"
 
 
 def code(value) -> str:
@@ -169,10 +199,10 @@ def error_panel(context: str, err, hint: str = "") -> str:
     body = (
         heading("⚠️ Error", level=3)
         + note(f"{context}")
-        + f"<pre>{_html.escape(str(err))[:1500]}</pre>"
+        + f"<pre>{_html.escape(str(err))[:2200]}</pre>"
         + (note(hint) if hint else "")
     )
-    return panel("Something went wrong", body, level=3)
+    return clamp_html(panel("Something went wrong", body, level=3))
 
 
 # ---------------------------------------------------------------------------
@@ -180,17 +210,43 @@ def error_panel(context: str, err, hint: str = "") -> str:
 # text that contains rich-only tags)
 # ---------------------------------------------------------------------------
 async def send(client, chat_id, html_text: str, **kwargs):
-    return await richgram.rich_send(client, chat_id, html_text, **kwargs)
+    limit = CAPTION_LIMIT if kwargs.get("caption") or kwargs.get("photo") \
+        or kwargs.get("document") else TEXT_LIMIT
+    return await richgram.rich_send(client, chat_id, clamp_html(html_text, limit), **kwargs)
 
 
 async def reply(message, html_text: str, client=None, quote: bool = True, **kwargs):
-    return await richgram.rich_reply(message, html_text, client=client, quote=quote, **kwargs)
+    return await richgram.rich_reply(message, clamp_html(html_text), client=client,
+                                     quote=quote, **kwargs)
 
 
 async def edit(target, html_text: str, client=None, **kwargs):
-    return await richgram.rich_edit(target, html_text, client=client, **kwargs)
+    return await richgram.rich_edit(target, clamp_html(html_text), client=client, **kwargs)
 
 
 async def edit_where(client, chat_id, message_id, html_text: str, **kwargs):
-    return await richgram.rich_edit(client, html_text, client=client,
-                                    chat_id=chat_id, message_id=message_id, **kwargs)
+    """Edit a message by (chat_id, message_id) through the rich pipeline.
+
+    richgram's rich_edit reaches the chat_id/message_id keyword branch only
+    when *no* client and no message object are supplied. Handing it an explicit
+    target keeps the call unambiguous, so it works identically whether or not
+    the caller passes a client.
+    """
+    target = _EditTarget(chat_id, message_id)
+    return await richgram.rich_edit(target, clamp_html(html_text), client=client, **kwargs)
+
+
+class _EditTarget:
+    """Minimal stand-in exposing .chat.id / .id for rich_edit."""
+    __slots__ = ("chat", "id")
+
+    def __init__(self, chat_id, message_id):
+        self.chat = _ChatRef(chat_id)
+        self.id = message_id
+
+
+class _ChatRef:
+    __slots__ = ("id",)
+
+    def __init__(self, chat_id):
+        self.id = chat_id

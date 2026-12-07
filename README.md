@@ -170,6 +170,19 @@ The bundle is served under `/assets/` **and** at bare `/styles.css`, `/app.js`,
 so the console renders correctly behind a reverse proxy that rewrites the base
 path. A missing asset used to fail silently as an unstyled page.
 
+## 🛟 Failure behaviour
+
+Bad input and upstream breakage are handled deliberately, not by hope:
+
+| Situation | What the user sees |
+|---|---|
+| A handler raises | The global error handler logs a deduplicated traceback to the console feed and **clears the button spinner** with a short retry message — previously the tap spun forever and nothing was logged. |
+| Support / channel links unset | Buttons are simply omitted (and a `t.me` fallback is used when `BOT_USERNAME` is known) instead of Telegram rejecting the whole card. |
+| A search finds nothing | A retry button that replays the query, plus a shortcut to source settings. |
+| A card is too long | Clamped at a line boundary with tags re-balanced and a "truncated" marker. |
+| Short FloodWait | Slept through transparently (`FLOOD_SLEEP_THRESHOLD`). |
+| Slow upstream source | Circuit-broken and benched so it is not hammered every cycle. |
+
 ## 🧪 Quality gate
 
 Every change is checked by four suites plus a static-analysis gate. All of it
@@ -197,6 +210,10 @@ and were invisible in logs:
 |---|---|
 | **Dead buttons** | A button whose `callback_data` no handler routes — taps did nothing at all. Understands `filters.regex` handlers, the leech catch-all whitelist, and string-compare dispatchers. |
 | **Unbound locals** | Augmented assignment on a module global without a `global` declaration → `UnboundLocalError` swallowed by `try/except`, feature silently dead. |
+| **Empty URL buttons** | A `url=` button built from an optional config value. Telegram rejects the **entire message** with `Button_url_invalid`, so an unset `SUPPORT_CONTACT` used to make the cancel/done/welcome cards fail to send at all. |
+| **Silent no-ops** | Every `uikit` delivery helper must return a result — `richgram` logs-and-returns-`None` on a bad target, which looks like success. |
+| **Oversized cards** | Text over Telegram's 4096-char limit is rejected outright; long tracebacks must be clamped with balanced tags. |
+| **Unbounded state** | Per-user session dicts must be LRU-capped with a TTL or they leak for the life of the process. |
 | **Missing indexes** | Ban / force-sub / favourites / continue-watching lookups are per-message hot paths; the index plan must cover them. |
 
 **`tests/web/console_smoke.js`** boots `index.html` + `app.js` in jsdom, walks

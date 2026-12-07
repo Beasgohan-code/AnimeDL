@@ -62,6 +62,10 @@ from shared import app  # noqa: E402
 # update (configurable with FLOOD_SLEEP_THRESHOLD=0 to disable).
 shared.install_global_flood_wait_guard(config.FLOOD_SLEEP_THRESHOLD)
 
+# Catch anything that escapes a handler: log it once and clear the user's
+# spinner instead of leaving the button spinning forever with a silent traceback.
+shared.install_error_handler()
+
 import leechbot  # noqa: E402,F401  (client wiring + logging)
 import leechbot.aliases  # noqa: E402,F401  (alias pre-processor — first)
 import leechbot.commands  # noqa: E402,F401

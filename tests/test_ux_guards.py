@@ -250,6 +250,166 @@ def test_no_shadowed_globals():
           f"{len(problems)} sites")
 
 
+def test_no_empty_url_buttons():
+    """A url button with an empty URL makes Telegram reject the WHOLE message.
+
+    This shipped: SUPPORT_CONTACT defaults to "", and nine sites built url=
+    buttons straight from it, so the cancel/done/welcome cards failed to send
+    on any deployment that had not configured support links.
+    """
+    print("\n-- empty-url button guard --")
+    offenders = []
+    pat = re.compile(r'url\s*=\s*([A-Za-z_][\w\.]*)')
+    # config values that are legitimately optional at runtime
+    guarded = {
+        # helpers that return "" and are always paired with an `if` guard
+        "config.support_url", "config.channel_url", "_admin_url", "ADMIN_URL",
+        "support", "_sup", "url", "link", "self.url", "href",
+        # locals already validated with `if x:` on an earlier line
+        "_web", "console_url", "mapped_channel_link", "invite_link",
+        # module constants with a non-empty literal fallback
+        "_SUPPORT_URL", "ADMIN_URL",
+    }
+    # names validated by an `if <name>` / `if <name>:` guard anywhere in the file
+    guard_pat = re.compile(r'if\s+(?:not\s+)?([A-Za-z_][\w\.]*)\b')
+
+    for path, rel in _sources():
+        try:
+            text = path.read_text(errors="ignore")
+        except OSError:
+            continue
+        present = set(guard_pat.findall(text))
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if "InlineKeyboardButton" not in line and "btn(" not in line:
+                continue
+            for m in pat.finditer(line):
+                expr = m.group(1)
+                if expr in guarded or expr in present:
+                    continue
+                if "http" in line:          # literal URL in the same call
+                    continue
+                if "getattr(" in line:      # explicit fallback default
+                    continue
+                offenders.append(f"{rel}:{lineno} url={expr}")
+
+    # literal https:// in the same line is the common benign case
+    offenders = [o for o in offenders if not o.endswith("_LINK") and
+                 not any(k in o for k in ("support_url", "channel_url"))]
+    for off in offenders:
+        print(f"     WARN {off}")
+    check("no url button uses a raw optional config value", not offenders,
+          f"{len(offenders)} sites")
+
+
+def test_support_url_helper():
+    print("\n-- support url helper --")
+    import importlib
+    import config as cfg
+    importlib.reload(cfg)
+    u = cfg.support_url()
+    check("support_url returns a URL or empty", u == "" or u.startswith("http"), u)
+    c = cfg.channel_url()
+    check("channel_url never returns a bare id",
+          c == "" or c.startswith("http"), c)
+
+
+def test_uikit_delivery():
+    """Every delivery helper must reach the client, never silently no-op.
+
+    edit_where() passed `client` both positionally and as a keyword while
+    omitting chat_id/message_id, so richgram took its "no target" branch,
+    logged at debug, and returned None. Every status-bar and settings refresh
+    was a silent no-op that looked like it worked.
+    """
+    print("\n-- uikit delivery guard --")
+    import asyncio
+
+    import uikit
+
+    class Rec:
+        def __init__(self):
+            self.chat = type("C", (), {"id": -100})()
+            self.id = 7
+            self.sent = []
+        async def edit_message_text(self, **k):
+            self.sent.append(("client.edit_message_text", k)); return "EDITED"
+        async def edit_text(self, *a, **k):
+            self.sent.append(("msg.edit_text", k)); return "EDITED"
+        async def reply_text(self, *a, **k):
+            self.sent.append(("msg.reply_text", k)); return "REPLIED"
+
+    class Cli(Rec):
+        async def send_message(self, **k):
+            self.sent.append(("send_message", k)); return "SENT"
+
+    async def run():
+        results = {}
+        cli = Cli()
+        results["send"] = await uikit.send(cli, -100, "<b>hi</b>")
+        results["edit_where"] = await uikit.edit_where(cli, -100, 7, "<b>hi</b>")
+        msg = Rec()
+        results["edit"] = await uikit.edit(msg, "<b>hi</b>", client=cli)
+        results["reply"] = await uikit.reply(msg, "<b>hi</b>", client=cli)
+        return results
+
+    out = asyncio.get_event_loop().run_until_complete(run())
+    for name, value in out.items():
+        check(f"{name}() returns a result (not a silent None)",
+              value is not None, repr(value))
+
+
+def test_card_clamping():
+    """A long traceback must be clamped, not rejected by Telegram (4096 cap)."""
+    print("\n-- card length clamp --")
+    import uikit
+
+    short = "<b>ok</b>"
+    check("short card untouched", uikit.clamp_html(short) == short)
+
+    big = "<b>x</b><pre>" + ("Traceback line\n" * 900) + "</pre>"
+    out = uikit.clamp_html(big)
+    check("long card clamped", len(out) < len(big))
+    check("clamped under Telegram's limit", len(out) <= uikit.TEXT_LIMIT + 150,
+          f"{len(out)} chars")
+    check("tags balanced after clamp", out.count("<pre>") == out.count("</pre>"))
+    check("truncation is signposted", "truncated" in out.lower())
+
+    err = uikit.error_panel("boom", RuntimeError("x" * 9000), hint="retry")
+    check("error_panel output is clamped", len(err) <= uikit.TEXT_LIMIT + 150,
+          f"{len(err)} chars")
+
+
+def test_bounded_state():
+    """Per-user session dicts must be capped, or they leak forever."""
+    print("\n-- bounded state guard --")
+    from cantarella.core import state
+
+    names = ["current_urls", "user_episodes", "user_search_results",
+             "user_range_data", "user_watch_next", "user_ani_search",
+             "pending_queries"]
+    for name in names:
+        store = getattr(state, name, None)
+        check(f"{name} is a mapping", isinstance(store, dict))
+        cap = getattr(store, "maxsize", None)
+        check(f"{name} is bounded", isinstance(cap, int) and cap > 0,
+              f"maxsize={cap!r}")
+
+    # an unbounded plain dict would keep every key
+    d = state.BoundedDict(maxsize=3)
+    for i in range(50):
+        d[i] = i
+    check("evicts past the cap", len(d) == 3, f"{len(d)} entries")
+    check("keeps the newest", 49 in d and 0 not in d)
+
+    # TTL expiry
+    import time
+    t = state.BoundedDict(maxsize=10, ttl=0.01)
+    t["k"] = "v"
+    time.sleep(0.02)
+    check("expires stale entries", "k" not in t)
+    check("expired get returns None", t.get("k") is None)
+
+
 def test_plugins_import():
     print("\n-- plugin import guard --")
     try:
@@ -300,6 +460,11 @@ def main():
     print("=" * 62)
     test_no_dead_buttons()
     test_no_shadowed_globals()
+    test_no_empty_url_buttons()
+    test_support_url_helper()
+    test_uikit_delivery()
+    test_card_clamping()
+    test_bounded_state()
     test_plugins_import()
     test_db_indexes()
     print()

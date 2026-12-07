@@ -75,8 +75,8 @@ async def _handle_about(client, callback_query):
         ],
         [
             InlineKeyboardButton("📂 GitHub", url="https://github.com/Beasgohan-code/AnimeDL"),
-            InlineKeyboardButton("💬 Support", url=config.SUPPORT_CONTACT),
-        ],
+        ] + ([InlineKeyboardButton("💬 Support", url=config.support_url())]
+             if config.support_url() else []),
         [InlineKeyboardButton("⟵ Back", callback_data="start_back")],
     ])
 

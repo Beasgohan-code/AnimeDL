@@ -9,12 +9,15 @@ from functools import wraps
 from datetime import datetime, timedelta
 
 from cantarella.core.database import db
-from config import OWNER_ID, FSUB_LINK_EXPIRY, FSUB_PIC, BOT_USERNAME, SUPPORT_CONTACT
+import config
+from config import OWNER_ID, FSUB_LINK_EXPIRY, FSUB_PIC, BOT_USERNAME
 
 logger = logging.getLogger(__name__)
 
-# Initialize chat_data_cache
-chat_data_cache = {}
+# get_chat() results keyed by chat id — bounded so a busy bot cannot grow it
+from cantarella.core.state import BoundedDict
+
+chat_data_cache = BoundedDict(maxsize=2048, ttl=6 * 60 * 60)
 
 def check_ban(func):
     """Decorator to check if user is banned before executing function"""
@@ -28,8 +31,11 @@ def check_ban(func):
 
             if is_banned:
                 logger.debug(f"User {user_id} is banned")
-                keyboard = InlineKeyboardMarkup(
-                    [[InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ ʜᴇʀᴇ...!!", url=SUPPORT_CONTACT)]]
+                _sup = config.support_url()
+                keyboard = (
+                    InlineKeyboardMarkup(
+                        [[InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ ʜᴇʀᴇ...!!", url=_sup)]]
+                    ) if _sup else None
                 )
                 await message.reply_text(
                     "Wᴛғ ʏᴏᴜ ᴀʀᴇ ʙᴀɴɴᴇᴅ ғʀᴏᴍ ᴜsɪɴɢ ᴍᴇ ʙʏ ᴏᴜʀ ᴀᴅᴍɪɴ/ᴏᴡɴᴇʀ. Iғ ʏᴏᴜ ᴛʜɪɴᴋs ɪᴛ's ᴍɪsᴛᴀᴋᴇ ᴄʟɪᴄᴋ ᴏɴ ᴄᴏɴᴛᴀᴄᴛ ʜᴇʀᴇ...!!",

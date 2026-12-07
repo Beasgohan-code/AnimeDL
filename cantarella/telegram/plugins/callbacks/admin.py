@@ -23,6 +23,7 @@ from pyrogram.types import (
     Message, ChatMemberUpdated
 )
 
+import config
 from config import *
 from Script import Dead
 from cantarella.core.database import db
@@ -42,6 +43,15 @@ async def check_admin(filter, client, message):
     except Exception as e:
         logger.error(f"Exception in check_admin: {e}")
         return False
+
+def _admin_url() -> str:
+    """Contact link for moderation cards.
+
+    ADMIN_URL is optional, and an empty url makes Telegram reject the whole
+    message (Button_url_invalid), so fall back to the support link.
+    """
+    return (ADMIN_URL or "").strip() or config.support_url()
+
 
 admin = filters.create(check_admin)
 
@@ -234,8 +244,10 @@ async def handle_admin_states(client: Client, message: Message):
                     f"<blockquote><b>ʀᴇᴀꜱᴏɴ: {reason}\n"
                     f"ᴅᴀᴛᴇ: {date.today().strftime('%d-%m-%Y')}</b></blockquote>"
                 ),
-                reply_markup=InlineKeyboardMarkup(
-                    [[InlineKeyboardButton("ᴄᴏɴᴛᴀᴄᴛ ᴀᴅᴍɪɴ", url=ADMIN_URL)]]
+                reply_markup=(
+                    InlineKeyboardMarkup(
+                        [[InlineKeyboardButton("ᴄᴏɴᴛᴀᴄᴛ ᴀᴅᴍɪɴ", url=_admin_url())]]
+                    ) if _admin_url() else None
                 )
             )
         except:

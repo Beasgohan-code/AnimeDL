@@ -7,8 +7,11 @@ import re
 
 logger = logging.getLogger(__name__)
 
-# Simple cache for AniList data
-ani_cache = {}
+# AniList lookups are cached by (title, year) and were never evicted; cap it so
+# a large library does not grow the process forever.
+from cantarella.core.state import BoundedDict
+
+ani_cache = BoundedDict(maxsize=1024, ttl=24 * 60 * 60)
 # Dummy reporting utility
 class Report:
     async def report(self, message, level="info", log=True):

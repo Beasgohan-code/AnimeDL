@@ -176,11 +176,11 @@ def _start_keyboard():
             InlineKeyboardButton("ℹ️ About", callback_data="about"),
         ],
         [InlineKeyboardButton("⚙️ Bot Settings", callback_data="settings_menu")],
-        [
-            InlineKeyboardButton("📂 GitHub", url="https://github.com/Beasgohan-code/AnimeDL"),
-            InlineKeyboardButton("🔔 Updates", url=config.SUPPORT_CONTACT),
-        ],
-        [InlineKeyboardButton("💬 Support", url=config.SUPPORT_CONTACT)],
+        [InlineKeyboardButton("📂 GitHub", url="https://github.com/Beasgohan-code/AnimeDL")]
+        + ([InlineKeyboardButton("💬 Updates", url=config.channel_url())]
+           if config.channel_url() else []),
+        *([[InlineKeyboardButton("💬 Support", url=config.support_url())]]
+          if config.support_url() else []),
     ])
 
 
@@ -232,7 +232,8 @@ def _help_keyboard():
             InlineKeyboardButton("⚙️ Settings", callback_data="settings_menu"),
             InlineKeyboardButton("ℹ️ About", callback_data="about"),
         ],
-        [InlineKeyboardButton("💬 Support", url=config.SUPPORT_CONTACT)],
+        *([[InlineKeyboardButton("💬 Support", url=config.support_url())]]
+          if config.support_url() else []),
     ])
 
 

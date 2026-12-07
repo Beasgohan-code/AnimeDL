@@ -363,6 +363,23 @@ async def Unzip_Handler(down_path: str, remove: bool):
 # =============================================================================
 # Task Cancellation (unchanged)
 # =============================================================================
+def _support_markup(with_github: bool = False):
+    """Support buttons that never carry an empty URL.
+
+    Telegram rejects the entire message with Button_url_invalid when any url
+    button has an empty URL, so an unconfigured SUPPORT_CONTACT used to make
+    the cancel/done cards fail to send at all.
+    """
+    support = config.support_url()
+    rows = []
+    if support:
+        rows.append([InlineKeyboardButton("💬 Support", url=support)])
+    if with_github:
+        rows.append([InlineKeyboardButton(
+            "📂 GitHub ✨", url="https://github.com/Beasgohan-code/AnimeDL")])
+    return InlineKeyboardMarkup(rows) if rows else None
+
+
 async def cancelTask(reason: str):
     """
     Cancel the current running task.
@@ -418,12 +435,7 @@ async def cancelTask(reason: str):
                 chat_id=OWNER,
                 text=text,
                 link_preview_options=types.LinkPreviewOptions(is_disabled=True),
-                reply_markup=InlineKeyboardMarkup([
-                    [
-                        InlineKeyboardButton("📣 Channel", url=config.SUPPORT_CONTACT),
-                        InlineKeyboardButton("Support 💬", url=config.SUPPORT_CONTACT),
-                    ]
-                ]),
+                reply_markup=_support_markup(),
             )
         except Exception as e:
             logger.error("Failed to send cancel notification: %s", e)
@@ -580,15 +592,7 @@ async def SendLogs(is_leech: bool):
     try:
         await MSG.status_msg.edit_text(
             text=Messages.task_msg + summary,
-            reply_markup=InlineKeyboardMarkup([
-                [
-                    InlineKeyboardButton("📣 Channel", url=config.SUPPORT_CONTACT),
-                    InlineKeyboardButton("Support 💬", url=config.SUPPORT_CONTACT),
-                ],
-                [
-                    InlineKeyboardButton("📂 GitHub ✨", url="https://github.com/Beasgohan-code/AnimeDL"),
-                ]
-            ]),
+            reply_markup=_support_markup(with_github=True),
         )
     except Exception as e:
         logger.error("Failed to update status message: %s", e)
