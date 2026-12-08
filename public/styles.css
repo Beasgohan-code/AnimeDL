@@ -867,3 +867,22 @@ input:focus, select:focus { outline: none; border-color: var(--acc); box-shadow:
 @media (prefers-reduced-motion: reduce) {
   .skel { animation: none; }
 }
+
+/* --------------------------------------------------------------------------
+   20. Skip link (keyboard users land here first)
+   -------------------------------------------------------------------------- */
+.skip-link {
+  position: absolute; left: -9999px; top: 8px; z-index: 999;
+  padding: 10px 16px; border-radius: 8px;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--line-strong);
+  font-size: 13px; font-weight: 600; text-decoration: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+  left: 12px;
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+main:focus { outline: none; }

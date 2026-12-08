@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/assets/styles.css">
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 
 <!-- ─────────────────────────── icons ─────────────────────────── -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -48,7 +49,7 @@
 <!-- ─────────────────────────── auth gate ─────────────────────────── -->
 <div class="gate" id="gate" hidden>
   <form class="gate-card" id="gateForm" autocomplete="off">
-    <div class="brand-mark"><svg><use href="#i-star"/></svg></div>
+    <div class="brand-mark"><svg aria-hidden="true"><use href="#i-star"/></svg></div>
     <h2>Console locked</h2>
     <p>This dashboard is protected by <code>WEB_TOKEN</code>. Paste the token printed in the bot logs to continue.</p>
     <div class="gate-form">
@@ -63,7 +64,7 @@
 <div class="app">
   <aside class="sidebar">
     <div class="brand">
-      <div class="brand-mark"><svg><use href="#i-star"/></svg></div>
+      <div class="brand-mark"><svg aria-hidden="true"><use href="#i-star"/></svg></div>
       <div class="brand-text">
         <div class="brand-name">AnimeDL <span>Console</span></div>
         <div class="brand-sub" id="brandVersion">v—</div>
@@ -73,33 +74,33 @@
     <div class="nav-label">Monitor</div>
     <nav class="nav" aria-label="Main">
       <a class="nav-item" href="#/overview" data-view="overview">
-        <svg><use href="#i-grid"/></svg><span>Overview</span>
+        <svg aria-hidden="true"><use href="#i-grid"/></svg><span>Overview</span>
       </a>
       <a class="nav-item" href="#/queue" data-view="queue">
-        <svg><use href="#i-queue"/></svg><span>Queue</span>
+        <svg aria-hidden="true"><use href="#i-queue"/></svg><span>Queue</span>
         <em class="nav-badge" id="navQueueBadge" hidden>0</em>
       </a>
       <a class="nav-item" href="#/activity" data-view="activity">
-        <svg><use href="#i-scroll"/></svg><span>Activity</span>
+        <svg aria-hidden="true"><use href="#i-scroll"/></svg><span>Activity</span>
       </a>
       <a class="nav-item" href="#/system" data-view="system">
-        <svg><use href="#i-pulse"/></svg><span>System</span>
+        <svg aria-hidden="true"><use href="#i-pulse"/></svg><span>System</span>
       </a>
     </nav>
 
     <div class="nav-label">Engine</div>
     <nav class="nav" aria-label="Engine">
       <a class="nav-item" href="#/sources" data-view="sources">
-        <svg><use href="#i-layers"/></svg><span>Sources</span>
+        <svg aria-hidden="true"><use href="#i-layers"/></svg><span>Sources</span>
       </a>
       <a class="nav-item" href="#/commands" data-view="commands">
-        <svg><use href="#i-term"/></svg><span>Commands</span>
+        <svg aria-hidden="true"><use href="#i-term"/></svg><span>Commands</span>
       </a>
       <a class="nav-item" href="#/logs" data-view="logs">
-        <svg><use href="#i-clip"/></svg><span>Logs</span>
+        <svg aria-hidden="true"><use href="#i-clip"/></svg><span>Logs</span>
       </a>
       <a class="nav-item" href="#/settings" data-view="settings">
-        <svg><use href="#i-sliders"/></svg><span>Settings</span>
+        <svg aria-hidden="true"><use href="#i-sliders"/></svg><span>Settings</span>
       </a>
     </nav>
 
@@ -110,7 +111,7 @@
     </div>
   </aside>
 
-  <main class="main">
+  <main class="main" id="main" tabindex="-1">
     <header class="topbar">
       <div>
         <div class="page-title" id="pageTitle">Overview</div>
@@ -118,19 +119,19 @@
       </div>
       <div class="topbar-spacer"></div>
 
-      <button class="searchbtn" id="paletteOpen" aria-label="Search console">
-        <svg><use href="#i-search"/></svg><span>Search or jump…</span><kbd>⌘K</kbd>
+      <button type="button" class="searchbtn" id="paletteOpen" aria-label="Search console">
+        <svg aria-hidden="true"><use href="#i-search"/></svg><span>Search or jump…</span><kbd>⌘K</kbd>
       </button>
 
       <div class="live" id="livePill" data-state="offline" title="Connection status">
         <i class="dot"></i><span id="liveText">connecting</span>
       </div>
 
-      <button class="iconbtn" id="btnTheme" title="Toggle theme" aria-label="Toggle theme">
-        <svg><use href="#i-moon"/></svg>
+      <button type="button" class="iconbtn" id="btnTheme" title="Toggle theme" aria-label="Toggle theme">
+        <svg aria-hidden="true"><use href="#i-moon"/></svg>
       </button>
-      <button class="iconbtn" id="btnRefresh" title="Refresh now" aria-label="Refresh now">
-        <svg><use href="#i-refresh"/></svg>
+      <button type="button" class="iconbtn" id="btnRefresh" title="Refresh now" aria-label="Refresh now">
+        <svg aria-hidden="true"><use href="#i-refresh"/></svg>
       </button>
     </header>
 
@@ -154,10 +155,10 @@
         <div class="grid cols-3">
           <article class="card span-2" id="taskCard">
             <div class="card-head">
-              <div class="card-title"><svg><use href="#i-dl"/></svg> Active transfer</div>
+              <div class="card-title"><svg aria-hidden="true"><use href="#i-dl"/></svg> Active transfer</div>
               <div class="card-actions">
-                <button class="btn sm danger" id="btnCancel" hidden>
-                  <svg><use href="#i-x"/></svg> Cancel task
+                <button type="button" class="btn sm danger" id="btnCancel" hidden>
+                  <svg aria-hidden="true"><use href="#i-x"/></svg> Cancel task
                 </button>
               </div>
             </div>
@@ -166,7 +167,7 @@
 
           <article class="card">
             <div class="card-head">
-              <div class="card-title"><svg><use href="#i-heart"/></svg> Vitals</div>
+              <div class="card-title"><svg aria-hidden="true"><use href="#i-heart"/></svg> Vitals</div>
             </div>
             <div class="vitals" id="vitals"></div>
             <div class="card-hint" id="vitalsHint">Sampled every few seconds from the bot process.</div>
@@ -176,9 +177,9 @@
         <div class="grid cols-2">
           <article class="card">
             <div class="card-head">
-              <div class="card-title"><svg><use href="#i-clock"/></svg> Recent activity</div>
+              <div class="card-title"><svg aria-hidden="true"><use href="#i-clock"/></svg> Recent activity</div>
               <div class="card-actions">
-                <button class="btn sm ghost" data-nav="activity">View all</button>
+                <button type="button" class="btn sm ghost" data-nav="activity">View all</button>
               </div>
             </div>
             <div class="feed" id="feedPreview"></div>
@@ -186,10 +187,10 @@
 
           <article class="card">
             <div class="card-head">
-              <div class="card-title"><svg><use href="#i-queue"/></svg> Up next</div>
+              <div class="card-title"><svg aria-hidden="true"><use href="#i-queue"/></svg> Up next</div>
               <div class="card-actions">
                 <span class="chip" id="queueChip">0 queued</span>
-                <button class="btn sm ghost" data-nav="queue">Open</button>
+                <button type="button" class="btn sm ghost" data-nav="queue">Open</button>
               </div>
             </div>
             <div class="list" id="queuePreview"></div>
@@ -210,10 +211,10 @@
 
         <article class="card">
           <div class="card-head">
-            <div class="card-title"><svg><use href="#i-queue"/></svg> Download queue</div>
+            <div class="card-title"><svg aria-hidden="true"><use href="#i-queue"/></svg> Download queue</div>
             <div class="card-actions">
-              <button class="btn sm" id="btnQueueRefresh"><svg><use href="#i-refresh"/></svg> Refresh</button>
-              <button class="btn sm danger" id="btnQueueClear">Clear queue</button>
+              <button type="button" class="btn sm" id="btnQueueRefresh"><svg aria-hidden="true"><use href="#i-refresh"/></svg> Refresh</button>
+              <button type="button" class="btn sm danger" id="btnQueueClear">Clear queue</button>
             </div>
           </div>
           <div class="list" id="queueList"></div>
@@ -221,7 +222,7 @@
 
         <article class="card">
           <div class="card-head">
-            <div class="card-title"><svg><use href="#i-up"/></svg> Files sent this session</div>
+            <div class="card-title"><svg aria-hidden="true"><use href="#i-up"/></svg> Files sent this session</div>
           </div>
           <div class="list" id="sentList"></div>
         </article>
@@ -231,13 +232,13 @@
       <section class="view" id="view-activity" hidden>
         <article class="card">
           <div class="card-head">
-            <div class="card-title"><svg><use href="#i-scroll"/></svg> Event stream</div>
+            <div class="card-title"><svg aria-hidden="true"><use href="#i-scroll"/></svg> Event stream</div>
             <div class="card-actions">
               <div class="segmented" id="feedFilter">
-                <button data-filter="all" aria-pressed="true">All</button>
-                <button data-filter="ok" aria-pressed="false">Success</button>
-                <button data-filter="warn" aria-pressed="false">Warnings</button>
-                <button data-filter="bad" aria-pressed="false">Errors</button>
+                <button type="button" data-filter="all" aria-pressed="true">All</button>
+                <button type="button" data-filter="ok" aria-pressed="false">Success</button>
+                <button type="button" data-filter="warn" aria-pressed="false">Warnings</button>
+                <button type="button" data-filter="bad" aria-pressed="false">Errors</button>
               </div>
             </div>
           </div>
@@ -248,25 +249,25 @@
       <!-- ══════════════ SYSTEM ══════════════ -->
       <section class="view" id="view-system" hidden>
         <div class="grid cols-3">
-          <article class="card"><div class="card-head"><div class="card-title"><svg><use href="#i-cpu"/></svg> CPU</div></div>
+          <article class="card"><div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-cpu"/></svg> CPU</div></div>
             <div class="vital" id="sysCpu"></div><div class="kpi-foot"><span class="kpi-delta" id="sysCpuNote"></span></div>
           </article>
-          <article class="card"><div class="card-head"><div class="card-title"><svg><use href="#i-mem"/></svg> Memory</div></div>
+          <article class="card"><div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-mem"/></svg> Memory</div></div>
             <div class="vital" id="sysRam"></div><div class="kpi-foot"><span class="kpi-delta" id="sysRamNote"></span></div>
           </article>
-          <article class="card"><div class="card-head"><div class="card-title"><svg><use href="#i-disk"/></svg> Disk</div></div>
+          <article class="card"><div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-disk"/></svg> Disk</div></div>
             <div class="vital" id="sysDisk"></div><div class="kpi-foot"><span class="kpi-delta" id="sysDiskNote"></span></div>
           </article>
         </div>
 
         <div class="grid cols-2">
           <article class="card">
-            <div class="card-head"><div class="card-title"><svg><use href="#i-heart"/></svg> Keep-alive</div>
+            <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-heart"/></svg> Keep-alive</div>
               <div class="card-actions"><span class="chip" id="kaChip">—</span></div></div>
             <div class="kv" id="kaBody"></div>
           </article>
           <article class="card">
-            <div class="card-head"><div class="card-title"><svg><use href="#i-shield"/></svg> Watchdog</div>
+            <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-shield"/></svg> Watchdog</div>
               <div class="card-actions"><span class="chip" id="wdChip">—</span></div></div>
             <div class="kv" id="wdBody"></div>
           </article>
@@ -274,16 +275,16 @@
 
         <div class="grid cols-2">
           <article class="card">
-            <div class="card-head"><div class="card-title"><svg><use href="#i-bolt"/></svg> Runtime</div></div>
+            <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-bolt"/></svg> Runtime</div></div>
             <div class="kv" id="rtBody"></div>
           </article>
           <article class="card">
-            <div class="card-head"><div class="card-title"><svg><use href="#i-fork"/></svg> Framework</div>
+            <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-fork"/></svg> Framework</div>
               <div class="card-actions"><span class="chip acc" id="fwChip">—</span></div></div>
             <div class="kv" id="fwBody"></div>
           </article>
           <article class="card">
-            <div class="card-head"><div class="card-title"><svg><use href="#i-up"/></svg> Throughput</div></div>
+            <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-up"/></svg> Throughput</div></div>
             <div class="kv" id="tpBody"></div>
           </article>
         </div>
@@ -293,8 +294,8 @@
       <section class="view" id="view-sources" hidden>
         <article class="card">
           <div class="card-head">
-            <div class="card-title"><svg><use href="#i-layers"/></svg> Anime sources</div>
-            <div class="card-actions"><button class="btn sm" id="btnSourcePing"><svg><use href="#i-plug"/></svg> Test now</button></div>
+            <div class="card-title"><svg aria-hidden="true"><use href="#i-layers"/></svg> Anime sources</div>
+            <div class="card-actions"><button type="button" class="btn sm" id="btnSourcePing"><svg aria-hidden="true"><use href="#i-plug"/></svg> Test now</button></div>
           </div>
           <div class="list" id="sourceList"></div>
           <div class="card-hint">Each source is probed with a real search. A tripped circuit breaker is retried automatically every 15&nbsp;minutes.</div>
@@ -302,11 +303,11 @@
 
         <div class="grid cols-2">
           <article class="card">
-            <div class="card-head"><div class="card-title"><svg><use href="#i-star"/></svg> Engines</div></div>
+            <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-star"/></svg> Engines</div></div>
             <div class="list" id="engineList"></div>
           </article>
           <article class="card">
-            <div class="card-head"><div class="card-title"><svg><use href="#i-key"/></svg> Configuration</div></div>
+            <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-key"/></svg> Configuration</div></div>
             <div class="kv" id="configBody"></div>
           </article>
         </div>
@@ -316,7 +317,7 @@
       <section class="view" id="view-commands" hidden>
         <article class="card" style="padding-bottom:6px">
           <div class="card-head" style="margin-bottom:6px">
-            <div class="card-title"><svg><use href="#i-term"/></svg> Command reference</div>
+            <div class="card-title"><svg aria-hidden="true"><use href="#i-term"/></svg> Command reference</div>
             <div class="card-actions">
               <input type="text" id="cmdSearch" placeholder="Filter commands…" aria-label="Filter commands" style="width:220px">
             </div>
@@ -329,15 +330,15 @@
       <section class="view" id="view-logs" hidden>
         <article class="card">
           <div class="card-head">
-            <div class="card-title"><svg><use href="#i-clip"/></svg> Bot log</div>
+            <div class="card-title"><svg aria-hidden="true"><use href="#i-clip"/></svg> Bot log</div>
             <div class="card-actions">
               <div class="segmented" id="logLevel">
-                <button data-level="all" aria-pressed="true">All</button>
-                <button data-level="info" aria-pressed="false">Info</button>
-                <button data-level="warning" aria-pressed="false">Warn</button>
-                <button data-level="error" aria-pressed="false">Error</button>
+                <button type="button" data-level="all" aria-pressed="true">All</button>
+                <button type="button" data-level="info" aria-pressed="false">Info</button>
+                <button type="button" data-level="warning" aria-pressed="false">Warn</button>
+                <button type="button" data-level="error" aria-pressed="false">Error</button>
               </div>
-              <button class="btn sm" id="btnLogRefresh"><svg><use href="#i-refresh"/></svg> Refresh</button>
+              <button type="button" class="btn sm" id="btnLogRefresh"><svg aria-hidden="true"><use href="#i-refresh"/></svg> Refresh</button>
             </div>
           </div>
           <div class="list" id="logList" style="font-family:var(--mono);font-size:12px"></div>
@@ -349,16 +350,16 @@
       <section class="view" id="view-settings" hidden>
         <div class="grid cols-2">
           <article class="card">
-            <div class="card-head"><div class="card-title"><svg><use href="#i-sun"/></svg> Appearance</div></div>
+            <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-sun"/></svg> Appearance</div></div>
             <div class="setting">
               <div class="setting-body">
                 <div class="setting-name">Theme</div>
                 <div class="setting-desc">Follow the system or pin a theme.</div>
               </div>
               <div class="segmented" id="themeSel">
-                <button data-theme="auto" aria-pressed="true">Auto</button>
-                <button data-theme="dark" aria-pressed="false">Dark</button>
-                <button data-theme="light" aria-pressed="false">Light</button>
+                <button type="button" data-theme="auto" aria-pressed="true">Auto</button>
+                <button type="button" data-theme="dark" aria-pressed="false">Dark</button>
+                <button type="button" data-theme="light" aria-pressed="false">Light</button>
               </div>
             </div>
             <div class="setting">
@@ -373,19 +374,19 @@
                 <div class="setting-name">Live updates</div>
                 <div class="setting-desc">Stream state over WebSocket when available, fall back to polling.</div>
               </div>
-              <button class="switch" id="toggleLive" role="switch" aria-checked="true" aria-label="Live updates"></button>
+              <button type="button" class="switch" id="toggleLive" role="switch" aria-checked="true" aria-label="Live updates"></button>
             </div>
             <div class="setting">
               <div class="setting-body">
                 <div class="setting-name">Connection</div>
                 <div class="setting-desc" id="connDesc">—</div>
               </div>
-              <button class="btn sm" id="btnReconnect">Reconnect</button>
+              <button type="button" class="btn sm" id="btnReconnect">Reconnect</button>
             </div>
           </article>
 
           <article class="card">
-            <div class="card-head"><div class="card-title"><svg><use href="#i-sliders"/></svg> Bot settings</div>
+            <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-sliders"/></svg> Bot settings</div>
               <div class="card-actions"><span class="chip" id="settingsChip">read-only</span></div>
             </div>
             <div class="kv" id="botSettings"></div>
@@ -394,7 +395,7 @@
         </div>
 
         <article class="card">
-          <div class="card-head"><div class="card-title"><svg><use href="#i-shield"/></svg> Session</div></div>
+          <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-shield"/></svg> Session</div></div>
           <div class="kv" id="sessionBody"></div>
         </article>
       </section>
@@ -414,7 +415,7 @@
 <div class="overlay" id="palette" hidden>
   <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
     <div class="palette-input">
-      <svg><use href="#i-search"/></svg>
+      <svg aria-hidden="true"><use href="#i-search"/></svg>
       <input type="text" id="paletteInput" placeholder="Jump to a page, action or command…" aria-label="Search" autocomplete="off">
       <kbd>esc</kbd>
     </div>

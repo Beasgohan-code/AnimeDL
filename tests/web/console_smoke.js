@@ -77,6 +77,18 @@ function get(path) {
     checks[`view ${v} has content`] = (node?.textContent || "").trim().length > 40;
   }
 
+  // --- accessibility floor (keyboard + screen reader basics) ---
+  const skip = d.querySelector(".skip-link");
+  checks["skip link present"] = !!skip && (skip.getAttribute("href") || "") !== "";
+  checks["main landmark focusable"] = !!d.querySelector("main#main");
+  checks["decorative svgs hidden"] =
+    [...d.querySelectorAll("svg")].every((n) => n.getAttribute("aria-hidden") === "true");
+  checks["all buttons typed"] =
+    [...d.querySelectorAll("button")].every((n) => n.getAttribute("type"));
+  checks["icon buttons labelled"] =
+    [...d.querySelectorAll("button")].every((n) =>
+      n.getAttribute("aria-label") || n.getAttribute("title") || n.textContent.trim());
+
   // System view renders on navigation only — check the framework card now.
   checks["framework chip"] = /WZGram 3\.1\.7/.test(text("#fwChip"));
   checks["framework rows"] = (d.querySelectorAll("#fwBody .kv-row, #fwBody tr, #fwBody > *").length >= 4);

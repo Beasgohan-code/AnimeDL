@@ -154,7 +154,7 @@
     const stroke = color || "url(#gaugeGrad)";
     return `
       <div class="gauge" style="width:${size}px;height:${size}px">
-        <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+        <svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
           <defs><linearGradient id="gaugeGrad" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stop-color="var(--acc)"/><stop offset="100%" stop-color="var(--acc-2)"/>
           </linearGradient></defs>
@@ -172,7 +172,7 @@
   function sparkline(values, { width = 96, height = 34, color = "var(--acc)" } = {}) {
     const vals = (values || []).filter((v) => Number.isFinite(v));
     if (vals.length < 2) {
-      return `<svg class="spark" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">
+      return `<svg class="spark" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">
         <line x1="0" y1="${height / 2}" x2="${width}" y2="${height / 2}"
           stroke="var(--line-strong)" stroke-width="1.5" stroke-dasharray="3 4"/></svg>`;
     }
@@ -1040,7 +1040,7 @@
       state.theme = b.dataset.theme; store.set("theme", state.theme); applyTheme();
     }));
     $("#accentSel").innerHTML = ACCENTS.map((a) => `
-      <button class="swatch" data-accent="${a}" aria-pressed="false" title="${a}"
+      <button type="button" class="swatch" data-accent="${a}" aria-pressed="false" title="${a}"
         style="background:${ACCENT_SWATCH[a]}" aria-label="${a} accent"></button>`).join("");
     $$("#accentSel .swatch").forEach((b) => b.addEventListener("click", () => {
       state.accent = b.dataset.accent; store.set("accent", state.accent); applyTheme();
