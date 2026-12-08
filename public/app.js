@@ -212,6 +212,17 @@
       .join("")}</div>`;
   }
 
+  /* kvRows() renders its own .kv wrapper; containers that ARE a .kv (like
+     #configBody) need the rows only, or they end up nested and unstyled. */
+  function kvRowsInner(pairs) {
+    return pairs
+      .filter((p) => p && p[1] !== undefined && p[1] !== null && p[1] !== "")
+      .map(([k, v, cls = ""]) => `
+        <div class="kv-row"><span class="kv-key">${esc(k)}</span>
+        <span class="kv-val ${cls}">${v}</span></div>`)
+      .join("");
+  }
+
   function setChip(node, kind, text) {
     if (!node) return;
     node.className = `chip ${kind || ""}`.trim();
@@ -480,6 +491,11 @@
 
   /* ------------------------------------------------------------------ system */
   function renderSystem(d) {
+    try { return renderSystemUnsafe(d); }
+    catch (err) { console.error("[console] renderSystem failed:", err); }
+  }
+
+  function renderSystemUnsafe(d) {
     const s = d.system || {};
     const bigGauge = (target, pct, unit, note) => {
       target.innerHTML = `
@@ -594,7 +610,7 @@
         </div>`).join("")
       : `<div class="empty">${icon("i-plug")}<b>No engine data</b><span>Binary, ffmpeg and downloader status appear here.</span></div>`;
 
-    $("#configBody").innerHTML = kvRows([
+    $("#configBody").innerHTML = kvRowsInner([
       ["Anime sources", esc(sources.filter((s) => s.ok).length) + " / " + esc(sources.length)],
       ["Manga sources", esc(d.manga?.sources ?? "35")],
       ["Mongo", d.session?.mongo ? `<span class="ok-t">connected</span>` : `<span class="warn-t">unknown</span>`],
@@ -604,7 +620,19 @@
       ["Thumbnail", d.settings?.thumbnail ? "on" : "off"],
       ["Auto delete", d.settings?.auto_delete ? `${esc(d.settings.auto_delete_delay)}s` : "off"],
       ["Bandwidth limit", esc(d.settings?.bandwidth_limit || "unlimited")],
+      ["Config", configHealthChip(d.config)],
     ]);
+  }
+
+  function configHealthChip(cfg) {
+    if (!cfg) return `<span class="dim-t">unknown</span>`;
+    const problems = (cfg.problems || []).length;
+    const missing = (cfg.missing || []).length;
+    if (!problems && !missing) return `<span class="ok-t">healthy</span>`;
+    const bits = [];
+    if (problems) bits.push(`${problems} warning${problems === 1 ? "" : "s"}`);
+    if (missing) bits.push(`${missing} missing`);
+    return `<span class="warn-t" title="${esc((cfg.problems || []).join(" · ") || "required settings unset")}">${esc(bits.join(" · "))}</span>`;
   }
 
   /* ---------------------------------------------------------------- commands */

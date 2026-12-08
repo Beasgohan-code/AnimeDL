@@ -410,6 +410,97 @@ def test_bounded_state():
     check("expired get returns None", t.get("k") is None)
 
 
+def test_config_robustness():
+    """A typo'd env var must name itself, not crash with a bare ValueError.
+
+    `API_ID=abc` used to abort the import with
+    "ValueError: invalid literal for int() with base 10: 'abc'" and give no
+    hint which of the ~40 settings was wrong.
+    """
+    print("\n-- config robustness guard --")
+    import importlib
+    import os
+
+    import config as cfg
+
+    good = dict(os.environ)
+
+    def load(**overrides):
+        os.environ.update(overrides)
+        try:
+            return importlib.reload(cfg)
+        finally:
+            os.environ.clear()
+            os.environ.update(good)
+
+    try:
+        c = load(API_ID="abc")
+        check("bad int does not raise", True)
+        check("bad int falls back", c.API_ID == 0, c.API_ID)
+        check("bad int is reported",
+              any("API_ID" in p for p in c.PROBLEMS), c.PROBLEMS)
+
+        c = load(CLIENT_WORKERS="99999")
+        check("out-of-range int clamped", c.CLIENT_WORKERS <= 500, c.CLIENT_WORKERS)
+
+        c = load(SET_INTERVAL="0")
+        check("zero interval clamped up", c.SET_INTERVAL >= 30, c.SET_INTERVAL)
+
+        c = load(WATCHDOG_ENABLED="maybe")
+        check("bad bool falls back", isinstance(c.WATCHDOG_ENABLED, bool))
+        check("bad bool is reported",
+              any("WATCHDOG_ENABLED" in p for p in c.PROBLEMS))
+
+        c = load(WATCHDOG_ENABLED="no")
+        check("bool 'no' parses false", c.WATCHDOG_ENABLED is False)
+    finally:
+        importlib.reload(cfg)
+
+
+def test_disk_space_guard():
+    """The anime download path must refuse to start on a full volume.
+
+    Only the leech path checked disk space, so an anime batch could fill the
+    volume and take the bot down mid-transfer with ENOSPC.
+    """
+    print("\n-- disk space guard --")
+    import pathlib
+    import tempfile
+
+    from anime_sources.streamdl import check_disk_space
+
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    free, ok = check_disk_space(path=tmp)
+    check("reports free space", free > 0, f"{free}")
+    check("plenty of room passes", ok)
+
+    free, ok = check_disk_space(required_mb=10 ** 9, path=tmp)
+    check("impossible demand refused", not ok, f"{free:.0f} MB free")
+
+    free, ok = check_disk_space(path=pathlib.Path("/nonexistent-animedl-xyz"))
+    check("unmeasurable volume does not block work", ok)
+
+    # the refusal must reach the progress queue so the UI can explain it
+    import queue as _q
+    import anime_sources.streamdl as sd
+
+    original = sd.check_disk_space
+    sd.check_disk_space = lambda required_mb=0, path=None: (5.0, False)
+    try:
+        q = _q.Queue()
+        refused = False
+        try:
+            sd.download_stream("http://x/y.m3u8", {}, tmp, "n", "t", q, "sub")
+        except sd.InsufficientDiskSpace:
+            refused = True
+        check("download refused on low disk", refused)
+        item = q.get_nowait()
+        check("refusal explained to the user",
+              "disk space" in item.get("error", "").lower(), item)
+    finally:
+        sd.check_disk_space = original
+
+
 def test_plugins_import():
     print("\n-- plugin import guard --")
     try:
@@ -465,6 +556,8 @@ def main():
     test_uikit_delivery()
     test_card_clamping()
     test_bounded_state()
+    test_config_robustness()
+    test_disk_space_guard()
     test_plugins_import()
     test_db_indexes()
     print()

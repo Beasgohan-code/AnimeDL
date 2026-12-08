@@ -181,6 +181,8 @@ Bad input and upstream breakage are handled deliberately, not by hope:
 | A search finds nothing | A retry button that replays the query, plus a shortcut to source settings. |
 | A card is too long | Clamped at a line boundary with tags re-balanced and a "truncated" marker. |
 | Short FloodWait | Slept through transparently (`FLOOD_SLEEP_THRESHOLD`). |
+| A typo'd env var (`API_ID=abc`) | Named in the startup banner and clamped to a safe default — previously this aborted the import with a bare `ValueError` that pointed at no particular setting. Out-of-range values (0-second watchdog interval, 0 workers) are bounded. |
+| Disk nearly full | The download is refused **before** it starts with the free space in the message, instead of dying mid-transfer with `ENOSPC`. Both the anime and leech paths are covered. |
 | Slow upstream source | Circuit-broken and benched so it is not hammered every cycle. |
 
 ## 🧪 Quality gate

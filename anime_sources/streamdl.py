@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from functools import lru_cache
@@ -70,10 +71,49 @@ def _find_binary() -> str:
     return found
 
 
+class InsufficientDiskSpace(RuntimeError):
+    """Raised before a download that cannot possibly fit on disk."""
+
+
+def check_disk_space(required_mb: float = 0, path: Path = None) -> tuple:
+    """(free_mb, ok) for the download volume.
+
+    The anime download path used to have NO disk check at all — the leech path
+    had one, so an anime batch could fill the volume and take the whole bot
+    down mid-transfer. Returns free space so callers can report it.
+    """
+    import shutil as _sh
+    import config as _cfg
+    target = Path(path or getattr(_cfg, "WORK_PATH", task_dir_fallback()))
+    try:
+        free_mb = _sh.disk_usage(str(target)).free / (1024 * 1024)
+    except Exception:
+        return float("inf"), True        # cannot measure — do not block work
+    floor = float(getattr(_cfg, "WATCHDOG_MIN_FREE_MB", 1024) or 0)
+    need = max(floor, float(required_mb or 0))
+    return free_mb, free_mb >= need
+
+
+def task_dir_fallback() -> Path:
+    return Path(tempfile.gettempdir())
+
+
 def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: str,
                     title: str, progress_queue, dl_type: str = "sub") -> str:
     """Download one stream (m3u8/mp4) and return the final file path."""
     task_dir.mkdir(parents=True, exist_ok=True)
+
+    # Refuse to start when the volume is already critically full: failing fast
+    # with a clear message beats a mid-transfer ENOSPC that corrupts the task.
+    free_mb, ok = check_disk_space(path=task_dir)
+    if not ok:
+        msg = (f"Not enough disk space to download: {free_mb:.0f} MB free. "
+               f"Clean up old downloads and retry.")
+        try:
+            progress_queue.put({"error": msg})
+        except Exception:
+            pass
+        raise InsufficientDiskSpace(msg)
     binary = _find_binary()
     is_re = "N_m3u8DL-RE" in binary
 

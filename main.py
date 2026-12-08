@@ -33,6 +33,16 @@ import config  # noqa: E402
 # ---------------------------------------------------------------------------
 # Configuration pre-flight check
 # ---------------------------------------------------------------------------
+# Malformed values (API_ID=abc, WATCHDOG_ENABLED=maybe …) are collected by
+# config's typed readers instead of crashing the import. Show them once, here,
+# where an operator will actually read them.
+if getattr(config, "PROBLEMS", None):
+    print("=" * 62)
+    print("  AnimeDL configuration warnings (defaults applied):")
+    for _problem in config.PROBLEMS:
+        print(f"   ! {_problem}")
+    print("=" * 62)
+
 _missing = config.missing_required()
 if _missing:
     print("=" * 62)

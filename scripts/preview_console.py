@@ -93,7 +93,7 @@ def status() -> dict:
         activity.append({"text": text, "level": lvl, "ts": int(time.time()) - i * 47})
     return {
         "status": "degraded" if any(not s["ok"] for s in sources) else "ok",
-        "version": "7.2.0",
+        "version": "7.3.0",
         "uptime_s": int(t) + 41040,
         "started_at": "2025-12-04 21:14 UTC",
         "task": {
@@ -128,6 +128,18 @@ def status() -> dict:
                    "disk_used": 212 * 1024 ** 3, "disk_total": 320 * 1024 ** 3,
                    "disk_free": 108 * 1024 ** 3, "disk_percent": 66.2,
                    "process_rss": 486 * 1024 ** 2, "python": "3.11.9", "pid": 4242},
+        # DEMO_BAD_CONFIG=1 shows the console's config-warning state
+        "config": (
+            {"ok": False,
+             "problems": [
+                 "SET_INTERVAL='oops' is not a whole number \u2014 using default 60",
+                 "WATCHDOG_ENABLED='maybe' is not a boolean (use true/false) \u2014 using True",
+             ],
+             "missing": ["LOG_CHANNEL"],
+             "version": "7.3.0"}
+            if os.getenv("DEMO_BAD_CONFIG") else
+            {"ok": True, "problems": [], "missing": [], "version": "7.3.0"}
+        ),
         "settings": {"stream_upload": "media", "convert_video": "Yes", "split_video": "Split",
                      "caption": "Regular", "prefix": "", "suffix": "", "thumbnail": True,
                      "photo_mode": "Group", "auto_delete": True, "auto_delete_delay": 120,
@@ -181,7 +193,7 @@ async def h_logs(_request):
 
 
 async def h_ping(_request):
-    return web.json_response({"status": "ok", "bot": "AnimeDL", "version": "7.2.0"})
+    return web.json_response({"status": "ok", "bot": "AnimeDL", "version": "7.3.0"})
 
 
 async def h_ok(_request):

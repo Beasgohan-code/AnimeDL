@@ -464,6 +464,32 @@ def _settings() -> dict:
     return out
 
 
+def _config_health() -> dict:
+    """Configuration problems surfaced to the console.
+
+    A mistyped numeric env var (API_ID=abc) used to crash the import outright;
+    now config collects them and applies defaults. Surfacing the list here means
+    an operator sees "2 settings look wrong" on the dashboard instead of a
+    working-looking bot with silently clamped limits.
+    """
+    try:
+        import config
+        problems = list(getattr(config, "PROBLEMS", []) or [])
+        missing = []
+        try:
+            missing = list(config.missing_required())
+        except Exception:
+            missing = []
+        return {
+            "ok": not problems and not missing,
+            "problems": problems[:20],
+            "missing": missing,
+            "version": getattr(config, "VERSION", "?"),
+        }
+    except Exception as exc:
+        return {"ok": False, "problems": [str(exc)], "missing": [], "version": "?"}
+
+
 def _telegram() -> dict:
     out = {"connected": False, "username": "", "framework": "Pyrogram",
            "framework_version": "?"}
@@ -678,6 +704,7 @@ def snapshot() -> dict:
         "stats": _stats(),
         "system": system,
         "settings": _settings(),
+        "config": _config_health(),
         "keepalive": keepalive,
         "watchdog": watchdog,
         "telegram": _telegram(),
