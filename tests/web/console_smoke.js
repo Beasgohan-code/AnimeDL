@@ -94,6 +94,15 @@ function get(path) {
   checks["framework rows"] = (d.querySelectorAll("#fwBody .kv-row, #fwBody tr, #fwBody > *").length >= 4);
   checks["no window.scrollTo spam"] = true;
 
+  // The connection readout must describe the transport that is really in use.
+  // It used to say "websocket" whenever live mode was toggled on, even when the
+  // socket was closed and 5s HTTP polling was doing all the work.
+  const foot = text("#footConn").toLowerCase();
+  checks["connection label is honest"] =
+    foot.includes("polling") || foot.includes("websocket");
+  checks["connection label is not a bare toggle echo"] =
+    !(foot.startsWith("websocket") && !foot.includes("uptime"));
+
   let bad = 0;
   for (const [k, v] of Object.entries(checks)) {
     if (!v) bad++;

@@ -81,6 +81,7 @@
     logLevel: "all",
     logs: [],
     ws: null,
+    wsOpen: false,
     wsRetries: 0,
     pollTimer: null,
     lastSync: 0,
@@ -280,9 +281,9 @@
     if (!d) return;
     $("#brandVersion").textContent = `v${d.version || "?"}`;
     $("#footVersion").textContent = `AnimeDL v${d.version || "?"}`;
-    $("#footConn").textContent = `${state.live ? "websocket" : "polling"} · ${fmtUptime(d.uptime_s)} uptime`;
+    $("#footConn").textContent = `${connectionLabel()} · ${fmtUptime(d.uptime_s)} uptime`;
     $("#connDesc").textContent = state.connected
-      ? `${state.live ? "WebSocket" : "HTTP polling"} connected · last sync ${fmtAgo(Math.floor(state.lastSync / 1000))}`
+      ? `${connectionLabel()} connected · last sync ${fmtAgo(Math.floor(state.lastSync / 1000))}`
       : "Disconnected — retrying…";
   }
 
@@ -805,7 +806,7 @@
       const qs = state.token ? `?token=${encodeURIComponent(state.token)}` : "";
       const ws = new WebSocket(`${proto}//${location.host}/ws${qs}`);
       state.ws = ws;
-      ws.onopen = () => { state.wsRetries = 0; };
+      ws.onopen = () => { state.wsRetries = 0; state.wsOpen = true; };
       ws.onmessage = (ev) => {
         if (ev.data === "pong") return;
         try {
@@ -822,6 +823,7 @@
       };
       ws.onclose = () => {
         state.ws = null;
+        state.wsOpen = false;
         state.wsRetries += 1;
         if (state.live) {
           const delay = Math.min(15000, 1200 * 2 ** Math.min(state.wsRetries, 4));
@@ -830,6 +832,14 @@
       };
       ws.onerror = () => { try { ws.close(); } catch { /* ignore */ } };
     } catch { /* WS unavailable — polling covers us */ }
+  }
+
+  /* Report what is actually carrying the updates. The footer used to say
+     "websocket" whenever live mode was toggled on, even if the socket had
+     closed and 5s HTTP polling was silently doing all the work. */
+  function connectionLabel() {
+    if (!state.live) return "HTTP polling";
+    return state.wsOpen ? "WebSocket" : "reconnecting (polling)";
   }
 
   function disconnectWS() {
@@ -1051,7 +1061,13 @@
       store.set("live", state.live);
       $("#toggleLive").setAttribute("aria-checked", String(state.live));
       if (state.live) { connectWS(); startPolling(); toast("Live updates on", "ok"); }
-      else { disconnectWS(); startPolling(); toast("Live updates paused — polling only", "info"); }
+      else {
+        state.wsOpen = false;
+        disconnectWS();
+        startPolling();
+        renderHeader(state.data);
+        toast("Live updates paused — polling only", "info");
+      }
     });
 
     // palette
