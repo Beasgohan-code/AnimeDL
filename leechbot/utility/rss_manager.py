@@ -18,6 +18,7 @@ the entries are still recent.
 import json
 import logging
 import os
+import re
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -111,14 +112,49 @@ def save_feeds(feeds: list) -> bool:
         return False
 
 
+# What _command_to_mode() actually understands. Anything else used to be
+# silently coerced to plain `leech`, so `/rss_add <url> tupoad` (a typo) or the
+# `<chat_id>` argument that the help menu used to advertise produced a feed
+# that ran with the wrong mode and never told anyone.
+FEED_COMMANDS = {
+    "tupload": "download to Telegram",
+    "tgm": "download to Telegram",
+    "tg": "download to Telegram",
+    "dl": "download to Telegram",
+    "gdupload": "mirror to Google Drive",
+    "gd": "mirror to Google Drive",
+    "mirror": "mirror to Google Drive",
+    "ytupload": "download with yt-dlp",
+    "yt": "download with yt-dlp",
+    "glupload": "download an image gallery",
+    "gal": "download an image gallery",
+    "gallery": "download an image gallery",
+    "drupload": "upload a local directory",
+    "dir": "upload a local directory",
+}
+
+
 def add_feed(url: str, command: str, interval: int = _DEFAULT_INTERVAL) -> int:
-    """Add a new RSS feed. Returns the assigned feed id."""
+    """Add a new RSS feed. Returns the assigned feed id.
+
+    Raises ValueError for an unusable URL or an unknown command, so the caller
+    can say so instead of storing a feed that will misbehave later.
+    """
+    url = (url or "").strip()
+    if not re.match(r"^https?://", url, re.I):
+        raise ValueError("the feed URL must start with http:// or https://")
+    cmd = (command or "").strip().lower().lstrip("/")
+    if cmd not in FEED_COMMANDS:
+        raise ValueError(
+            f"unknown command '{cmd}' — use one of: "
+            + ", ".join(sorted(FEED_COMMANDS))
+        )
     feeds = load_feeds()
     new_id = max((f.get("id", 0) for f in feeds), default=0) + 1
     feeds.append({
         "id": new_id,
         "url": url,
-        "command": command.lower().lstrip("/"),
+        "command": cmd,
         "interval": max(5, int(interval)),
         "seen_guids": [],
         "last_check": None,

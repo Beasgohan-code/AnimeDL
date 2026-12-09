@@ -86,19 +86,21 @@ MODULES = [
     # ── Settings ──
     {"id": "nyaa", "name": "Nyaa", "desc": "Search Nyaa torrents and leech them.", "cat": "Leech", "cmds": [
         {"cmd": "/nyaasearch <query>", "desc": "Search Nyaa, tap a torrent to leech"},
+        {"cmd": "/tosho <query>", "desc": "Search Tokyo Toshokan for torrents"},
     ]},
     {"id": "settings", "name": "Settings", "desc": "Configure bot preferences and options.", "cat": "Settings", "cmds": [
         {"cmd": "/settings", "desc": "Open interactive settings menu"},
     ]},
     {"id": "status", "name": "Status", "desc": "View bot status, stats, and system info.", "cat": "Settings", "cmds": [
         {"cmd": "/status", "desc": "Show active task detail + queue + transfer stats"},
-        {"cmd": "/stats", "desc": "Show lifetime task totals + system resources"},
+        {"cmd": "/sysstats", "desc": "Show lifetime task totals + system resources"},
         {"cmd": "/ping", "desc": "Check Telegram round-trip latency + uptime"},
         {"cmd": "/logs [N]", "desc": "Show last N log lines (default 30)"},
     ]},
     {"id": "system", "name": "System", "desc": "Restart, update, and manage the bot.", "cat": "Settings", "cmds": [
         {"cmd": "/restart", "desc": "Gracefully restart the bot"},
         {"cmd": "/update", "desc": "Check for bot updates"},
+        {"cmd": "/logs [N]", "desc": "Show the last N log lines (default 30)"},
     ]},
     # ── Auth ──
     {"id": "cookies", "name": "Cookies", "desc": "YouTube authentication via cookies or PO tokens.", "cat": "Auth", "cmds": [
@@ -109,17 +111,20 @@ MODULES = [
     # ── Tools ──
     {"id": "screenshot", "name": "Screenshot", "desc": "Auto-screenshot after upload (or manual).", "cat": "Tools", "cmds": [
         {"cmd": "/screenshot [count]", "desc": "Manual screenshot (backup)"},
-        {"cmd": "Auto-SS", "desc": "Enable via Settings → 📸 Auto-SS (extracts after upload)"},
+        {"cmd": "/setwm <text>", "desc": "Set the screenshot watermark (auto-screenshots are a Settings toggle)"},
     ]},
     # ── Admin ──
     {"id": "admin", "name": "Admin", "desc": "Manage allowed users and broadcast files.", "cat": "Admin", "cmds": [
         {"cmd": "/admin", "desc": "Manage allowed users (add/remove/list)"},
         {"cmd": "/broadcast <ids>", "desc": "Send last file to multiple chats"},
+        {"cmd": "/alias <name> <cmd>", "desc": "Make a shortcut, e.g. /alias dl tupload"},
+        {"cmd": "/aliases", "desc": "List every alias"},
+        {"cmd": "/unalias <name>", "desc": "Remove an alias"},
     ]},
     {"id": "rss", "name": "RSS", "desc": "Subscribe to RSS feeds for automatic downloads.", "cat": "Admin", "cmds": [
-        {"cmd": "/rss_add <url> <chat_id>", "desc": "Add an RSS subscription"},
+        {"cmd": "/rss_add <url> <command> [min]", "desc": "Subscribe (command: tupload, gdupload, ytupload, glupload, drupload)"},
         {"cmd": "/rss_list", "desc": "List all RSS subscriptions"},
-        {"cmd": "/rss_remove <url>", "desc": "Remove an RSS subscription"},
+        {"cmd": "/rss_remove <id>", "desc": "Remove a subscription by its ID"},
         {"cmd": "/rss_check", "desc": "Manually check all RSS feeds now"},
     ]},
 ]

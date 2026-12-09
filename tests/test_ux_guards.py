@@ -954,6 +954,89 @@ def test_queue_actually_runs():
 
 
 
+def test_help_menu_matches_reality():
+    """The help menu must not advertise commands that do not exist.
+
+    `/rss_add` was documented as `/rss_add <url> <chat_id>` — the second
+    argument is the download *command*, so following the help stored
+    `-1001234567890` as a mode; it was silently coerced to plain leech, and the
+    feed never did what the user asked. `/restart` and `/ping` live in the anime
+    core and `/stats` is `/sysstats` here, so the menu also misfiled them.
+    Leech commands that exist (`/alias`, `/tosho`, `/setwm`, ...) were missing
+    entirely.
+    """
+    print("\n-- help menu guard --")
+    import importlib
+    import inspect
+    import re as _re
+
+    import leechbot.utility  # noqa: F401  (import order: avoid the cycle)
+    from leechbot import app as leech_app
+    from leechbot.commands import (
+        admin, downloads, options, rss, status, start_help, nyaa, tosho,
+        autorename, screenshot,
+    )  # noqa: F401
+
+    registered = set()
+
+    def collect(filt):
+        if filt is None:
+            return
+        cmds = getattr(filt, "commands", None)
+        if cmds:
+            registered.update(cmds)
+        for attr in ("base", "other"):
+            sub = getattr(filt, attr, None)
+            if sub is not None and sub is not filt:
+                collect(sub)
+
+    for handlers in leech_app.dispatcher.groups.values():
+        for h in handlers:
+            collect(getattr(h, "filters", None))
+
+    # Commands owned by the anime core (cantarella) rather than the leech
+    # module: /start, /help, /stats, /restart and /ping are registered there,
+    # and /nyaa is an alias of the leech module's own /nyaasearch.
+    anime_core = {"restart", "ping", "start", "help", "stats"}
+    aliases = {"nyaa": "nyaasearch"}
+
+    advertised = {}
+    for module in start_help.MODULES:
+        for entry in module["cmds"]:
+            text = entry["cmd"].strip()
+            if not text.startswith("/"):
+                advertised[text] = module["name"]
+                continue
+            advertised[text.lstrip("/").split()[0].lower()] = module["name"]
+
+    unknown = sorted(set(advertised) - registered - anime_core)
+    check("no advertised command is dead", not unknown, ", ".join(unknown))
+
+    # every command the module registers should be discoverable in /help
+    missing = sorted(registered - set(advertised) - set(aliases)
+                     - set(anime_core))
+    check("no working command is hidden", not missing, ", ".join(missing))
+
+    # the RSS syntax in the menu must match what the command actually parses
+    rss_entry = [e["cmd"] for m in start_help.MODULES if m["name"] == "RSS"
+                 for e in m["cmds"] if e["cmd"].startswith("/rss_add")]
+    check("rss_add syntax is documented correctly",
+          rss_entry and "<command>" in rss_entry[0], str(rss_entry))
+    check("rss_add does not advertise a chat id",
+          rss_entry and "chat_id" not in rss_entry[0])
+
+    src = inspect.getsource(importlib.import_module("leechbot.commands.rss"))
+    check("rss_add validates its command argument",
+          "FEED_COMMANDS" in src or "ValueError" in src)
+
+    # the raw menu entries must all be commands (no "Auto-SS" pseudo-entries
+    # that look tappable but cannot be run)
+    raw = [e["cmd"] for m in start_help.MODULES for e in m["cmds"]]
+    non_commands = [c for c in raw if not c.strip().startswith("/")]
+    check("no pseudo-command in the help menu", not non_commands,
+          str(non_commands))
+
+
 def test_settings_persistence_is_honest():
     """A persisted setting must not report success when the write failed.
 
@@ -1017,6 +1100,23 @@ def test_settings_persistence_is_honest():
     rss._feeds_path = lambda: ok_dir / "rss_feeds.json"
     al.ALIASES_FILE = ok_dir / "aliases.json"
     try:
+        # a documented-but-wrong invocation must be rejected, not silently
+        # coerced to plain leech
+        for bad_cmd in ("-1001234567890", "tupoad", "", "nonsense"):
+            try:
+                rss.add_feed("https://example.com/feed", bad_cmd, 15)
+                rejected = False
+            except ValueError:
+                rejected = True
+            check(f"rejects unknown command {bad_cmd!r}", rejected)
+        try:
+            rss.add_feed("ftp://example.com/feed", "ytupload", 15)
+            rejected = False
+        except ValueError:
+            rejected = True
+        check("rejects a non-http feed URL", rejected)
+        check("rejects leave nothing on disk", rss.load_feeds() == [])
+
         feed_id = rss.add_feed("https://example.com/feed", "ytupload", 1)
         check("feed round-trips through disk",
               [f["id"] for f in rss.load_feeds()] == [feed_id])
@@ -1140,6 +1240,7 @@ def main():
     test_queue_actually_runs()
     test_prompts_are_escapable()
     test_settings_persistence_is_honest()
+    test_help_menu_matches_reality()
     test_plugins_import()
     test_db_indexes()
     print()

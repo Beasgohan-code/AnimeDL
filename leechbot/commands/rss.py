@@ -20,6 +20,30 @@ from leechbot.utility.rss_manager import (
 logger = logging.getLogger(__name__)
 
 
+def _rss_usage() -> str:
+    """One source of truth for the /rss_add syntax.
+
+    The help menu used to advertise `/rss_add <url> <chat_id>`; the second
+    argument is the download *command*, so following it stored `-100123...` as
+    a mode, was silently coerced to plain leech, and never dispatched usefully.
+    """
+    from leechbot.utility.rss_manager import FEED_COMMANDS
+
+    options = "\n".join(
+        f"• <code>{cmd}</code> — {desc}"
+        for cmd, desc in sorted(FEED_COMMANDS.items())
+        if cmd not in ("tgm", "tg", "dl", "gd", "mirror", "yt", "gal",
+                       "gallery", "dir")
+    )
+    return (
+        "<b>📰 Add an RSS feed</b>\n\n"
+        "<code>/rss_add &lt;rss_url&gt; &lt;command&gt; [interval_min]</code>\n\n"
+        f"{options}\n\n"
+        "<b>Interval:</b> optional, default 15 minutes (minimum 5)\n"
+        "<b>Example:</b> <code>/rss_add https://example.com/feed.xml ytupload</code>"
+    )
+
+
 @app.on_message(filters.command("rss_add") & filters.private)
 async def rss_add_command(client, message):
     """Add an RSS feed: /rss_add <url> <command> [interval_minutes]"""
@@ -28,12 +52,7 @@ async def rss_add_command(client, message):
 
     parts = message.command
     if len(parts) < 3:
-        msg = await message.reply_text(
-            "<b>⚠️ Usage:</b> <code>/rss_add &lt;rss_url&gt; &lt;command&gt; [interval_min]</code>\n\n"
-            "<b>Example:</b> <code>/rss_add https://rsshub.app/youtube/user/USERNAME ytupload</code>\n"
-            "<b>Commands:</b> tupload, gdupload, ytupload, glupload, drupload (or aliases like yt, dl)\n"
-            "<b>Interval:</b> optional, default 15 minutes",
-        )
+        msg = await message.reply_text(_rss_usage())
         await message_deleter(message, msg)
         return
 
@@ -43,17 +62,35 @@ async def rss_add_command(client, message):
 
     try:
         feed_id = add_feed(url, command, interval)
+    except ValueError as e:
+        # Bad input is not a crash: say what was wrong and show the choices.
         msg = await message.reply_text(
-            f"<b>✅ RSS feed added</b>\n\n"
-            f"<b>ID:</b> <code>{feed_id}</code>\n"
-            f"<b>URL:</b> <code>{url[:200]}</code>\n"
-            f"<b>Command:</b> <code>/{command}</code>\n"
-            f"<b>Interval:</b> <code>{interval} min</code>",
+            f"<b>❌ Feed not added</b> — {e}\n\n{_rss_usage()}",
             link_preview_options=types.LinkPreviewOptions(is_disabled=True),
         )
+        await message_deleter(message, msg)
+        return
     except Exception as e:
         logger.error("rss_add failed: %s", e)
-        msg = await message.reply_text(f"<b>❌ Failed to add feed:</b> <code>{e}</code>")
+        msg = await message.reply_text(
+            f"<b>❌ Feed not saved</b> — {e}\n"
+            "<blockquote>The feed would not survive a restart, so it was not "
+            "added. Check that the working directory is writable.</blockquote>",
+            link_preview_options=types.LinkPreviewOptions(is_disabled=True),
+        )
+        await message_deleter(message, msg)
+        return
+
+    msg = await message.reply_text(
+        f"<b>✅ RSS feed added</b>\n\n"
+        f"<b>ID:</b> <code>{feed_id}</code>\n"
+        f"<b>URL:</b> <code>{url[:200]}</code>\n"
+        f"<b>Command:</b> <code>/{command}</code>\n"
+        f"<b>Interval:</b> <code>{interval} min</code>\n\n"
+        f"<blockquote>New items are checked every {interval} minutes. "
+        f"See them with /rss_list.</blockquote>",
+        link_preview_options=types.LinkPreviewOptions(is_disabled=True),
+    )
 
     await message_deleter(message, msg)
 
