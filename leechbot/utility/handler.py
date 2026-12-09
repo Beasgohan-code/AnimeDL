@@ -134,7 +134,12 @@ async def Leech(folder_path: str, remove: bool):
 
     # Convert videos if needed
     for f in natsorted(files):
-        file_path = ospath.join(folder_path, f)
+        # `f` already includes folder_path — glob() returns paths rooted at the
+        # pattern base, whether that base is absolute or relative. Joining it
+        # back onto folder_path doubled the prefix, so fileType() saw a missing
+        # file, video conversion was silently skipped, and the upload ran
+        # against a path that does not exist.
+        file_path = f
         if BOT.Options.convert_video and fileType(file_path) == "video":
             file_path = await videoConverter(file_path)
 
@@ -148,7 +153,7 @@ async def Leech(folder_path: str, remove: bool):
     other_files = []
 
     for f in natsorted(files):
-        file_path = ospath.join(folder_path, f)
+        file_path = f
         if fileType(file_path) == "photo":
             photo_files.append(file_path)
         else:
@@ -350,8 +355,19 @@ async def Unzip_Handler(down_path: str, remove: bool):
 
     filenames = [str(p) for p in pathlib.Path(down_path).glob("**/*") if p.is_file()]
 
+    if not filenames:
+        # Say something. An empty source directory used to leave this handler
+        # doing nothing at all, so the task moved on to an upload step with no
+        # files and the user only saw an empty "finished" card.
+        logger.warning("Unzip handler: nothing to extract under %s", down_path)
+
     for f in natsorted(filenames):
-        short_path = ospath.join(down_path, f)
+        # `f` already includes down_path — glob() returns paths rooted at the
+        # pattern base. Joining it back doubled the prefix whenever down_path
+        # was relative (a user can pass one to /drupload, which assigns
+        # Paths.down_path = <what they typed>), so exists() was False for every
+        # file and the whole unzip silently produced nothing.
+        short_path = f
         if not ospath.exists(Paths.temp_unzip_path):
             makedirs(Paths.temp_unzip_path)
 
@@ -364,6 +380,8 @@ async def Unzip_Handler(down_path: str, remove: bool):
                     await extract(short_path, remove)
                 else:
                     shutil.copy(short_path, Paths.temp_unzip_path)
+            else:
+                logger.warning("Unzip handler: missing file %s", short_path)
         except Exception as e:
             logger.error(f"Unzip handler error: {e}")
 

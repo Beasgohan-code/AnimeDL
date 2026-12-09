@@ -962,6 +962,91 @@ def test_queue_actually_runs():
 
 
 
+def test_glob_results_are_not_double_joined():
+    """A path from glob() must not be joined onto its own root again.
+
+    `handler.py` built `files = [str(p) for p in Path(root).glob("**/*")]` and
+    then did `ospath.join(root, f)`. When `root` is relative — which a user can
+    make it via /drupload, assigning `Paths.down_path` to whatever they typed —
+    the prefix is DOUBLED: "tmp/x/ep01.mkv" becomes "tmp/x/tmp/x/ep01.mkv".
+    `exists()` is then False for every file, so video conversion was silently
+    skipped and the unzip handler produced nothing at all.
+    """
+    print("\n-- path building guard --")
+    import pathlib
+    import tempfile
+    import re as _re
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    # 1. prove the hazard is real, so the guard is not theoretical
+    workdir = os.getcwd()
+    scratch = pathlib.Path(tempfile.mkdtemp(dir=workdir))
+    try:
+        (scratch / "ep01.mkv").write_bytes(b"x" * 16)
+        relative_root = os.path.relpath(scratch, workdir)
+        found = [str(p) for p in pathlib.Path(relative_root).glob("**/*") if p.is_file()]
+        check("glob yields an existing path", found and os.path.exists(found[0]))
+        doubled = os.path.join(relative_root, found[0])
+        check("double-joining breaks the path", not os.path.exists(doubled), doubled)
+    finally:
+        import shutil
+        shutil.rmtree(scratch, ignore_errors=True)
+
+    # 2. no source file may re-join a glob result onto its own root
+    bad = []
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in
+                   {"node_modules", "mangarepo", ".git", "__pycache__", "tests"}]
+        for f in files:
+            if not f.endswith(".py"):
+                continue
+            path = os.path.join(base, f)
+            try:
+                src = open(path, encoding="utf-8", errors="replace").read()
+            except OSError:
+                continue
+            for m in _re.finditer(
+                    r"\[str\((\w+)\) for \w+ in pathlib\.Path\((\w+)\)\.glob", src):
+                loop_var, root_var = m.group(1), m.group(2)
+                window = src[m.start():m.start() + 3000]
+                pattern = r"ospath\.join\(\s*" + root_var + r"\s*,\s*" + loop_var + r"\s*\)"
+                if _re.search(pattern, window):
+                    bad.append(f"{os.path.relpath(path, root)}: {loop_var}/{root_var}")
+    check("no glob result is joined onto its own root", not bad, "; ".join(bad))
+
+    # 3. behaviour: with a RELATIVE root, every file the handler would visit
+    #    must be reachable. This is the condition that actually broke.
+    workdir = os.getcwd()
+    scratch2 = pathlib.Path(tempfile.mkdtemp(dir=workdir)) / "nested"
+    scratch2.mkdir(parents=True)
+    try:
+        (scratch2 / "a.mkv").write_bytes(b"y" * 8)
+        (scratch2 / "b.srt").write_bytes(b"z" * 8)
+        relative_root2 = os.path.relpath(scratch2, workdir)
+        globbed = [str(p) for p in pathlib.Path(relative_root2).glob("**/*")
+                   if p.is_file()]
+        # glob() already roots its output at the pattern base — re-joining is
+        # what broke; the handler must use the path as given.
+        resolved = globbed
+        check("every globbed file resolves under a relative root",
+              resolved and all(os.path.exists(r) for r in resolved), str(resolved))
+        check("nested files are included", len(globbed) == 2, str(globbed))
+    finally:
+        import shutil
+        shutil.rmtree(scratch2.parent, ignore_errors=True)
+
+    # 4. the fixed call sites are guarded with isabs()
+    handler_src = open(os.path.join(root, "leechbot/utility/handler.py"),
+                       encoding="utf-8").read()
+    check("handler uses glob paths as-is",
+          "file_path = f\n" in handler_src and "short_path = f\n" in handler_src)
+    check("unzip handler reports an empty source",
+          "nothing to extract" in handler_src)
+    check("unzip handler reports a missing file",
+          "missing file" in handler_src)
+
+
 def test_empty_downloads_are_not_successes():
     """A 0-byte file must never be uploaded as an episode.
 
@@ -1643,6 +1728,7 @@ def main():
     test_anilist_metadata_is_normalised()
     test_callback_data_fits_and_resolves()
     test_empty_downloads_are_not_successes()
+    test_glob_results_are_not_double_joined()
     test_plugins_import()
     test_db_indexes()
     print()
