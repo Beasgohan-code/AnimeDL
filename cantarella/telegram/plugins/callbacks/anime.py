@@ -16,13 +16,62 @@ from .helpers import check_fsub, send_fsub_prompt
 #  Anime select & episode pagination
 # ─────────────────────────────────────────────
 
+def _safe_index(data: str, part: int = 1):
+    """Parse an integer out of callback_data without raising.
+
+    Callback payloads are user-visible state that can outlive the session they
+    were minted in (an old message still in chat, a re-tapped keyboard). A bare
+    `int(data.split("_")[1])` raised inside the handler and the user only saw
+    the generic "something went wrong" — a silently dead button.
+    """
+    try:
+        return int(str(data).split("_")[part])
+    except (IndexError, ValueError, TypeError):
+        return None
+
+
+def _esc(value) -> str:
+    """HTML-escape a source-supplied string before it enters a caption."""
+    import html as _h
+    return _h.escape(str(value or "").strip(), quote=False)[:80]
+
+
 @Client.on_callback_query(filters.regex("^anime_"))
 async def on_anime_select(client: Client, callback_query):
     if not await check_fsub(client, callback_query.from_user.id):
         await callback_query.answer("🔒 ᴘʟᴇᴀꜱᴇ ᴊᴏɪɴ ᴛʜᴇ ᴄʜᴀɴɴᴇʟ ꜰɪʀꜱᴛ!", show_alert=True)
         return await send_fsub_prompt(client, callback_query.message)
 
-    anime_id = callback_query.data.split("_")[1]
+    data = callback_query.data
+
+    # Resolve the tapped result. New keyboards carry `anime_ix_<index>` because
+    # a long provider id ("animetsu:<slug>-2024-season-2") does not fit
+    # Telegram's 64-byte callback_data limit and truncating it made the tap look
+    # up an anime that does not exist. Older messages still carry `anime_<id>`,
+    # so both forms are understood.
+    results = user_search_results.get(callback_query.from_user.id) or []
+    if data.startswith("anime_ix_"):
+        try:
+            index = int(data[len("anime_ix_"):])
+        except ValueError:
+            await callback_query.answer("❌ This result list expired. Search again.",
+                                        show_alert=True)
+            return
+        if not (0 <= index < len(results)):
+            await callback_query.answer("❌ This result list expired. Search again.",
+                                        show_alert=True)
+            return
+        anime_id = results[index].get("id")
+        if not anime_id:
+            await callback_query.answer("❌ This result is no longer available.",
+                                        show_alert=True)
+            return
+    else:
+        parts = data.split("_")
+        if len(parts) < 2 or not parts[1]:
+            await callback_query.answer("❌ Unknown selection.", show_alert=True)
+            return
+        anime_id = parts[1]
 
     # ── Multi-source engine: namespaced ids look like "hianime:slug" ──
     if ":" in anime_id:
@@ -161,7 +210,10 @@ async def show_episodes_page(client, callback_query, page):
 
 @Client.on_callback_query(filters.regex("^eps_page_"))
 async def on_eps_page(client: Client, callback_query):
-    page = int(callback_query.data.split("_")[2])
+    page = _safe_index(callback_query.data, 2)
+    if page is None or page < 0:
+        await callback_query.answer("❌ ᴛʜɪꜱ ᴘᴀɢᴇ ɪꜱ ɴᴏ ʟᴏɴɢᴇʀ ᴠᴀʟɪᴅ.", show_alert=True)
+        return
     await show_episodes_page(client, callback_query, page)
 
 
@@ -174,11 +226,12 @@ async def on_back_to_search(client: Client, callback_query):
         return
 
     buttons = []
-    for res in results:
-        cb_data = f"anime_{res['id']}"
-        if len(cb_data) > 64:
-            cb_data = cb_data[:64]
-        buttons.append([InlineKeyboardButton(f"{res['title']} ({res['type']})", callback_data=cb_data)])
+    for index, res in enumerate(results):
+        # Index, not the provider id — see on_anime_select. A long provider id
+        # does not fit Telegram's 64-byte callback_data limit and truncating it
+        # made the tap resolve to an anime that does not exist.
+        label = f"{_esc(res['title'])} ({_esc(res['type'])})"
+        buttons.append([InlineKeyboardButton(label, callback_data=f"anime_ix_{index}")])
 
     buttons.append([InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ", callback_data="adl_cancel")])
 
@@ -491,8 +544,11 @@ async def on_episode_select(client: Client, callback_query):
         await callback_query.answer("🔒 ᴘʟᴇᴀꜱᴇ ᴊᴏɪɴ ᴛʜᴇ ᴄʜᴀɴɴᴇʟ ꜰɪʀꜱᴛ!", show_alert=True)
         return await send_fsub_prompt(client, callback_query.message)
 
-    ep_idx  = int(callback_query.data.split("_")[1])
+    ep_idx = _safe_index(callback_query.data, 1)
     user_id = callback_query.from_user.id
+    if ep_idx is None:
+        await callback_query.answer("❌ ᴛʜɪꜱ ʙᴜᴛᴛᴏɴ ɪꜱ ɴᴏ ʟᴏɴɢᴇʀ ᴠᴀʟɪᴅ.", show_alert=True)
+        return
     if user_id not in user_episodes:
         await callback_query.answer("❌ ꜱᴇꜱꜱɪᴏɴ ᴇxᴘɪʀᴇᴅ.")
         return
@@ -556,8 +612,11 @@ async def on_stream_link(client: Client, callback_query):
         await callback_query.answer("🔒 ᴘʟᴇᴀꜱᴇ ᴊᴏɪɴ ᴛʜᴇ ᴄʜᴀɴɴᴇʟ ꜰɪʀꜱᴛ!", show_alert=True)
         return await send_fsub_prompt(client, callback_query.message)
 
-    ep_idx = int(callback_query.data.split("_")[1])
+    ep_idx = _safe_index(callback_query.data, 1)
     user_id = callback_query.from_user.id
+    if ep_idx is None:
+        await callback_query.answer("❌ ᴛʜɪꜱ ʙᴜᴛᴛᴏɴ ɪꜱ ɴᴏ ʟᴏɴɢᴇʀ ᴠᴀʟɪᴅ.", show_alert=True)
+        return
     if user_id not in user_episodes:
         return await callback_query.answer("❌ ꜱᴇꜱꜱɪᴏɴ ᴇxᴘɪʀᴇᴅ.")
 
@@ -636,8 +695,10 @@ async def on_watch_next(client: Client, callback_query):
         return await send_fsub_prompt(client, callback_query.message)
 
     user_id = callback_query.from_user.id
-    idx = int(callback_query.data.split("_")[1])
+    idx = _safe_index(callback_query.data, 1)
     urls = user_watch_next.get(user_id) or []
+    if idx is None:
+        return await callback_query.answer("❌ ᴛʜɪꜱ ʙᴜᴛᴛᴏɴ ɪꜱ ɴᴏ ʟᴏɴɢᴇʀ ᴠᴀʟɪᴅ.", show_alert=True)
     if idx >= len(urls) or not urls[idx]:
         return await callback_query.answer("❌ ɴᴇxᴛ-ᴇᴘɪsᴏᴅᴇ ʟɪɴᴋ ᴇxᴘɪʀᴇᴅ.", show_alert=True)
 

@@ -167,7 +167,7 @@ ok("no target", ac._target_id(Msg(["/ban"])) == (None, ""))
 print("— registry invariants")
 import mangarepo.sources as MSRC
 ok("engine sources import", hasattr(MSRC, "AsuraScansWebs"))
-ok("VERSION == 7.13.0", __import__("config").VERSION == "7.13.0")
+ok("VERSION == 7.14.0", __import__("config").VERSION == "7.14.0")
 help_src = Path("Script.py").read_text()
 ok("help mentions /usettings + /premium", "/usettings" in help_src and "/premium" in help_src)
 

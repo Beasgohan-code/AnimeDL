@@ -79,12 +79,18 @@ async def handle_url(client: Client, message):
         served_by = SOURCE_NAMES.get(tried[-1][0], tried[-1][0])
 
         buttons = []
-        for res in results:
-            cb_data = f"anime_{res['id']}"
-            if len(cb_data) > 64:
-                cb_data = cb_data[:64]
-
-            buttons.append([InlineKeyboardButton(f"{res['title']} ({res['type']})", callback_data=cb_data)])
+        for _idx, res in enumerate(results):
+            # Index, not the provider id. Provider ids like
+            # "animetsu:long-slug-2024-season-2" push `anime_<id>` past
+            # Telegram's 64-byte callback_data limit, and truncating the middle
+            # of an id made the button look up an anime that does not exist —
+            # the tap then failed with "no episodes found". The result list is
+            # already stored per user, so the index is all we need.
+            cb_data = f"anime_ix_{_idx}"
+            # Titles are user/source-controlled: escape before they go into an
+            # HTML caption, or a title containing "<" makes Telegram reject it.
+            label = f"{_esc_query(res['title'])} ({_esc_query(res['type'])})"
+            buttons.append([InlineKeyboardButton(label, callback_data=cb_data)])
 
         buttons.append([InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ", callback_data="adl_cancel")])
 

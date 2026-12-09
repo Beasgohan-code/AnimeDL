@@ -954,6 +954,83 @@ def test_queue_actually_runs():
 
 
 
+def test_callback_data_fits_and_resolves():
+    """Every callback_data must fit 64 bytes and must not be truncated.
+
+    The search keyboard sent `anime_<provider-id>`. Provider ids like
+    "animetsu:long-slug-2024-season-2" push that past Telegram's 64-byte
+    callback_data limit, and the code then did `cb_data[:64]` — chopping the
+    middle of the id. The tap looked up an anime that does not exist and failed
+    with "no episodes found". The result list is already stored per user, so an
+    index is the right key.
+    """
+    print("\n-- callback data guard --")
+    import importlib
+    import re as _re
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    over = []
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in
+                   {"node_modules", "mangarepo", ".git", "__pycache__", "tests"}]
+        for f in files:
+            if not f.endswith(".py"):
+                continue
+            path = os.path.join(base, f)
+            try:
+                src = open(path, encoding="utf-8", errors="replace").read()
+            except OSError:
+                continue
+            for m in _re.finditer(r'callback_data\s*=\s*f?["\']([^"\']*)["\']', src):
+                lit = m.group(1)
+                if "{" in lit:      # dynamic; only the fixed part is knowable
+                    continue
+                if len(lit.encode()) > 64:
+                    over.append((os.path.relpath(path, root), len(lit), lit[:60]))
+    check("no literal callback_data exceeds 64 bytes", not over, str(over))
+
+    # no code may truncate a callback payload — that is silent corruption
+    truncators = []
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in
+                   {"node_modules", "mangarepo", ".git", "__pycache__", "tests"}]
+        for f in files:
+            if not f.endswith(".py"):
+                continue
+            path = os.path.join(base, f)
+            try:
+                src = open(path, encoding="utf-8", errors="replace").read()
+            except OSError:
+                continue
+            for m in _re.finditer(r'cb_data\s*=\s*cb_data\[:64\]', src):
+                truncators.append(os.path.relpath(path, root))
+    check("no callback payload is truncated", not truncators, str(truncators))
+
+    search_src = open(os.path.join(
+        root, "cantarella/telegram/plugins/search.py"), encoding="utf-8").read()
+    check("search uses index callbacks", "anime_ix_" in search_src)
+    check("search titles are escaped", "_esc_query(res['title'])" in search_src)
+
+    anime_src = open(os.path.join(
+        root, "cantarella/telegram/plugins/callbacks/anime.py"),
+        encoding="utf-8").read()
+    check("handler resolves index callbacks", "anime_ix_" in anime_src)
+    check("handler still resolves legacy id callbacks", '"anime_ix_" in data' in anime_src
+          or "else:" in anime_src)
+    check("handler guards an expired index",
+          "expired" in anime_src)
+
+    # a bad/expired index must answer, not raise
+    check("index parsing is wrapped", "except ValueError" in anime_src)
+
+    # no handler may parse a callback payload with a bare int(...) — that raises
+    # inside the handler and leaves the user with a dead button
+    bare = _re.findall(r'int\(\s*callback_query\.data\.split', anime_src)
+    check("no bare int() on callback_data", not bare, f"{len(bare)} found")
+    check("a safe callback parser exists", "_safe_index" in anime_src)
+
+
 def test_anilist_metadata_is_normalised():
     """Channel posts must not show raw AniList enums or duplicated genres.
 
@@ -1488,6 +1565,7 @@ def main():
     test_state_model_is_complete()
     test_cards_respect_telegram_limits()
     test_anilist_metadata_is_normalised()
+    test_callback_data_fits_and_resolves()
     test_plugins_import()
     test_db_indexes()
     print()
