@@ -954,6 +954,51 @@ def test_queue_actually_runs():
 
 
 
+def test_prompts_are_escapable():
+    """A waiting input prompt must never become a trap.
+
+    The prompt flags were one-way: the text handler armed them and only a
+    *successful* answer cleared them. A user who changed their mind and sent a
+    command left the prompt armed forever, and the next plain message — an
+    anime search, a link title — was swallowed as an answer ("Invalid number.
+    Please try again." for the auto-delete delay).
+    """
+    print("\n-- input prompt guard --")
+    import importlib
+    import inspect
+
+    import leechbot.utility  # noqa: F401  (import order: avoid the cycle)
+    from leechbot.utility.variables import BOT
+
+    h = importlib.import_module("leechbot.handlers")
+
+    check("a prompt-clearing helper exists", callable(getattr(h, "clear_prompts", None)))
+    check("prompt flags are enumerated", len(getattr(h, "PROMPT_FLAGS", ())) >= 2,
+          str(getattr(h, "PROMPT_FLAGS", ())))
+
+    for flag in h.PROMPT_FLAGS:
+        setattr(BOT.State, flag, True)
+    cleared = h.clear_prompts()
+    check("clearing disarms every prompt",
+          sorted(cleared) == sorted(h.PROMPT_FLAGS), f"cleared={cleared}")
+    check("no prompt is left armed",
+          not any(getattr(BOT.State, f, False) for f in h.PROMPT_FLAGS))
+    check("clearing is idempotent", h.clear_prompts() == [])
+
+    # once disarmed, the text handler must stop claiming plain messages
+    check("disarmed prompt stops claiming text",
+          h._leech_text_pending(None, None, None) is False)
+
+    # a command must disarm the prompt, i.e. it is registered against the
+    # command list rather than being swallowed by the prompt handler
+    src = inspect.getsource(h)
+    check("commands abort a pending prompt",
+          "_COMMANDS" in src and "clear_prompts()" in src,
+          "no command-triggered disarm")
+    check("the prompt handler excludes commands",
+          "~filters.command(_COMMANDS)" in src)
+
+
 def test_plugins_import():
     print("\n-- plugin import guard --")
     try:
@@ -1015,6 +1060,7 @@ def main():
     test_task_crash_releases_bot()
     test_user_card_resolves()
     test_queue_actually_runs()
+    test_prompts_are_escapable()
     test_plugins_import()
     test_db_indexes()
     print()

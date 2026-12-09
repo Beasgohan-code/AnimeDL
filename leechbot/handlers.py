@@ -269,6 +269,37 @@ async def handle_document(client, message):
 # =============================================================================
 # Text Input Handler (Auto-Delete Delay)
 # =============================================================================
+# Every input prompt this module can arm. A pending prompt must never outlive
+# the moment the user walks away from it.
+PROMPT_FLAGS = ("setting_autodelete_delay", "set_ss_watermark", "prefix", "suffix")
+
+# Any of these means "I am not answering that question any more".
+_COMMANDS = [
+    "start", "tupload", "gdupload", "drupload", "ytupload", "glupload",
+    "settings", "help", "setname", "zipaswd", "unzipaswd",
+    "stats", "cancel", "cancel_all", "queue", "format", "formats", "preview",
+    "speed", "broadcast", "admin", "cookies", "setcookies",
+    "clearcookies", "update",
+]
+
+
+def clear_prompts() -> list:
+    """Disarm every waiting input prompt; return the names that were armed.
+
+    The prompt flags were one-way: the text handler set them and only a
+    *successful* answer cleared them. A user who changed their mind and sent
+    /help (or any other command) left the prompt armed forever, and the next
+    plain message — an anime search, a link title — was then swallowed as an
+    answer: "Invalid number. Please try again." for the auto-delete delay.
+    """
+    cleared = []
+    for flag in PROMPT_FLAGS:
+        if getattr(BOT.State, flag, False):
+            setattr(BOT.State, flag, False)
+            cleared.append(flag)
+    return cleared
+
+
 def _leech_text_pending(_, __, m) -> bool:
     """Only claim free text while a leech settings flow expects input.
     In the merged bot, plain text otherwise belongs to the anime search."""
@@ -278,13 +309,19 @@ def _leech_text_pending(_, __, m) -> bool:
     )
 
 
-@app.on_message(filters.text & filters.private & ~filters.command([
-    "start", "tupload", "gdupload", "drupload", "ytupload", "glupload",
-    "settings", "help", "setname", "zipaswd", "unzipaswd",
-    "stats", "cancel", "cancel_all", "queue", "format", "formats", "preview",
-    "speed", "broadcast", "admin", "cookies", "setcookies",
-    "clearcookies", "update",
-]) & filters.create(_leech_text_pending))
+@app.on_message(filters.command(_COMMANDS) & filters.private & filters.create(
+    lambda _, __, m: bool(clear_prompts())))
+async def _abort_pending_prompt(client, message):
+    """A command always cancels a pending prompt.
+
+    Registered only while a prompt is actually armed, so it never interferes
+    with the command handlers, and it does not reply — the command the user
+    sent answers them. The disarm happens inside the filter, so it applies even
+    though this coroutine carries no work of its own.
+    """
+
+
+@app.on_message(filters.text & filters.private & ~filters.command(_COMMANDS) & filters.create(_leech_text_pending))
 async def handle_text_input(client, message):
     """Handle text inputs for settings flow."""
 
