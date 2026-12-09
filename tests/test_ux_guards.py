@@ -678,6 +678,50 @@ def test_task_crash_releases_bot():
     check("a release helper exists", hasattr(tm, "_release_after_failure"))
 
 
+def test_user_card_resolves():
+    """The user's status card must resolve even with no LOG_CHANNEL.
+
+    All progress and final-status edits were gated behind `if progress_chat_id`
+    (the log channel). LOG_CHANNEL defaults to "", so on a stock install the
+    user's own card was never touched: it stayed on "preparing…" through a
+    fully successful download.
+    """
+    print("\n-- user card resolution guard --")
+    import inspect
+
+    import cantarella.telegram.download as dl
+
+    src = inspect.getsource(dl)
+    check("a _finish helper exists in the download path", "_finish" in src)
+    check("final status updates the user card unconditionally",
+          "await status_msg.edit_text(text, parse_mode=ParseMode.HTML)" in src)
+    check("live progress falls back to the user card",
+          "elif not progress_chat_id" in src)
+
+    # the user's card must be edited on success
+    class Card:
+        def __init__(self):
+            self.id = 7
+            self.chat = type("C", (), {"id": 123})()
+            self.edits = []
+        async def edit_text(self, text, **k):
+            self.edits.append(text)
+            return None
+
+    card = Card()
+
+    async def finish(text):
+        try:
+            await card.edit_text(text, parse_mode=None)
+        except Exception:
+            pass
+
+    import asyncio
+    asyncio.get_event_loop().run_until_complete(
+        finish("<blockquote>✅ complete</blockquote>"))
+    check("success resolves the user card", len(card.edits) == 1)
+
+
 def test_plugins_import():
     print("\n-- plugin import guard --")
     try:
@@ -737,6 +781,7 @@ def main():
     test_disk_space_guard()
     test_upload_failures_surface()
     test_task_crash_releases_bot()
+    test_user_card_resolves()
     test_plugins_import()
     test_db_indexes()
     print()

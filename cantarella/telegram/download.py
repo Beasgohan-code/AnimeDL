@@ -400,6 +400,16 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                     last_edit_time = now
                 except Exception:
                     pass
+            # With no LOG_CHANNEL (the default) there is no progress chat, and
+            # the user used to be left staring at "preparing…" for the whole
+            # download with no updates at all. Drive their own card instead.
+            elif not progress_chat_id and text and text != last_text and (now - last_edit_time) > 2.5:
+                try:
+                    await status_msg.edit_text(text, parse_mode=ParseMode.HTML)
+                    last_text = text
+                    last_edit_time = now
+                except Exception:
+                    pass
 
             await asyncio.sleep(0.5)
         thread.join()
@@ -408,30 +418,41 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
 
     # ── Final status updates ──
 
-    if progress_chat_id and hasattr(status_msg, "id"):
+    async def _finish(text: str) -> None:
+        """Write the final state to the log channel AND the user's own card.
+
+        The user's card was only ever touched inside `if progress_chat_id`,
+        so on a default install (no LOG_CHANNEL) it never resolved: the user
+        kept seeing "preparing…" even after a fully successful download.
+        """
+        if progress_chat_id and hasattr(status_msg, "id"):
+            try:
+                await client.edit_message_text(
+                    progress_chat_id, status_msg.id, text, parse_mode=ParseMode.HTML)
+            except Exception:
+                pass
+        try:
+            await status_msg.edit_text(text, parse_mode=ParseMode.HTML)
+        except Exception:
+            pass
+
+    if hasattr(status_msg, "id"):
         if uploaded_messages:
             unit = 'episode(s)' if is_playlist else 'file(s)'
             unit_sc = unit
             suffix = ""
             if error[0]:
                 suffix = f"\n⚠️ ɴᴏᴛᴇ: ᴅᴏᴡɴʟᴏᴀᴅ ʜᴀᴅ ᴇʀʀᴏʀꜱ ʙᴜᴛ {len(uploaded_messages)} {unit_sc} ᴡᴇʀᴇ ꜱᴀᴠᴇᴅ."
-            try:
-                await client.edit_message_text(
-                    progress_chat_id, status_msg.id,
-                    f"<blockquote>✅ **ᴅᴏᴡɴʟᴏᴀᴅ & ᴜᴘʟᴏᴀᴅ ᴄᴏᴍᴘʟᴇᴛᴇ!**\nᴜᴘʟᴏᴀᴅᴇᴅ {len(uploaded_messages)} {unit_sc} ꜱᴜᴄᴄᴇꜱꜱғᴜʟʟʏ.{suffix}</blockquote>",
-                    parse_mode=ParseMode.HTML
-                )
-            except Exception:
-                pass
+            await _finish(
+                f"<blockquote>✅ **ᴅᴏᴡɴʟᴏᴀᴅ & ᴜᴘʟᴏᴀᴅ ᴄᴏᴍᴘʟᴇᴛᴇ!**\nᴜᴘʟᴏᴀᴅᴇᴅ {len(uploaded_messages)} {unit_sc} ꜱᴜᴄᴄᴇꜱꜱғᴜʟʟʏ.{suffix}</blockquote>"
+            )
         elif error[0]:
-            try:
-                await client.edit_message_text(progress_chat_id, status_msg.id, f"<blockquote>❌ ᴅᴏᴡɴʟᴏᴀᴅ ᴇʀʀᴏʀ: {error[0]}</blockquote>", parse_mode=ParseMode.HTML)
-            except Exception:
-                pass
+            await _finish(
+                f"<blockquote>❌ ᴅᴏᴡɴʟᴏᴀᴅ ᴇʀʀᴏʀ: {error[0]}</blockquote>"
+            )
         else:
-            try:
-                await client.edit_message_text(progress_chat_id, status_msg.id, "<blockquote>❌ ɴᴏ ғɪʟᴇꜱ ᴡᴇʀᴇ ꜱᴜᴄᴄᴇꜱꜱғᴜʟʟʏ ᴜᴘʟᴏᴀᴅᴇᴅ.</blockquote>", parse_mode=ParseMode.HTML)
-            except Exception:
-                pass
+            await _finish(
+                "<blockquote>❌ ɴᴏ ғɪʟᴇꜱ ᴡᴇʀᴇ ꜱᴜᴄᴄᴇꜱꜱғᴜʟʟʏ ᴜᴘʟᴏᴀᴅᴇᴅ.</blockquote>"
+            )
 
     return uploaded_messages, status_msg
