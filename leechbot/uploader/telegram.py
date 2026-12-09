@@ -139,6 +139,17 @@ async def upload_file(file_path: str, real_name: str, _retry_depth: int = 0):
     """
     BotTimes.task_start = datetime.now()
 
+    # Last line of defence: never hand Telegram a zero-byte file. An engine that
+    # exits 0 after a silently failed merge can leave an empty container, and
+    # uploading it reports success for an episode the user cannot watch.
+    try:
+        if ospath.getsize(file_path) == 0:
+            raise UploadFailed(real_name, "the file is empty (0 bytes) — the "
+                               "download produced no data", retriable=True)
+    except OSError as exc:
+        raise UploadFailed(real_name, f"the file is unreadable: {exc}",
+                           retriable=False) from exc
+
     # Build styled caption
     caption = f"<{BOT.Options.caption}>{BOT.Setting.prefix} {real_name} {BOT.Setting.suffix}</{BOT.Options.caption}>"
 

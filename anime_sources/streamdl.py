@@ -98,6 +98,18 @@ def task_dir_fallback() -> Path:
     return Path(tempfile.gettempdir())
 
 
+def _size(path, default: int = 0) -> int:
+    """File size in bytes, 0 when it cannot be stat'd.
+
+    Used to reject empty outputs: a 0-byte container after an exit-0 merge is a
+    failed download, not an episode.
+    """
+    try:
+        return path.stat().st_size
+    except OSError:
+        return default
+
+
 def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: str,
                     title: str, progress_queue, dl_type: str = "sub") -> str:
     """Download one stream (m3u8/mp4) and return the final file path."""
@@ -271,6 +283,13 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
                  else segments).append(p)
     except OSError:
         pass
+    # A zero-byte container is NOT a success. Some N_m3u8DL-RE builds exit 0
+    # after a merge their internal ffmpeg silently failed, leaving a 0-byte
+    # .mkv. That empty file used to be returned as the episode: the pipeline
+    # uploaded an empty video and the .ts segments sitting next to it — a fully
+    # recoverable download — were never looked at. The merge fallback below
+    # already required a non-empty file; this path did not.
+    containers = [c for c in containers if _size(c) > 0]
     if containers:
         containers.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         return str(containers[0])
@@ -280,6 +299,7 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
     # internal ffmpeg call failed silently. If raw .ts segments landed, the
     # episode is not lost: byte-concat them (MPEG-TS is concat-safe) and
     # remux to .mkv ourselves.
+    segments = [seg for seg in segments if _size(seg) > 0]
     if segments:
         import shutil as _sh
         try:

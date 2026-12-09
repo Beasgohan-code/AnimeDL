@@ -526,13 +526,21 @@ def test_upload_failures_surface():
     up.BOT.Options.stream_upload = False
     up.BOT.Options.caption = "code"
 
+    # a real, non-empty file: upload_file() now refuses 0-byte and missing
+    # paths (an empty container must never be reported as a delivered episode)
+    import pathlib as _pathlib
+    import tempfile as _tempfile
+
+    real_file = _pathlib.Path(_tempfile.mkdtemp()) / "x.bin"
+    real_file.write_bytes(b"0" * 256)
+
     async def run():
         up.MSG.sent_msg = OkMsg()
-        ok_result = await up.upload_file("/tmp/x.bin", "good.mkv")
+        ok_result = await up.upload_file(str(real_file), "good.mkv")
         up.MSG.sent_msg = BadMsg()
         raised = None
         try:
-            await up.upload_file("/tmp/x.bin", "big.mkv")
+            await up.upload_file(str(real_file), "big.mkv")
         except Exception as exc:  # noqa: BLE001
             raised = exc
         return ok_result, raised
@@ -952,6 +960,74 @@ def test_queue_actually_runs():
           "_mark_queue_item_done" in src_tm and "finally" in src_tm)
     Queue.clear()
 
+
+
+def test_empty_downloads_are_not_successes():
+    """A 0-byte file must never be uploaded as an episode.
+
+    Some N_m3u8DL-RE builds exit 0 after a merge their internal ffmpeg failed
+    silently, leaving a 0-byte `.mkv`. `download_stream()` returned that empty
+    file as the result: the pipeline uploaded an empty video and reported
+    success, while the fully recoverable `.ts` segments sitting beside it were
+    never examined. The merge-fallback path already required a non-empty file;
+    the primary path did not.
+    """
+    print("\n-- empty download guard --")
+    import asyncio
+    import importlib
+    import inspect
+    import pathlib
+    import tempfile
+
+    import leechbot.utility  # noqa: F401  (import order: avoid the cycle)
+
+    streamdl = importlib.import_module("anime_sources.streamdl")
+    uploader = importlib.import_module("leechbot.uploader.telegram")
+
+    check("streamdl exposes a size helper", callable(getattr(streamdl, "_size", None)))
+
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    empty = tmp / "ep01.mkv"
+    empty.write_bytes(b"")
+    good = tmp / "ep02.mkv"
+    good.write_bytes(b"x" * 1024)
+    check("size helper reads a real file", streamdl._size(good) == 1024)
+    check("size helper reads an empty file", streamdl._size(empty) == 0)
+    check("size helper survives a missing path",
+          streamdl._size(tmp / "nope.mkv") == 0)
+
+    src = inspect.getsource(streamdl.download_stream)
+    check("container selection rejects empty files",
+          "containers = [c for c in containers if _size(c) > 0]" in src)
+    check("segment concatenation skips empty segments",
+          "_size(seg) > 0" in src)
+
+    # the uploader is the last line of defence
+    async def attempt(path):
+        try:
+            await uploader.upload_file(str(path), path.name)
+            return "uploaded"
+        except uploader.UploadFailed as exc:
+            return exc
+
+    empty_result = asyncio.new_event_loop().run_until_complete(attempt(empty))
+    check("uploader refuses a 0-byte file",
+          isinstance(empty_result, uploader.UploadFailed), str(empty_result))
+    check("the empty-file reason is actionable",
+          isinstance(empty_result, uploader.UploadFailed)
+          and "empty" in empty_result.reason.lower(),
+          getattr(empty_result, "reason", ""))
+    check("an empty file is marked retriable",
+          isinstance(empty_result, uploader.UploadFailed)
+          and empty_result.retriable is True)
+
+    missing_result = asyncio.new_event_loop().run_until_complete(
+        attempt(tmp / "gone.mkv"))
+    check("uploader refuses a missing file",
+          isinstance(missing_result, uploader.UploadFailed))
+    check("a missing file is not retriable",
+          isinstance(missing_result, uploader.UploadFailed)
+          and missing_result.retriable is False)
 
 
 def test_callback_data_fits_and_resolves():
@@ -1566,6 +1642,7 @@ def main():
     test_cards_respect_telegram_limits()
     test_anilist_metadata_is_normalised()
     test_callback_data_fits_and_resolves()
+    test_empty_downloads_are_not_successes()
     test_plugins_import()
     test_db_indexes()
     print()
