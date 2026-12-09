@@ -21,7 +21,9 @@ from leechbot.utility.helper import (
     send_settings, message_deleter, format_stats, sysINFO, getTime, sizeUnit,
 )
 from leechbot.utility.handler import cancelTask
-from leechbot.aliases import set_alias, remove_alias, get_aliases
+from leechbot.aliases import (
+    set_alias, remove_alias, get_aliases, AliasPersistenceError,
+)
 import config
 
 logger = logging.getLogger(__name__)
@@ -151,7 +153,18 @@ async def alias_command(client, message):
 
     name = message.command[1]
     target = message.command[2]
-    if set_alias(name, target):
+    try:
+        applied = set_alias(name, target)
+    except AliasPersistenceError as exc:
+        # Do not claim success for an alias that will vanish on restart.
+        msg = await message.reply_text(
+            f"<b>❌ Alias not saved</b> — {exc}.\n"
+            "<blockquote>The command will not survive a restart. Check that the "
+            "working directory is writable.</blockquote>"
+        )
+        await message_deleter(message, msg)
+        return
+    if applied:
         msg = await message.reply_text(
             f"<b>✅ Alias set:</b> <code>/{name}</code> → <code>/{target}</code>"
         )
@@ -197,7 +210,17 @@ async def unalias_command(client, message):
         return
 
     name = message.command[1]
-    if remove_alias(name):
+    try:
+        removed = remove_alias(name)
+    except AliasPersistenceError as exc:
+        msg = await message.reply_text(
+            f"<b>❌ Alias not removed</b> — {exc}.\n"
+            "<blockquote>It is still active because the change could not be "
+            "written to disk.</blockquote>"
+        )
+        await message_deleter(message, msg)
+        return
+    if removed:
         msg = await message.reply_text(
             f"<b>✅ Alias removed:</b> <code>/{name}</code>"
         )

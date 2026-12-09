@@ -954,6 +954,84 @@ def test_queue_actually_runs():
 
 
 
+def test_settings_persistence_is_honest():
+    """A persisted setting must not report success when the write failed.
+
+    `save_feeds()` and `_save_aliases()` logged-and-swallowed their errors, and
+    both callers answered "✅ RSS feed added" / "✅ Alias set" regardless. The
+    change then vanished on the next reload while the user believed monitoring
+    was running.
+    """
+    print("\n-- settings persistence guard --")
+    import importlib
+    import pathlib
+    import tempfile
+
+    import leechbot.utility  # noqa: F401  (import order: avoid the cycle)
+
+    rss = importlib.import_module("leechbot.utility.rss_manager")
+    al = importlib.import_module("leechbot.aliases")
+
+    check("rss save reports success", rss.save_feeds([]) is True)
+
+    # 1. a write that cannot happen must raise, not pretend
+    blocked = pathlib.Path(tempfile.mkdtemp())
+    original_mode = blocked.stat().st_mode
+    os.chmod(blocked, 0o500)
+    original_path = rss._feeds_path
+    rss._feeds_path = lambda: blocked / "rss_feeds.json"
+    try:
+        try:
+            rss.add_feed("https://example.com/feed", "ytupload", 15)
+            raised = False
+        except rss.PersistenceError:
+            raised = True
+        check("rss add raises when the disk refuses", raised)
+    finally:
+        rss._feeds_path = original_path
+        os.chmod(blocked, original_mode)
+
+    # 2. aliases behave the same way
+    original_alias_file = al.ALIASES_FILE
+    original_aliases = dict(al._ALIASES)   # set_alias mutates this in memory
+    blocked_alias = pathlib.Path(tempfile.mkdtemp())
+    mode = blocked_alias.stat().st_mode
+    os.chmod(blocked_alias, 0o500)
+    al.ALIASES_FILE = blocked_alias / "aliases.json"
+    try:
+        try:
+            al.set_alias("dl", "tupload")
+            raised = False
+        except al.AliasPersistenceError:
+            raised = True
+        check("alias set raises when the disk refuses", raised)
+    finally:
+        al.ALIASES_FILE = original_alias_file
+        al._ALIASES.clear()
+        al._ALIASES.update(original_aliases)
+        os.chmod(blocked_alias, mode)
+
+    # 3. the happy path still works, atomically and without stray temp files
+    ok_dir = pathlib.Path(tempfile.mkdtemp())
+    original_path2, original_alias_file2 = rss._feeds_path, al.ALIASES_FILE
+    rss._feeds_path = lambda: ok_dir / "rss_feeds.json"
+    al.ALIASES_FILE = ok_dir / "aliases.json"
+    try:
+        feed_id = rss.add_feed("https://example.com/feed", "ytupload", 1)
+        check("feed round-trips through disk",
+              [f["id"] for f in rss.load_feeds()] == [feed_id])
+        check("interval is clamped to 5 minutes",
+              rss.load_feeds()[0]["interval"] == 5)
+        check("alias round-trips through disk",
+              al.set_alias("dl", "tupload") and al.remove_alias("dl"))
+        check("no temp files are left behind", list(ok_dir.glob("*.tmp")) == [],
+              str(list(ok_dir.glob("*.tmp"))))
+    finally:
+        rss._feeds_path, al.ALIASES_FILE = original_path2, original_alias_file2
+        al._ALIASES.clear()
+        al._ALIASES.update(original_aliases)
+
+
 def test_prompts_are_escapable():
     """A waiting input prompt must never become a trap.
 
@@ -1061,6 +1139,7 @@ def main():
     test_user_card_resolves()
     test_queue_actually_runs()
     test_prompts_are_escapable()
+    test_settings_persistence_is_honest()
     test_plugins_import()
     test_db_indexes()
     print()

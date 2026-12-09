@@ -192,6 +192,7 @@ Bad input and upstream breakage are handled deliberately, not by hope:
 | A queued task's predecessor finishes | The bot stays marked **busy** until the queued task really ends, so `/cancel` and the live indicators keep working on it. |
 | The queue drains | `/queue` and the console's queue card return to **idle** on their own. `Queue.current` used to be set and never cleared, so a finished task kept being reported as "1 running now". |
 | A queued task cannot be announced | It goes back to the **front** of the queue rather than vanishing, and is no longer reported as both running and pending. |
+| A feed or alias cannot be saved | You are told it was **not** saved and why, instead of "✅ RSS feed added". Both files are now written atomically (`tmp` + `fsync` + `replace`), so a crash mid-write cannot truncate the existing one. |
 | You start a settings prompt then change your mind | The next command (or any of the command list) disarms the prompt. Previously the flag stayed armed forever and your next plain message — an anime search, a link title — was swallowed as the answer, e.g. "Invalid number. Please try again." for the auto-delete delay. |
 
 ## 🧪 Quality gate

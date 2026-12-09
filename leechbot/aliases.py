@@ -20,6 +20,7 @@ Examples:
 
 import json
 import logging
+import os
 from pathlib import Path
 
 from pyrogram import filters
@@ -70,15 +71,29 @@ def _load_aliases() -> dict:
     return aliases
 
 
-def _save_aliases(aliases: dict):
-    """Persist alias map to disk (only user-defined aliases are saved)."""
+class AliasPersistenceError(RuntimeError):
+    """An alias change could not be written to disk."""
+
+
+def _save_aliases(aliases: dict) -> bool:
+    """Persist alias map to disk (only user-defined aliases are saved).
+
+    Returns whether it was written. This used to log-and-swallow, so /setalias
+    answered "✅ Alias added" for an alias that vanished on restart.
+    """
     try:
         user_aliases = {k: v for k, v in aliases.items() if k not in DEFAULT_ALIASES or DEFAULT_ALIASES[k] != v}
         ALIASES_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with open(ALIASES_FILE, "w", encoding="utf-8") as f:
+        tmp = ALIASES_FILE.with_suffix(ALIASES_FILE.suffix + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(user_aliases, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, ALIASES_FILE)   # atomic: never truncate a good file
+        return True
     except Exception as e:
         logger.error("Failed to save aliases: %s", e)
+        return False
 
 
 # In-memory alias map (loaded at import time)
@@ -99,7 +114,8 @@ def set_alias(name: str, target: str) -> bool:
     if name == target:
         return False  # avoid trivial loops
     _ALIASES[name] = target
-    _save_aliases(_ALIASES)
+    if not _save_aliases(_ALIASES):
+        raise AliasPersistenceError("the aliases file could not be written")
     return True
 
 
@@ -108,7 +124,8 @@ def remove_alias(name: str) -> bool:
     name = name.lower().lstrip("/")
     if name in _ALIASES:
         del _ALIASES[name]
-        _save_aliases(_ALIASES)
+        if not _save_aliases(_ALIASES):
+            raise AliasPersistenceError("the aliases file could not be written")
         return True
     return False
 

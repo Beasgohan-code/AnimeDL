@@ -13,7 +13,9 @@ from pyrogram import filters, types
 
 from leechbot import app, OWNER
 from leechbot.utility.helper import message_deleter
-from leechbot.utility.rss_manager import add_feed, remove_feed, list_feeds, check_feeds_once
+from leechbot.utility.rss_manager import (
+    add_feed, remove_feed, list_feeds, check_feeds_once, PersistenceError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +106,18 @@ async def rss_remove_command(client, message):
         await message_deleter(message, msg)
         return
 
-    if remove_feed(feed_id):
+    try:
+        removed = remove_feed(feed_id)
+    except PersistenceError as exc:
+        msg = await message.reply_text(
+            f"<b>❌ RSS feed {feed_id} not removed</b> — {exc}.\n"
+            "<blockquote>It will keep running because the change could not be "
+            "written to disk.</blockquote>"
+        )
+        await message_deleter(message, msg)
+        return
+
+    if removed:
         msg = await message.reply_text(f"<b>✅ RSS feed {feed_id} removed.</b>")
     else:
         msg = await message.reply_text(f"<b>ℹ️ Feed ID {feed_id} not found.</b>")
