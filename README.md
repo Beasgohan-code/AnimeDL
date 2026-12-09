@@ -182,6 +182,7 @@ Bad input and upstream breakage are handled deliberately, not by hope:
 | A card is too long | Clamped at a line boundary with tags re-balanced and a "truncated" marker. |
 | Short FloodWait | Slept through transparently (`FLOOD_SLEEP_THRESHOLD`). |
 | A typo'd env var (`API_ID=abc`) | Named in the startup banner and clamped to a safe default — previously this aborted the import with a bare `ValueError` that pointed at no particular setting. Out-of-range values (0-second watchdog interval, 0 workers) are bounded. |
+| A task crashes mid-way | The bot releases itself and answers new requests immediately. Previously `SendLogs()` was the only thing that cleared the busy flags, so any exception left `started=True` forever and every later request got "I'm Already Working" until a restart. |
 | An upload fails | The task is marked **"finished with errors"** with a count of files that never arrived, the status card names the reason in plain language, and the bytes are not added to the transfer totals. Previously the failure was swallowed: the summary said "TASK COMPLETE" and reported success for a file the user never received. |
 | Disk nearly full | The download is refused **before** it starts with the free space in the message, instead of dying mid-transfer with `ENOSPC`. Both the anime and leech paths are covered. |
 | Slow upstream source | Circuit-broken and benched so it is not hammered every cycle. |

@@ -615,6 +615,69 @@ def test_upload_failures_surface():
         check(f"{raw!r} explained", expect in got, got)
 
 
+def test_task_crash_releases_bot():
+    """A crashing task must never leave the bot permanently "busy".
+
+    SendLogs() was the only thing that cleared BOT.State.started/task_going and
+    the console progress, and it sat at the end of Do_Leech as a plain call.
+    Any exception skipped it, so the bot answered every following request with
+    "I'm Already Working" until the process was restarted.
+    """
+    print("\n-- task release guard --")
+    import asyncio
+
+    import leechbot.utility  # noqa: F401  (import order: avoid the cycle)
+    import leechbot.utility.task_manager as tm
+    from leechbot.utility.variables import BOT, MSG
+
+    class FakeMsg:
+        id = 1
+        chat = type("C", (), {"id": -100})()
+        async def delete(self):
+            return None
+        async def reply_text(self, *a, **k):
+            return FakeMsg()
+        async def send_message(self, *a, **k):
+            return FakeMsg()
+        async def edit_text(self, *a, **k):
+            return None
+
+    async def boom(*a, **k):
+        raise RuntimeError("simulated download failure")
+
+    original = tm.calDownSize
+    tm.calDownSize = boom
+    MSG.sent_msg = FakeMsg()
+    MSG.status_msg = FakeMsg()
+    BOT.Mode.type = "normal"
+    BOT.Mode.mode = "leech"
+    BOT.Mode.ytdl = False
+    BOT.Mode.gallery = False
+    BOT.Setting.stream_upload = "media"
+    BOT.SOURCE[:] = ["https://example.com/f.zip"]
+
+    async def run():
+        BOT.State.started = True
+        BOT.State.task_going = True
+        await tm.taskScheduler()
+
+    try:
+        asyncio.get_event_loop().run_until_complete(run())
+    finally:
+        tm.calDownSize = original
+
+    check("crash clears started", BOT.State.started is False)
+    check("crash clears task_going", BOT.State.task_going is False)
+    check("bot accepts new work afterwards",
+          not BOT.State.started and not BOT.State.task_going)
+
+    # cancellation must not be swallowed by the safety net
+    import inspect
+    src = inspect.getsource(tm.taskScheduler)
+    check("CancelledError is re-raised", "CancelledError" in src and "raise" in src)
+    check("a release helper exists", hasattr(tm, "_release_after_failure"))
+
+
 def test_plugins_import():
     print("\n-- plugin import guard --")
     try:
@@ -673,6 +736,7 @@ def main():
     test_config_robustness()
     test_disk_space_guard()
     test_upload_failures_surface()
+    test_task_crash_releases_bot()
     test_plugins_import()
     test_db_indexes()
     print()

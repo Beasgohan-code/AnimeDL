@@ -14,13 +14,14 @@ from datetime import datetime
 from pyrogram import types
 
 import config
+import asyncio
 from asyncio import sleep
 from os import makedirs, path as ospath
 from leechbot import OWNER, app, DUMP_ID
 from leechbot.downloader.manager import calDownSize, get_d_name, downloadManager
 from leechbot.utility.helper import getSize, applyCustomName, keyboard, sysINFO, is_google_drive, is_ytdl_link, is_mega, is_terabox, is_torrent
 from leechbot.utility.handler import Leech, Unzip_Handler, Zip_Handler, SendLogs, cancelTask
-from leechbot.utility.variables import BOT, MSG, BotTimes, Messages, Paths, Transfer, TaskError, BotStats
+from leechbot.utility.variables import BotStats
 
 logger = logging.getLogger(__name__)
 
@@ -42,16 +43,18 @@ async def task_starter(message, text: str):
     from leechbot.utility.variables import BOT
 
     await message.delete()
-    BOT.State.started = True
 
-    if not BOT.State.task_going:
-        src_request_msg = await message.reply_text(text)
-        return src_request_msg
-    else:
+    if BOT.State.task_going:
+        # Busy: report and leave `started` alone. Setting it here used to arm
+        # the "waiting for your links" state for a user who was never given the
+        # prompt, which wedged the next request.
         msg = await message.reply_text("<b>⏳ I'm Already Working! Please Wait...</b>")
         await sleep(15)
         await msg.delete()
         return None
+
+    BOT.State.started = True
+    return await message.reply_text(text)
 
 
 # =============================================================================
@@ -60,7 +63,59 @@ async def task_starter(message, text: str):
 async def taskScheduler():
     """
     Main task scheduler that orchestrates the entire download/upload workflow.
+
+    Guarantees the bot is released afterwards. SendLogs() is the only place
+    that clears BOT.State.started/task_going and the console progress, and it
+    is a plain sequential call at the end of Do_Leech/Do_Mirror — so ANY
+    exception skipped it and left the bot permanently rejecting new requests
+    with "I'm Already Working", including after a restart of the process that
+    kept the stale status message.
     """
+    try:
+        await _taskScheduler_body()
+    except asyncio.CancelledError:
+        # /cancel: cancelTask() already reported to the user and reset state.
+        logger.info("Task cancelled by user")
+        raise
+    except Exception as exc:  # noqa: BLE001 — this must never strand the bot
+        await _release_after_failure(exc)
+
+
+async def _release_after_failure(exc) -> None:
+    """Reset every "busy" flag and tell the user the task died.
+
+    This is the safety net for crashes that bypass SendLogs(). Without it the
+    bot stayed in started=True AND task_going=True forever, answering every new
+    request with "I'm Already Working".
+    """
+    from leechbot.utility.variables import BOT, MSG, Messages
+
+    BOT.State.started = False
+    BOT.State.task_going = False
+    BOT.State.started_at = None
+    logger.error("Task failed and was released: %s: %s", type(exc).__name__, exc)
+
+    try:
+        import console_api
+        console_api.clear_progress()
+        console_api.add_activity(f"❌ Task failed — {type(exc).__name__}: {exc}", "bad")
+    except Exception:
+        pass
+
+    try:
+        from uikit import error_panel
+        await MSG.status_msg.edit_text(
+            error_panel(
+                "The task stopped before finishing", exc,
+                hint="The bot is free again — send the link once more, or check "
+                     "/health if it keeps failing.",
+            )
+        )
+    except Exception as edit_exc:
+        logger.debug("could not report task failure: %s", edit_exc)
+
+
+async def _taskScheduler_body():
     from leechbot.utility.variables import BOT, MSG, BotTimes, Messages, Paths, Transfer, TaskError
 
     # Bail if bot is shutting down — see __main__.py:startup() and
