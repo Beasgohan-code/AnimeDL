@@ -205,6 +205,7 @@ class Transfer:
     total_down_size: int = 0
     sent_file: list = []
     sent_file_names: list = []
+    failed_uploads: list = []   # names that never reached Telegram
     download_path: str = ""
 
 

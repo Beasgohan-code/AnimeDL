@@ -89,6 +89,7 @@ async def taskScheduler():
     Paths.down_path = str(config.DOWNLOADS_PATH)
     Transfer.sent_file = []
     Transfer.sent_file_names = []
+    Transfer.failed_uploads = []
     Transfer.down_bytes = [0, 0]
     Transfer.up_bytes = [0, 0]
     Transfer.total_down_size = 0

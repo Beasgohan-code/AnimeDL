@@ -501,6 +501,120 @@ def test_disk_space_guard():
         sd.check_disk_space = original
 
 
+def test_upload_failures_surface():
+    """A failed upload must raise, not return quietly as success.
+
+    upload_file() swallowed every non-FloodWait exception and returned None, so
+    the caller still appended the full file size to Transfer.up_bytes and the
+    task summary reported success for a file the user never received.
+    """
+    print("\n-- upload failure guard --")
+    import asyncio
+    import leechbot.utility  # noqa: F401  (import order: avoid the cycle)
+    import leechbot.uploader.telegram as up
+
+    class OkMsg:
+        id = 1
+        async def reply_document(self, **k):
+            return type("Sent", (), {"id": 99})()
+
+    class BadMsg:
+        id = 1
+        async def reply_document(self, **k):
+            raise RuntimeError("Telegram says: FILE_TOO_BIG")
+
+    up.BOT.Options.stream_upload = False
+    up.BOT.Options.caption = "code"
+
+    async def run():
+        up.MSG.sent_msg = OkMsg()
+        ok_result = await up.upload_file("/tmp/x.bin", "good.mkv")
+        up.MSG.sent_msg = BadMsg()
+        raised = None
+        try:
+            await up.upload_file("/tmp/x.bin", "big.mkv")
+        except Exception as exc:  # noqa: BLE001
+            raised = exc
+        return ok_result, raised
+
+    ok_result, raised = asyncio.get_event_loop().run_until_complete(run())
+
+    check("success returns a message, not None", ok_result is not None)
+    check("success result is not False", ok_result is not False)
+    check("failure raises UploadFailed",
+          isinstance(raised, up.UploadFailed), type(raised).__name__)
+    check("failure carries a readable reason",
+          bool(raised and "upload limit" in str(raised.reason)), 
+          getattr(raised, "reason", ""))
+
+    # failures must be recorded so the task summary can say so
+    from leechbot.utility.variables import Transfer
+    check("Transfer tracks failed uploads", isinstance(
+        getattr(Transfer, "failed_uploads", None), list))
+
+    # batch accounting: bytes and names only for photos that were delivered
+    import os
+    import tempfile
+    import types
+
+    calls = {"n": 0}
+
+    async def flaky_photo(path, caption, idx, total, processed, depth=0):
+        calls["n"] += 1
+        return "FILEID" if calls["n"] != 2 else None
+
+    original_photo = up._upload_photo_with_progress
+    up._upload_photo_with_progress = flaky_photo
+    up.Transfer.up_bytes = []
+    up.Transfer.sent_file = []
+    up.Transfer.sent_file_names = []
+    up.Transfer.failed_uploads = []
+    up.Transfer.total_down_size = 0
+
+    class GroupMsg:
+        id = 1
+        async def reply_media_group(self, media, **k):
+            return [types.SimpleNamespace(id=10 + i) for i in range(len(media))]
+        async def reply_text(self, *a, **k):
+            return None
+
+    up.MSG.sent_msg = GroupMsg()
+    up.BOT.Setting.prefix = ""
+    up.BOT.Setting.suffix = ""
+
+    tmpdir = tempfile.mkdtemp()
+    paths = []
+    for n in ("a.jpg", "b.jpg", "c.jpg"):
+        path = os.path.join(tmpdir, n)
+        with open(path, "wb") as fh:
+            fh.write(b"x" * 100)
+        paths.append(path)
+
+    try:
+        asyncio.get_event_loop().run_until_complete(up.upload_photos_batch(paths))
+    finally:
+        up._upload_photo_with_progress = original_photo
+
+    check("failed photo bytes not counted",
+          len(up.Transfer.up_bytes) == 2, f"{len(up.Transfer.up_bytes)} recorded")
+    check("failed photo not claimed as sent",
+          up.Transfer.sent_file_names == ["a.jpg", "c.jpg"],
+          str(up.Transfer.sent_file_names))
+    check("failed photo recorded for the summary",
+          "b.jpg" in up.Transfer.failed_uploads, str(up.Transfer.failed_uploads))
+
+    # reason mapping for the errors operators actually see
+    cases = {
+        "FILE_TOO_BIG": "upload limit",
+        "CHAT_WRITE_FORBIDDEN": "cannot post",
+        "Peer id invalid": "could not be found",
+        "connection reset": "connection",
+    }
+    for raw, expect in cases.items():
+        got = up._friendly_upload_reason(Exception(raw))
+        check(f"{raw!r} explained", expect in got, got)
+
+
 def test_plugins_import():
     print("\n-- plugin import guard --")
     try:
@@ -558,6 +672,7 @@ def main():
     test_bounded_state()
     test_config_robustness()
     test_disk_space_guard()
+    test_upload_failures_surface()
     test_plugins_import()
     test_db_indexes()
     print()

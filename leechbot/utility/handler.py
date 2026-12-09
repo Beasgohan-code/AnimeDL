@@ -182,8 +182,11 @@ async def Leech(folder_path: str, remove: bool):
                 except Exception as e:
                     logger.error(f"Status update error: {e}")
 
-                await upload_file(photo_path, photo_name)
-                Transfer.up_bytes.append(os.stat(photo_path).st_size)
+                _sent = await upload_file(photo_path, photo_name)
+                if _sent is not False:
+                    Transfer.up_bytes.append(os.stat(photo_path).st_size)
+                else:
+                    logger.warning("photo %s did not upload — not counted", photo_name)
 
                 if remove and ospath.exists(photo_path):
                     os.remove(photo_path)
@@ -219,8 +222,9 @@ async def Leech(folder_path: str, remove: bool):
                 except Exception as e:
                     logger.info(e)
 
-                await upload_file(new_path, file_name)
-                Transfer.up_bytes.append(os.stat(new_path).st_size)
+                _sent = await upload_file(new_path, file_name)
+                if _sent is not False:
+                    Transfer.up_bytes.append(os.stat(new_path).st_size)
                 count += 1
 
             shutil.rmtree(Paths.temp_zpath, ignore_errors=True)
@@ -255,8 +259,14 @@ async def Leech(folder_path: str, remove: bool):
                 logger.error(f"Status update error: {e}")
 
             file_size = os.stat(new_path).st_size
-            await upload_file(new_path, file_name)
-            Transfer.up_bytes.append(file_size)
+            _sent = await upload_file(new_path, file_name)
+            if _sent is not False:
+                Transfer.up_bytes.append(file_size)
+            else:
+                # The upload raised and was reported to the user; make sure the
+                # failure surfaces in the task summary rather than looking clean.
+                logger.error("upload of %s failed — excluded from transfer totals",
+                             file_name)
 
             # Auto-screenshot: extract before cleanup while file still on disk
             if BOT.Setting.auto_screenshot and fileType(new_path) == "video":
@@ -571,9 +581,18 @@ async def SendLogs(is_leech: bool):
         f"⚡ <b>Avg speed:</b> <code>{avg_speed}/s</code>",
         f"⏱️ <b>Time:</b> <code>{elapsed}</code>",
     ]
+    # A task that dropped files is not "complete" — say so, with the count.
+    missing = getattr(Transfer, "failed_uploads", None) or []
+    if missing:
+        rows.append(f"⚠️ <b>Not uploaded:</b> <code>{len(missing)}</code>")
+        headline = "<b>⚠️ TASK FINISHED WITH ERRORS</b>"
+        bar_line = f"<blockquote><code>{uikit.bar(100, 14)}</code>  Partial</blockquote>"
+    else:
+        headline = "<b>✅ TASK COMPLETE</b>"
+        bar_line = f"<blockquote><code>{uikit.bar(100, 14)}</code>  Done</blockquote>"
     summary = (
-        f"\n\n<b>✅ TASK COMPLETE</b>\n"
-        f"<blockquote><code>{uikit.bar(100, 14)}</code>  Done</blockquote>\n"
+        f"\n\n{headline}\n"
+        f"{bar_line}\n"
         + "\n".join(rows)
         + f"\n\n🤖 AnimeDL • v{config.VERSION}"
     )
