@@ -34,6 +34,16 @@ async def cancel_command(client, message):
     if BOT.State.task_going:
         await cancelTask("User cancelled the task")
         msg = await message.reply_text("<b>🚫 Task Cancelled</b> ✓")
+    elif Queue.pending:
+        # Nothing is running, but links are waiting. Saying "no active task"
+        # here used to be a dead end — the only way to stop the queue was
+        # /cancel_all, which also kills a running task it may have started.
+        count = Queue.pending
+        Queue.clear()
+        msg = await message.reply_text(
+            f"<b>📭 Queue cleared</b> — {count} waiting task(s) dropped.\n"
+            "<blockquote>Nothing was running, so no download was interrupted.</blockquote>"
+        )
     else:
         msg = await message.reply_text("<b>ℹ️ No Active Task To Cancel</b>")
     await message_deleter(message, msg)

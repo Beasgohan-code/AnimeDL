@@ -21,6 +21,24 @@ logger = logging.getLogger(__name__)
 
 
 # =============================================================================
+# Queue helpers
+# =============================================================================
+# A queued link must keep the mode that was active when the user sent it
+# (/leech, /mirror, ...). Reading BOT.Mode later would pick up whatever the
+# *next* user selected, so the mode is snapshotted into the queue item.
+DEFAULT_MODES = {"leech", "mirror", "dir-leech", "ytdl", "mega", "gdrive", "torrent"}
+
+
+def _queued_mode() -> str:
+    mode = getattr(BOT.Mode, "mode", "") or ""
+    return mode if mode in DEFAULT_MODES else "leech"
+
+
+def _queued_type() -> str:
+    return getattr(BOT.Mode, "type", "") or "normal"
+
+
+# =============================================================================
 # Reply Handlers (prefix/suffix)
 # =============================================================================
 def _leech_reply_pending(_, __, m) -> bool:
@@ -160,7 +178,10 @@ async def handle_url(client, message):
             try:
                 await BOT.TASK
             finally:
-                BOT.State.task_going = False
+                # A queued task may already have taken over; see the same
+                # guard in callbacks/upload.py.
+                if not BOT.State.started:
+                    BOT.State.task_going = False
             return
 
         keyboard = InlineKeyboardMarkup([
@@ -183,8 +204,23 @@ async def handle_url(client, message):
         await message.reply_text(text=options_text, reply_markup=keyboard)
 
     elif BOT.State.started:
+        # A URL arrived while the bot is waiting for another user's links.
+        # Queue it so it actually runs when the current task finishes — the
+        # queue previously had no writer at all, so /queue could only ever be
+        # empty and the links were silently dropped.
         await message.delete()
-        msg = await message.reply_text("<b>⏳ I'm Already Working! Please Wait...</b>")
+        links = extract_links(message.text or "")
+        if links:
+            from leechbot.utility.variables import Queue
+            Queue.add(links, mode=_queued_mode(), upload_type=_queued_type())
+            queued = Queue.pending
+            msg = await message.reply_text(
+                f"<b>📋 Queued</b> — {len(links)} link(s) added.\n"
+                f"<blockquote>Position {queued} in the queue. "
+                f"They start automatically when the current task finishes.</blockquote>"
+            )
+        else:
+            msg = await message.reply_text("<b>⏳ I'm Already Working! Please Wait...</b>")
         await message_deleter(message, msg)
 
 

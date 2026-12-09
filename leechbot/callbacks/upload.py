@@ -85,7 +85,11 @@ async def _handle_upload_type(client, callback_query, data: str):
     try:
         await BOT.TASK
     finally:
-        BOT.State.task_going = False
+        # Only release the flag if no queued task has already claimed it —
+        # the queue drain starts the next task from inside taskScheduler(),
+        # so an unconditional reset here would mark a running task as idle.
+        if not BOT.State.started:
+            BOT.State.task_going = False
 
 # =============================================================================
 # YTDL Confirmation
@@ -120,5 +124,9 @@ async def _handle_ytdl_confirm(client, callback_query, data: str):
     try:
         await BOT.TASK
     finally:
-        BOT.State.task_going = False
+        # Only release the flag if no queued task has already claimed it —
+        # the queue drain starts the next task from inside taskScheduler(),
+        # so an unconditional reset here would mark a running task as idle.
+        if not BOT.State.started:
+            BOT.State.task_going = False
 

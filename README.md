@@ -187,6 +187,9 @@ Bad input and upstream breakage are handled deliberately, not by hope:
 | An upload fails | The task is marked **"finished with errors"** with a count of files that never arrived, the status card names the reason in plain language, and the bytes are not added to the transfer totals. Previously the failure was swallowed: the summary said "TASK COMPLETE" and reported success for a file the user never received. |
 | Disk nearly full | The download is refused **before** it starts with the free space in the message, instead of dying mid-transfer with `ENOSPC`. Both the anime and leech paths are covered. |
 | Slow upstream source | Circuit-broken and benched so it is not hammered every cycle. |
+| A link sent while the bot is busy | It is **queued** and starts by itself the moment the current task ends, keeping the mode that was active when it was sent. Previously it was silently dropped and answered with "I'm Already Working". |
+| `/cancel` with nothing running | If links are waiting, it clears the queue and says how many it dropped, instead of "No Active Task To Cancel". |
+| A queued task's predecessor finishes | The bot stays marked **busy** until the queued task really ends, so `/cancel` and the live indicators keep working on it. |
 
 ## 🧪 Quality gate
 
@@ -208,7 +211,7 @@ python3 scripts/preview_console.py --port 8099 &
 npm i jsdom && node tests/web/console_smoke.js 8099
 ```
 
-**`tests/test_ux_guards.py`** fences off three bug classes that shipped before
+**`tests/test_ux_guards.py`** fences off the bug classes that shipped before
 and were invisible in logs:
 
 | Guard | What it catches |
@@ -220,6 +223,8 @@ and were invisible in logs:
 | **Oversized cards** | Text over Telegram's 4096-char limit is rejected outright; long tracebacks must be clamped with balanced tags. |
 | **Unbounded state** | Per-user session dicts must be LRU-capped with a TTL or they leak for the life of the process. |
 | **Missing indexes** | Ban / force-sub / favourites / continue-watching lookups are per-message hot paths; the index plan must cover them. |
+| **Dead UI** | Anything user-visible must have a writer *and* a reader. The download queue had both `/queue` and a whole console panel but no `Queue.add()` and no `Queue.next()` anywhere, so it could only ever render "empty" and queued links vanished. The guard requires a caller for both and proves a queued item actually runs. |
+| **Stuck-or-idle races** | A task that hands over to the next one must not be marked idle by its predecessor's `finally`, and must be cancellable while it runs. |
 
 **`tests/web/console_smoke.js`** boots `index.html` + `app.js` in jsdom, walks
 all eight views, and fails on any JS error, a blank view, a skeleton that never

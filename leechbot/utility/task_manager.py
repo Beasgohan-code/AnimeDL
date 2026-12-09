@@ -76,9 +76,78 @@ async def taskScheduler():
     except asyncio.CancelledError:
         # /cancel: cancelTask() already reported to the user and reset state.
         logger.info("Task cancelled by user")
+        _schedule_next_queued()
         raise
     except Exception as exc:  # noqa: BLE001 — this must never strand the bot
         await _release_after_failure(exc)
+        # A dead task must not strand the queue either: drain once the bot has
+        # been released. Each drain pops an item, so a run of failures still
+        # terminates instead of looping.
+        await _start_next_queued()
+    else:
+        await _start_next_queued()
+
+
+def _schedule_next_queued() -> None:
+    """Fire-and-forget the queue drain (used on the cancellation path, where
+    awaiting would immediately re-raise CancelledError)."""
+    try:
+        asyncio.get_running_loop().create_task(_start_next_queued())
+    except Exception as exc:
+        logger.debug("could not schedule queued task: %s", exc)
+
+
+async def _start_next_queued() -> None:
+    """Start the next queued request now that the bot is free.
+
+    DownloadQueue had readers (/queue, /status, the console) but no writer and
+    no drain, so a queued link could never run: the queue was decoration and
+    the links were silently dropped. The busy path in handlers.py now enqueues,
+    and this is the matching drain.
+    """
+    from leechbot.utility.variables import BOT, MSG, Queue
+
+    if BOT.State.shutting_down:
+        logger.debug("not draining queue: bot is shutting down")
+        return
+
+    item = Queue.next()
+    if not item:
+        return
+
+    links = item.get("links") or []
+    if not links:
+        logger.warning("dropped an empty queue item")
+        return
+
+    BOT.SOURCE = list(links)
+    BOT.Mode.mode = item.get("mode") or "leech"
+    BOT.Mode.type = item.get("type") or "normal"
+    BOT.Mode.gallery = False
+
+    summary = f"<b>📋 Queued task starting</b>\n\n<blockquote>{len(links)} link(s) • "
+    summary += f"{BOT.Mode.mode.capitalize()} as {BOT.Mode.type}</blockquote>"
+
+    try:
+        MSG.status_msg = await app.send_message(chat_id=OWNER, text=summary)
+    except Exception as exc:  # noqa: BLE001 — client may be stopping
+        logger.warning("could not announce queued task: %s", exc)
+        Queue.add(links, mode=BOT.Mode.mode, upload_type=BOT.Mode.type)
+        return
+
+    # Both flags, not just `started`: task_going is what /cancel and the
+    # status/console "running" indicators key off. Leaving it False would make
+    # a running queued task look idle and impossible to cancel.
+    BOT.State.started = True
+    BOT.State.task_going = True
+    logger.info("starting queued task (%d links)", len(links))
+    try:
+        import console_api
+        console_api.add_activity(f"📋 Queued task started — {len(links)} link(s)", "ok")
+    except Exception:
+        pass
+
+    asyncio.get_running_loop().create_task(taskScheduler())
 
 
 async def _release_after_failure(exc) -> None:

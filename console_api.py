@@ -373,7 +373,7 @@ def _queue() -> dict:
                 "index": i,
                 "links": len(links),
                 "first_link": first[:160],
-                "title": _guess_title(first),
+                "title": item.get("name") or _guess_title(first),
                 "mode": item.get("mode", "leech"),
                 "added_at": _as_epoch(item.get("added_at")),
             })

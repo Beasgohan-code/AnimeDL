@@ -73,10 +73,10 @@ MODULES = [
         {"cmd": "/zipaswd <pass>", "desc": "Set password for zip compression"},
         {"cmd": "/unzipaswd <pass>", "desc": "Set password for extraction"},
     ]},
-    {"id": "queue", "name": "Queue", "desc": "Manage the download queue and cancel tasks.", "cat": "Files", "cmds": [
-        {"cmd": "/queue", "desc": "View download queue and session stats"},
-        {"cmd": "/cancel", "desc": "Cancel the current running task"},
-        {"cmd": "/cancel_all", "desc": "Cancel task and clear the queue"},
+    {"id": "queue", "name": "Queue", "desc": "Queue links while a task runs, then cancel or clear them.", "cat": "Files", "cmds": [
+        {"cmd": "/queue", "desc": "See the running task, what is waiting, and session stats"},
+        {"cmd": "/cancel", "desc": "Cancel the running task, or clear the queue if idle"},
+        {"cmd": "/cancel_all", "desc": "Cancel task and clear the whole queue"},
     ]},
     # ── Files ──
     {"id": "autorename", "name": "Auto-Rename", "desc": "Set custom filename templates with placeholders.", "cat": "Files", "cmds": [

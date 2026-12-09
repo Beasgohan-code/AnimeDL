@@ -722,6 +722,186 @@ def test_user_card_resolves():
     check("success resolves the user card", len(card.edits) == 1)
 
 
+def test_queue_actually_runs():
+    """A queued link must eventually run — the queue used to be read-only.
+
+    DownloadQueue had readers (/queue, /status, the console) but no writer and
+    no drain anywhere in the codebase: `Queue.add` was never called and
+    `Queue.next` was never called. So the documented "queue multiple links and
+    process them sequentially" never happened — a link sent while the bot was
+    busy was silently dropped, and /queue could only ever render "📭 Queue is
+    empty". The busy path now enqueues and the task lifecycle drains.
+    """
+    print("\n-- download queue guard --")
+    import asyncio
+    import inspect
+    import re
+
+    import leechbot.utility  # noqa: F401  (import order: avoid the cycle)
+    import leechbot.utility.task_manager as tm
+    from leechbot.utility.variables import BOT, MSG, Queue
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def callers(name):
+        hits = []
+        for base, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs
+                       if d not in {"node_modules", "mangarepo", ".git",
+                                    "__pycache__", "tests"}]
+            for f in files:
+                if not f.endswith(".py"):
+                    continue
+                path = os.path.join(base, f)
+                try:
+                    src = open(path, encoding="utf-8", errors="replace").read()
+                except OSError:
+                    continue
+                if re.search(r"\bQueue\." + name + r"\s*\(", src):
+                    hits.append(os.path.relpath(path, root))
+        return hits
+
+    # the queue must have both a writer and a drain
+    check("something enqueues links", len(callers("add")) >= 1,
+          ", ".join(callers("add")) or "no Queue.add() caller")
+    check("something drains the queue", len(callers("next")) >= 1,
+          ", ".join(callers("next")) or "no Queue.next() caller")
+    check("drain is wired into the task lifecycle",
+          hasattr(tm, "_start_next_queued"))
+    body = inspect.getsource(tm.taskScheduler)
+    check("drain runs after success and failure",
+          body.count("_start_next_queued") >= 2
+          and "_schedule_next_queued" in body,
+          f"success/failure={body.count('_start_next_queued')}, "
+          f"cancel={'_schedule_next_queued' in body}")
+
+    # items carry a human label, so /queue never says "Unknown"
+    Queue.clear()
+    Queue.add(["https://cdn.example/ep-01.mkv", "https://cdn.example/ep-02.mkv"],
+              mode="mirror", upload_type="normal")
+    rendered = " ".join(Queue.list_items())
+    item = Queue.next()
+    check("queue item has a name", bool(item.get("name")), repr(item.get("name")))
+    check("queue item keeps its mode", item.get("mode") == "mirror")
+    check("list_items renders a real label", "ep-01.mkv" in rendered, rendered)
+
+    # end to end: a queued item runs with the mode snapshotted at queue time
+    Queue.clear()
+    Queue.add(["https://cdn.example/queued.zip"], mode="mirror", upload_type="zip")
+    seen = []
+
+    async def fake_body():
+        seen.append((list(BOT.SOURCE), BOT.Mode.mode, BOT.Mode.type))
+        BOT.State.started = False
+        BOT.State.task_going = False
+
+    class FakeMsg:
+        id = 1
+        chat = type("C", (), {"id": -100})()
+        async def delete(self):
+            return None
+        async def edit_text(self, *a, **k):
+            return None
+        async def reply_text(self, *a, **k):
+            return None
+
+    async def send_message(*a, **k):
+        return FakeMsg()
+
+    original_body = tm._taskScheduler_body
+    original_app = tm.app
+    tm._taskScheduler_body = fake_body
+    tm.app = type("A", (), {"send_message": send_message})
+    MSG.status_msg = FakeMsg()
+    BOT.State.shutting_down = False
+
+    async def run():
+        BOT.State.started = True
+        BOT.State.task_going = True
+        await tm.taskScheduler()
+        await asyncio.sleep(0.2)
+
+    try:
+        asyncio.new_event_loop().run_until_complete(run())
+    finally:
+        tm._taskScheduler_body = original_body
+        tm.app = original_app
+        Queue.clear()
+
+    # A drained task must be visible as running, and the caller that started
+    # the *previous* task must not free the bot underneath it. Proven with a
+    # real interleaving: the caller's `finally` runs while the drained body is
+    # still asleep.
+    Queue.clear()
+    Queue.add(["https://cdn.example/takeover.zip"])
+    sample = {}
+
+    async def race():
+        loop = asyncio.get_running_loop()
+        running = asyncio.Event()
+        calls = {"n": 0}
+
+        async def slow_body():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return                      # first task finishes -> drain runs
+            # sampled from inside the drained task: the previous caller's
+            # `finally` has already executed by now.
+            sample["started"] = BOT.State.started
+            sample["going"] = BOT.State.task_going
+            running.set()
+            await asyncio.sleep(0)
+
+        original_body2 = tm._taskScheduler_body
+        tm._taskScheduler_body = slow_body
+        tm.app = type("A", (), {"send_message": send_message})
+
+        async def caller():
+            BOT.State.task_going = True
+            BOT.State.started = False
+            BOT.TASK = loop.create_task(tm.taskScheduler())
+            try:
+                await BOT.TASK
+            finally:
+                if not BOT.State.started:   # the guard being tested
+                    BOT.State.task_going = False
+
+        try:
+            await caller()
+            await asyncio.wait_for(running.wait(), timeout=2)
+        finally:
+            tm._taskScheduler_body = original_body2
+
+    try:
+        asyncio.new_event_loop().run_until_complete(race())
+    finally:
+        Queue.clear()
+
+    check("drained task is visible as running",
+          sample.get("started") is True, f"started={sample.get('started')}")
+    check("drained task stays cancellable (task_going)",
+          sample.get("going") is True,
+          f"task_going={sample.get('going')} — /cancel would refuse")
+
+    for rel in ("leechbot/callbacks/upload.py", "leechbot/handlers.py"):
+        src = open(os.path.join(root, rel), encoding="utf-8").read()
+        guarded = "if not BOT.State.started:" in src
+        check(f"{rel} keeps a running queued task busy", guarded,
+              "unconditional task_going = False would mark it idle")
+    rss = open(os.path.join(root, "leechbot/utility/rss_manager.py"),
+               encoding="utf-8").read()
+    check("rss completion does not clobber the queue",
+          "Queue.current" in rss or "BOT.State.started" in rss)
+
+    drained = [s_ for s_ in seen
+               if s_[0] == ["https://cdn.example/queued.zip"]]
+    check("queued link actually ran", bool(drained), f"seen={seen}")
+    check("queued link kept its mode",
+          bool(drained) and drained[0][1] == "mirror",
+          f"{drained}")
+    check("queue is empty after the drain", Queue.pending == 0)
+
+
 def test_plugins_import():
     print("\n-- plugin import guard --")
     try:
@@ -782,6 +962,7 @@ def main():
     test_upload_failures_surface()
     test_task_crash_releases_bot()
     test_user_card_resolves()
+    test_queue_actually_runs()
     test_plugins_import()
     test_db_indexes()
     print()

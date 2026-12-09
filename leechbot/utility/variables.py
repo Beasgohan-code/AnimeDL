@@ -97,12 +97,22 @@ class DownloadQueue:
         self._queue: deque = deque()
         self._current = None
 
-    def add(self, links: list, mode: str = "leech", upload_type: str = "normal"):
-        """Add a batch of links to the queue."""
+    def add(self, links: list, mode: str = "leech", upload_type: str = "normal",
+            name: str = ""):
+        """Add a batch of links to the queue.
+
+        ``name`` is the human label the UI shows for the item; it is derived
+        from the first link when the caller does not supply one so /queue never
+        renders "Unknown".
+        """
+        links = list(links or [])
+        if not name and links:
+            name = links[0].rstrip("/").rsplit("/", 1)[-1][:60] or links[0][:60]
         self._queue.append({
             "links": links,
             "mode": mode,
             "type": upload_type,
+            "name": name,
             "added_at": datetime.now(),
         })
 
@@ -138,9 +148,14 @@ class DownloadQueue:
         """Return a list summary of queued items."""
         items = []
         for i, item in enumerate(self._queue, 1):
-            link_count = len(item["links"])
-            first_link = item["links"][0][:60] if item["links"] else "N/A"
-            items.append(f"  {i}. `{first_link}{'...' if len(item['links'][0]) > 60 else ''}` ({link_count} link{'s' if link_count > 1 else ''})")
+            links = item.get("links") or []
+            link_count = len(links)
+            name = item.get("name") or (links[0][:60] if links else "N/A")
+            kind = item.get("mode", "leech")
+            items.append(
+                f"  {i}. <code>{name}</code> "
+                f"({link_count} link{'s' if link_count != 1 else ''}, {kind})"
+            )
         return items
 
 

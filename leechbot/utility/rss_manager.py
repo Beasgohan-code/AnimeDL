@@ -212,6 +212,15 @@ async def _start_task(url: str, command: str):
 
 def _on_task_done(task):
     """Process next queued RSS item when a task finishes."""
+    # The leech queue drain may already have started the next task from inside
+    # taskScheduler(); do not mark the bot idle in that case.
+    try:
+        from leechbot.utility.variables import Queue
+        if Queue.current and BOT.State.started:
+            logger.debug("queue already took over; leaving task_going alone")
+            return
+    except Exception:
+        pass
     BOT.State.task_going = False
     logger.info("RSS task finished; checking pending queue")
     if _PENDING:
