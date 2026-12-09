@@ -954,6 +954,103 @@ def test_queue_actually_runs():
 
 
 
+def test_state_model_is_complete():
+    """Every BOT.Setting/Options/Mode/State attribute must be declared.
+
+    `BOT.Setting.ytdl_format` did not exist: the quality picker created it on
+    the fly, which looked fine, while the downloader read `BOT.Options` and
+    every download silently used "best". `BOT.State.started_at` was assigned by
+    the task lifecycle and never declared or read, so nothing could show it.
+    An undeclared attribute is invisible to the whole model of the bot.
+    """
+    print("\n-- state model guard --")
+    import pathlib
+
+    import leechbot.utility  # noqa: F401  (import order: avoid the cycle)
+    from leechbot.utility.variables import BOT
+
+    root = pathlib.Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    sources = []
+    for path in (root / "leechbot").rglob("*.py"):
+        if "__pycache__" in str(path):
+            continue
+        sources.append(path.read_text(encoding="utf-8", errors="replace"))
+
+    for cls in ("Setting", "Options", "Mode", "State"):
+        declared = {n for n in dir(getattr(BOT, cls)) if not n.startswith("_")}
+        used = set()
+        for src in sources:
+            used |= set(re.findall(r"BOT\." + cls + r"\.([a-z_0-9]+)", src))
+        undeclared = sorted(used - declared)
+        check(f"BOT.{cls} has no undeclared attributes", not undeclared,
+              ", ".join(undeclared))
+
+    # the quality preference must be a real, persistent setting
+    check("quality preference is declared on Setting",
+          "ytdl_format" in dir(BOT.Setting))
+    check("task start time is declared on State",
+          "started_at" in dir(BOT.State))
+
+
+def test_quality_choice_is_used():
+    """The quality the user picks must be the quality that downloads.
+
+    The settings menu writes `BOT.Setting.ytdl_format`, but `get_format_string()`
+    resolved its default from `BOT.Options.ytdl_format` — a field nothing ever
+    assigned. Every yt-dlp download therefore used "best" regardless of what the
+    user tapped, and the picker showed an unreadable raw format string instead
+    of the active choice.
+    """
+    print("\n-- yt-dlp quality guard --")
+    import importlib
+
+    import leechbot.utility  # noqa: F401  (import order: avoid the cycle)
+    from leechbot.utility.variables import BOT
+
+    ytdl = importlib.import_module("leechbot.downloader.ytdl")
+    helper = importlib.import_module("leechbot.utility.helper")
+
+    saved = (BOT.Options.ytdl_format, BOT.Setting.ytdl_format)
+    try:
+        BOT.Options.ytdl_format = ""
+        for preset, expected in (
+            ("480p", "bestvideo[height<=480]+bestaudio/best[height<=480]"),
+            ("720p", "bestvideo[height<=720]+bestaudio/best[height<=720]"),
+            ("audio", "bestaudio/best"),
+            ("best", "bestvideo+bestaudio/best"),
+            ("worst", "worstvideo+worstaudio/worst"),
+        ):
+            BOT.Setting.ytdl_format = preset
+            got = ytdl.get_format_string()
+            check(f"preset {preset} is used", got == expected, f"{got!r}")
+
+        # a raw format string passes straight through
+        BOT.Setting.ytdl_format = "bestvideo[height<=1080]"
+        check("raw format string passes through",
+              ytdl.get_format_string() == "bestvideo[height<=1080]")
+
+        # an explicit per-task override still wins
+        BOT.Options.ytdl_format = "360p"
+        check("per-task override wins",
+              ytdl.get_format_string() ==
+              "bestvideo[height<=360]+bestaudio/best[height<=360]")
+        BOT.Options.ytdl_format = ""
+
+        # the picker must show a human label, not the raw expression
+        BOT.Setting.ytdl_format = "bestvideo[height<=1080]+bestaudio/best[height<=1080]"
+        panel = helper.format_panel_html()
+        check("picker shows a friendly label", "1080p" in panel)
+        check("panel stays within Telegram's limit", len(panel) <= 4096, len(panel))
+
+        # the two pickers must offer the same presets
+        import inspect as _inspect
+        src = _inspect.getsource(helper.format_panel_html)
+        for preset in ("bestvideo+bestaudio/best", "bestaudio/best"):
+            check(f"picker offers {preset}", preset in src)
+    finally:
+        BOT.Options.ytdl_format, BOT.Setting.ytdl_format = saved
+
+
 def test_help_menu_matches_reality():
     """The help menu must not advertise commands that do not exist.
 
@@ -1241,6 +1338,8 @@ def main():
     test_prompts_are_escapable()
     test_settings_persistence_is_honest()
     test_help_menu_matches_reality()
+    test_quality_choice_is_used()
+    test_state_model_is_complete()
     test_plugins_import()
     test_db_indexes()
     print()

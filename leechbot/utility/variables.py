@@ -50,6 +50,12 @@ class BOT:
         auto_screenshot: bool = False
         screenshot_count: int = 5
         screenshot_watermark: str = ""
+        # yt-dlp quality. This lives here because it is a *preference* that
+        # survives across tasks: the picker writes it, and it used to land on
+        # this class purely by accident (no attribute existed), while the
+        # downloader read BOT.Options — which nothing ever assigned — so every
+        # download silently used "best" whatever the user chose.
+        ytdl_format: str = "bestvideo+bestaudio/best"
 
     class Options:
         """Runtime options for the current task (reset each task)."""
@@ -82,6 +88,10 @@ class BOT:
         setting_autodelete_delay: bool = False
         set_ss_watermark: bool = False
         shutting_down: bool = False  # Set True when SIGINT/SIGTERM received — blocks new long tasks
+        # Wall-clock start of the running task. Only ever assigned by the task
+        # lifecycle, but it belongs here so the model of what the bot tracks is
+        # complete — an undeclared attribute is invisible to every reader.
+        started_at = None
 
 
 # =============================================================================

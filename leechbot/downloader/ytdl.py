@@ -58,9 +58,23 @@ FORMAT_PRESETS = {
 
 
 def get_format_string(preset: str = None) -> str:
-    """Resolve a format preset name to a yt-dlp format string."""
+    """Resolve a format preset name to a yt-dlp format string.
+
+    When no preset is passed, the user's choice must win. The settings menu
+    writes `BOT.Setting.ytdl_format`, while this function used to read
+    `BOT.Options.ytdl_format` — a field nothing ever assigned. Every download
+    therefore used the default `bestvideo+bestaudio/best` no matter which
+    quality the user tapped. Options is still honoured first when it has been
+    set explicitly (it is the per-task override), then Setting.
+    """
     if preset is None:
-        preset = BOT.Options.ytdl_format
+        preset = (
+            getattr(BOT.Options, "ytdl_format", "")
+            or getattr(BOT.Setting, "ytdl_format", "")
+            or "bestvideo+bestaudio/best"
+        )
+    if not preset:
+        preset = "bestvideo+bestaudio/best"
 
     # If it's a known preset name, use it; otherwise treat as raw format string
     return FORMAT_PRESETS.get(preset.lower(), preset)

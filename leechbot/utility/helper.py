@@ -825,6 +825,29 @@ def status_keyboard():
     ])
 
 
+# Friendly names for the presets, so the picker does not say
+# "bestvideo[height<=1080]+bestaudio/best[height<=1080]" at the user.
+_FORMAT_LABELS = [
+    ("bestvideo+bestaudio/best", "🎬 Best quality"),
+    ("best[height<=1080]", "📺 1080p"),
+    ("best[height<=720]", "📺 720p"),
+    ("best[height<=480]", "📱 480p"),
+    ("best[height<=360]", "📱 360p"),
+    ("bestaudio", "🎵 Audio only"),
+]
+
+
+def _format_label(fmt: str) -> str:
+    """Translate a yt-dlp format string into something readable."""
+    text = (fmt or "").strip() or "bestvideo+bestaudio/best"
+    if text.lower() in ("worstvideo+worstaudio/worst", "worst"):
+        return "🗑️ Smallest file"
+    for needle, label in _FORMAT_LABELS:
+        if needle in text:
+            return f"{label} — <code>{text}</code>"
+    return f"⚙️ Custom — <code>{text}</code>"
+
+
 def format_panel_html() -> str:
     """YT-DLP quality picker as a rich panel (buttons embedded in markup)."""
     current = getattr(BOT.Setting, "ytdl_format", "bestvideo+bestaudio/best")
@@ -850,7 +873,7 @@ def format_panel_html() -> str:
         ],
     ]
     body = (
-        uikit.kv([("📌 Current", uikit.code(current))])
+        uikit.kv([("📌 Current", uikit.code(_format_label(current)))])
         + uikit.note("Quality used for yt-dlp anime downloads. Lower = faster & smaller.")
         + uikit.buttons(*rows)
     )

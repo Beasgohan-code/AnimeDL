@@ -71,6 +71,11 @@ async def taskScheduler():
     with "I'm Already Working", including after a restart of the process that
     kept the stale status message.
     """
+    from leechbot.utility.variables import BOT as _BOT
+
+    if _BOT.State.started_at is None:
+        _BOT.State.started_at = asyncio.get_running_loop().time()
+
     try:
         await _taskScheduler_body()
     except asyncio.CancelledError:
@@ -164,6 +169,7 @@ async def _start_next_queued() -> None:
     # a running queued task look idle and impossible to cancel.
     BOT.State.started = True
     BOT.State.task_going = True
+    BOT.State.started_at = asyncio.get_running_loop().time()
     logger.info("starting queued task (%d links)", len(links))
     try:
         import console_api
