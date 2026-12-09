@@ -181,7 +181,7 @@ def _start_keyboard():
             InlineKeyboardButton("ℹ️ About", callback_data="about"),
         ],
         [InlineKeyboardButton("⚙️ Bot Settings", callback_data="settings_menu")],
-        [InlineKeyboardButton("📂 GitHub", url="https://github.com/Beasgohan-code/AnimeDL")]
+        [InlineKeyboardButton("📂 GitHub", url=config.BOT_REPO)] if config.BOT_REPO else []
         + ([InlineKeyboardButton("💬 Updates", url=config.channel_url())]
            if config.channel_url() else []),
         *([[InlineKeyboardButton("💬 Support", url=config.support_url())]]
@@ -249,7 +249,7 @@ async def help_command(client, message):
         try:
             await message.reply_photo(
                 photo=photo,
-                caption=HELP_TEXT,
+                caption=uikit.clamp_html(HELP_TEXT, uikit.CAPTION_LIMIT),
                 reply_markup=_help_keyboard(),
             )
         except Exception:

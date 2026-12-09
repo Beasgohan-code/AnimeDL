@@ -44,7 +44,10 @@ async def _handle_sys_refresh(client, callback_query):
     try:
         if callback_query.message.photo:
             await callback_query.message.edit_caption(
-                caption=new_text,
+                # A caption is capped at 1024 chars; appending the system block
+                # to an existing caption used to exceed it and Telegram then
+                # rejected the edit, so the button silently "did nothing".
+                caption=uikit.clamp_html(new_text, uikit.CAPTION_LIMIT),
                 reply_markup=status_keyboard(),
             )
         else:
@@ -66,7 +69,10 @@ async def _handle_sys_stats(client, callback_query):
         if callback_query.message.photo:
             # captions can't carry rich markup — use the classic block
             await callback_query.message.edit_caption(
-                caption=_strip_sysinfo(original_text) + sysINFO(),
+                caption=uikit.clamp_html(
+                    _strip_sysinfo(original_text) + sysINFO(),
+                    uikit.CAPTION_LIMIT,
+                ),
                 reply_markup=status_keyboard(),
             )
         else:

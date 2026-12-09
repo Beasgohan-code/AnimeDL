@@ -85,20 +85,32 @@ def clamp_html(html_text: str, limit: int = TEXT_LIMIT) -> str:
     if not html_text or len(html_text) <= limit:
         return html_text
 
-    cut = html_text[:limit]
+    suffix = "\n<i>… truncated — see the log for full detail</i>"
+    # Reserve room for the closing tags and the suffix *before* cutting. The
+    # old version cut at `limit` and then appended closers + suffix on top,
+    # which pushed the result past the limit it was asked to respect — and
+    # Telegram rejects an over-long card outright, so the "safe" path failed.
+    budget = max(1, limit - len(suffix) - 64)
+    cut = html_text[:budget]
+
     # prefer a line boundary in the last ~200 chars
-    nl = cut.rfind("\n", limit - 200)
+    nl = cut.rfind("\n", max(0, budget - 200))
     if nl > 0:
         cut = cut[:nl]
 
-    # balance the tags we cut through
-    for tag in ("pre", "code", "blockquote", "b", "i", "tg-collapsible"):
-        opens = cut.count(f"<{tag}") 
+    # balance the tags we cut through (never reopen, only close)
+    closers = ""
+    for tag in ("pre", "code", "blockquote", "b", "i", "s", "u", "a",
+                "tg-collapsible"):
+        opens = cut.count(f"<{tag}")
         closes = cut.count(f"</{tag}>")
         if opens > closes:
-            cut += f"</{tag}>" * (opens - closes)
+            closers += f"</{tag}>" * (opens - closes)
 
-    return cut + "\n<i>… truncated — see the log for full detail</i>"
+    result = cut + closers + suffix
+    # Absolute guarantee, even for pathological tag soup: the caller relies on
+    # this to avoid a rejected send.
+    return result[:limit] if len(result) > limit else result
 
 
 def code(value) -> str:
@@ -210,18 +222,25 @@ def error_panel(context: str, err, hint: str = "") -> str:
 # text that contains rich-only tags)
 # ---------------------------------------------------------------------------
 async def send(client, chat_id, html_text: str, **kwargs):
-    limit = CAPTION_LIMIT if kwargs.get("caption") or kwargs.get("photo") \
-        or kwargs.get("document") else TEXT_LIMIT
+    limit = _limit_for(kwargs)
     return await richgram.rich_send(client, chat_id, clamp_html(html_text, limit), **kwargs)
 
 
+def _limit_for(kwargs) -> int:
+    """Telegram allows 4096 chars of text but only 1024 in a caption."""
+    return CAPTION_LIMIT if (kwargs.get("caption") or kwargs.get("photo")
+                             or kwargs.get("document")) else TEXT_LIMIT
+
+
 async def reply(message, html_text: str, client=None, quote: bool = True, **kwargs):
-    return await richgram.rich_reply(message, clamp_html(html_text), client=client,
-                                     quote=quote, **kwargs)
+    return await richgram.rich_reply(
+        message, clamp_html(html_text, _limit_for(kwargs)),
+        client=client, quote=quote, **kwargs)
 
 
 async def edit(target, html_text: str, client=None, **kwargs):
-    return await richgram.rich_edit(target, clamp_html(html_text), client=client, **kwargs)
+    return await richgram.rich_edit(
+        target, clamp_html(html_text, _limit_for(kwargs)), client=client, **kwargs)
 
 
 async def edit_where(client, chat_id, message_id, html_text: str, **kwargs):

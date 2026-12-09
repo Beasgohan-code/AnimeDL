@@ -954,6 +954,70 @@ def test_queue_actually_runs():
 
 
 
+def test_cards_respect_telegram_limits():
+    """Rendered cards must never exceed Telegram's limits.
+
+    `clamp_html()` cut at `limit` and *then* appended closing tags plus the
+    "truncated" marker, so the result was consistently ~70 chars over the limit
+    it was asked to respect — and Telegram rejects an over-long card outright,
+    meaning the "safe" path failed. Captions are capped at 1024 (text at 4096)
+    and `reply()`/`edit()` ignored that entirely, so re-captioning a photo in
+    the system panel could silently do nothing.
+    """
+    print("\n-- telegram limit guard --")
+    import importlib
+
+    import leechbot.utility  # noqa: F401  (import order: avoid the cycle)
+    uikit = importlib.import_module("uikit")
+
+    payloads = {
+        "plain": "x" * 5000,
+        "pre": "<pre>" + ("line\n" * 2000) + "</pre>",
+        "nested": "<b><i><code>" + ("y" * 5000) + "</code></i></b>",
+        "blockquote": "<blockquote>" + ("z\n" * 3000) + "</blockquote>",
+        "tag soup": "<b><i>" * 3000,
+        "many small": ("<b>a</b><i>b</i>" * 900),
+    }
+    for name, payload in payloads.items():
+        text_out = uikit.clamp_html(payload)
+        cap_out = uikit.clamp_html(payload, uikit.CAPTION_LIMIT)
+        check(f"{name} fits the text limit",
+              len(text_out) <= uikit.TEXT_LIMIT, len(text_out))
+        check(f"{name} fits the caption limit",
+              len(cap_out) <= uikit.CAPTION_LIMIT, len(cap_out))
+
+    # truncation must still be readable and keep markup balanced
+    out = uikit.clamp_html("<pre>" + ("line\n" * 2000) + "</pre>")
+    check("truncation is announced", "truncated" in out)
+    check("closing tags are re-balanced", out.count("<pre>") == out.count("</pre>"))
+    out2 = uikit.clamp_html("<b><i><code>" + ("y" * 5000) + "</code></i></b>")
+    for tag in ("b", "i", "code"):
+        check(f"{tag} stays balanced",
+              out2.count(f"<{tag}>") == out2.count(f"</{tag}>"))
+
+    # short text is returned untouched
+    short = "<b>hello</b>"
+    check("short text is untouched", uikit.clamp_html(short) == short)
+
+    # reply()/edit()/send() must pick the caption limit from their kwargs
+    import inspect as _inspect
+    for fn in (uikit.send, uikit.reply, uikit.edit):
+        src = _inspect.getsource(fn)
+        check(f"{fn.__name__} honours caption limits",
+              "_limit_for" in src or "CAPTION_LIMIT" in src)
+
+    check("caption limit helper exists", callable(getattr(uikit, "_limit_for", None)))
+    check("caption limit is Telegram's 1024",
+          uikit._limit_for({"caption": "x"}) == 1024)
+    check("text limit is 4096-ish and below it", uikit._limit_for({}) <= 4096)
+
+    # the system panel clamps the captions it edits
+    sys_src = _inspect.getsource(
+        importlib.import_module("leechbot.callbacks.system"))
+    check("system panel clamps photo captions",
+          sys_src.count("CAPTION_LIMIT") >= 2, sys_src.count("CAPTION_LIMIT"))
+
+
 def test_state_model_is_complete():
     """Every BOT.Setting/Options/Mode/State attribute must be declared.
 
@@ -1340,6 +1404,7 @@ def main():
     test_help_menu_matches_reality()
     test_quality_choice_is_used()
     test_state_model_is_complete()
+    test_cards_respect_telegram_limits()
     test_plugins_import()
     test_db_indexes()
     print()
