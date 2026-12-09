@@ -171,20 +171,85 @@ query ($id: Int, $search: String, $seasonYear: Int) {
 """
 
 def normalize_genres(genres: list) -> list:
+    """Decorate genres with an emoji, without losing or duplicating any.
+
+    Two bugs lived here:
+      * "Shounen" normalises to "Action", so a show tagged both produced
+        "👊 Action" twice — and the caption printed the duplicate.
+      * Any genre missing from GENRES_EMOJI (Gourmet, Adult Cast, ...) was
+        silently dropped, so the posted caption listed fewer genres than
+        AniList actually returned.
+    Order is preserved and the result is de-duplicated by display name.
+    """
     normalized = []
+    seen = set()
     for genre in genres or []:
-        genre_key = GENRE_NORMALIZATION.get(genre, genre)
-        if genre_key in GENRES_EMOJI:
-            emoji = GENRES_EMOJI[genre_key]
-            normalized.append(f"{emoji} {genre_key}")
+        raw = str(genre or "").strip()
+        if not raw:
+            continue
+        genre_key = GENRE_NORMALIZATION.get(raw, raw)
+        emoji = GENRES_EMOJI.get(genre_key)
+        label = f"{emoji} {genre_key}" if emoji else genre_key
+        key = label.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        normalized.append(label)
     return normalized
 
+
+def normalize_status(status) -> str:
+    """Turn AniList's SCREAMING_SNAKE enum into something a reader understands.
+
+    The channel post printed "RELEASING"/"FINISHED" because the normalizer that
+    title-cases this was unreachable — `get_anidata()` returns AniList's raw
+    Media object, but the normalizer expected a wrapped response, so the
+    normalisation never ran.
+    """
+    text = str(status or "").strip()
+    if not text:
+        return "Unknown"
+    pretty = text.replace("_", " ").title()
+    return _STATUS_LABELS.get(pretty.upper().replace(" ", "_"), pretty)
+
+
+_STATUS_LABELS = {
+    "RELEASING": "Airing",
+    "FINISHED": "Completed",
+    "NOT_YET_RELEASED": "Upcoming",
+    "CANCELLED": "Cancelled",
+    "HIATUS": "On hiatus",
+}
+
+
+def normalize_media(media: dict) -> dict:
+    """Normalise a raw AniList Media object, keeping every original key.
+
+    Called on the object `get_anidata()` actually returns. Previously the
+    normaliser was only reachable through `_parse_anilist_data()`, which expects
+    a {'data': {'Media': ...}} wrapper nothing produced, so channel posts showed
+    raw enums and emoji-free genres.
+    """
+    media = dict(media or {})
+    if not media:
+        return {}
+    media["status"] = normalize_status(media.get("status"))
+    media["genres"] = normalize_genres(media.get("genres", []))
+    return media
+
 class AniLister:
+    #: how many times a 429/5xx response is retried before giving up
+    MAX_RETRIES = 3
+
     def __init__(self, anime_name: str, year: int) -> None:
         self.__api = "https://graphql.anilist.co"
         self.__ani_name = anime_name
         self.__ani_year = year
         self.__vars = {'search': self.__ani_name, 'seasonYear': self.__ani_year}
+        # Retry budget. This used to recurse on itself forever: a persistent
+        # 429 (or a 5xx outage) meant an unbounded chain of sleeps, each one
+        # holding the caller — which is the download queue task — indefinitely.
+        self.__retries = 0
 
     def __update_vars(self, year: bool = True) -> None:
         if year:
@@ -228,13 +293,34 @@ class AniLister:
                 res_code, resp_json, res_heads = await self.post_data()
         if res_code == 200:
             data = resp_json.get('data', {}).get('Media', {}) or {}
+            # Normalise here — this is the only place callers get their data
+            # from, and the emoji/status normaliser used to sit behind a
+            # wrapper shape nothing ever produced.
+            data = normalize_media(data)
             ani_cache[cache_key] = data
             return data
         elif res_code == 429:
-            retry_after = int(res_heads.get('Retry-After', 10))
-            await asleep(retry_after * 1.5)
+            if self.__retries >= self.MAX_RETRIES:
+                await rep.report(
+                    f"AniList rate limit persisted after {self.MAX_RETRIES} retries "
+                    f"for {self.__ani_name!r} — continuing without metadata",
+                    "warning")
+                return {}
+            self.__retries += 1
+            try:
+                retry_after = int(float(res_heads.get('Retry-After', 10)))
+            except (TypeError, ValueError):
+                retry_after = 10
+            await asleep(min(max(retry_after, 1), 60) * 1.5)
             return await self.get_anidata()
         elif res_code in [500, 501, 502]:
+            if self.__retries >= self.MAX_RETRIES:
+                await rep.report(
+                    f"AniList server error persisted after {self.MAX_RETRIES} "
+                    f"retries for {self.__ani_name!r} — continuing without metadata",
+                    "warning")
+                return {}
+            self.__retries += 1
             await asleep(5)
             return await self.get_anidata()
         await rep.report(f"AniList API Error: {res_code}", "error", log=False)

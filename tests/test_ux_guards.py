@@ -954,6 +954,88 @@ def test_queue_actually_runs():
 
 
 
+def test_anilist_metadata_is_normalised():
+    """Channel posts must not show raw AniList enums or duplicated genres.
+
+    `get_anidata()` returns AniList's raw Media object, but the normaliser
+    (`status` title-casing, genre emoji, de-duplication) lived in
+    `_parse_anilist_data()`, which expects a {'data': {'Media': ...}} wrapper
+    nothing produced. So every channel post read "RELEASING", listed
+    "Shounen" alongside "Action", and dropped any genre missing from the emoji
+    table. The airing"episodes" field is null on AniList and was printed as the
+    string "None".
+    """
+    print("\n-- anilist metadata guard --")
+    import asyncio
+    import importlib
+    import inspect
+
+    anilist = importlib.import_module("cantarella.core.anilist")
+
+    raw = {
+        "id": 21,
+        "title": {"romaji": "ONE PIECE", "english": "One Piece"},
+        "status": "RELEASING",
+        "episodes": None,
+        "genres": ["Action", "Adventure", "Shounen", "Gourmet", "Action", ""],
+    }
+    media = anilist.normalize_media(raw)
+    check("status is humanised", media["status"] == "Airing", media["status"])
+    check("genres get an emoji", any(g.startswith("👊") for g in media["genres"]),
+          str(media["genres"]))
+    check("genre without emoji is kept",
+          any("Gourmet" in g for g in media["genres"]), str(media["genres"]))
+    check("duplicate genre is removed",
+          len([g for g in media["genres"] if "Action" in g]) == 1,
+          str(media["genres"]))
+    check("blank genre is skipped", all(g.strip() for g in media["genres"]))
+    check("every original key survives",
+          {"id", "title", "episodes"} <= set(media))
+    check("title object is untouched", media["title"]["english"] == "One Piece")
+
+    for enum, label in (("FINISHED", "Completed"), ("NOT_YET_RELEASED", "Upcoming"),
+                        ("CANCELLED", "Cancelled"), ("HIATUS", "On hiatus")):
+        check(f"{enum} reads as {label}", anilist.normalize_status(enum) == label,
+              anilist.normalize_status(enum))
+    check("empty status is safe", anilist.normalize_status(None) == "Unknown")
+    check("empty media is safe", anilist.normalize_media({}) == {})
+    check("None genres are safe", anilist.normalize_genres(None) == [])
+
+    # the normaliser must actually run on the data callers receive
+    src = inspect.getsource(anilist.AniLister.get_anidata)
+    check("get_anidata normalises before returning", "normalize_media" in src)
+
+    # the retry loop is bounded — it used to recurse forever on a persistent 429
+    check("retry budget is declared", getattr(anilist.AniLister, "MAX_RETRIES", 0) >= 1)
+    check("429 path is bounded", "MAX_RETRIES" in src)
+
+    async def bounded_retry():
+        calls = []
+
+        async def fake_post(self):
+            calls.append(1)
+            return 429, {}, {"Retry-After": "0"}
+
+        original_post, original_sleep = anilist.AniLister.post_data, anilist.asleep
+        anilist.AniLister.post_data = fake_post
+        anilist.asleep = lambda _s: asyncio.sleep(0)
+        try:
+            data = await anilist.AniLister("Bounded", 2024).get_anidata()
+        finally:
+            anilist.AniLister.post_data = original_post
+            anilist.asleep = original_sleep
+        return calls, data
+
+    calls, data = asyncio.new_event_loop().run_until_complete(bounded_retry())
+    check("a permanent 429 gives up instead of hanging",
+          len(calls) <= anilist.AniLister.MAX_RETRIES + 1, f"{len(calls)} calls")
+    check("giving up returns empty metadata, not a crash", data == {})
+
+    # the caption must not print "None" for a null episode count
+    pages_src = inspect.getsource(importlib.import_module("cantarella.telegram.pages"))
+    check("caption handles a null episode count", "Ongoing" in pages_src)
+
+
 def test_cards_respect_telegram_limits():
     """Rendered cards must never exceed Telegram's limits.
 
@@ -1405,6 +1487,7 @@ def main():
     test_quality_choice_is_used()
     test_state_model_is_complete()
     test_cards_respect_telegram_limits()
+    test_anilist_metadata_is_normalised()
     test_plugins_import()
     test_db_indexes()
     print()

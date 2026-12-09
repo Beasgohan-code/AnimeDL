@@ -572,8 +572,11 @@ async def handle_anime_info(client: Client, message):
 
     title = (adata.get("title") or {}).get("romaji") or (adata.get("title") or {}).get("english") or name
     score = adata.get("averageScore")
-    episodes = adata.get("episodes") or "?"
-    status = str(adata.get("status") or "").replace("_", " ").title()
+    episodes = adata.get("episodes") or "Ongoing"
+    # adata arrives normalised ("Airing"), so this must not re-title it — and
+    # the episode field is null for airing shows, which used to print as "None".
+    from cantarella.core.anilist import normalize_status
+    status = normalize_status(adata.get("status"))
     import re as _re
     description = _re.sub(r"<[^>]+>", "", adata.get("description") or "").strip()
     if len(description) > 400:

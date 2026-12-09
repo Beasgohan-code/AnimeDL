@@ -51,9 +51,15 @@ async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages
     # Threshold increased to 0.5 for stricter matching
     if similarity < 0.5:
         title = sample_title
-    status = data.get('status', 'Unknown')
-    t_eps = data.get('episodes', 'Unknown')
-    genres = ", ".join(data.get('genres', [])) or "Unknown"
+    # get_anidata() now normalises, but be defensive: a cached/older payload may
+    # still carry the raw enum, and `.get('episodes', default)` returns None (not
+    # the default) when AniList has null — which for an airing show it always
+    # does, so the caption used to read "None".
+    from cantarella.core.anilist import normalize_media, normalize_status
+    data = normalize_media(data) if data else {}
+    status = normalize_status(data.get('status'))
+    t_eps = data.get('episodes') or "Ongoing"
+    genres = ", ".join(data.get('genres') or []) or "Unknown"
 
     # Try to get season and ep_no from the first message
     anime_season = season_override
