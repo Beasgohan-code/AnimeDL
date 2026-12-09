@@ -901,6 +901,58 @@ def test_queue_actually_runs():
           f"{drained}")
     check("queue is empty after the drain", Queue.pending == 0)
 
+    # Queue.current was set by next() and never cleared, so after a task ended
+    # /queue still claimed an active task and the console's queue card showed
+    # "1 running now" for a queue that had already drained. Run one queued task
+    # to completion and inspect the queue WITHOUT clearing it in this test.
+    Queue.clear()
+    Queue.add(["https://cdn.example/idle-check.zip"])
+    original_body3 = tm._taskScheduler_body
+
+    async def quiet_body():
+        return None
+
+    tm._taskScheduler_body = quiet_body
+    tm.app = type("A", (), {"send_message": send_message})
+
+    async def run_to_idle():
+        BOT.State.task_going = True
+        BOT.State.started = False
+        await tm.taskScheduler()
+        for _ in range(20):            # let the chained drain settle
+            await asyncio.sleep(0.02)
+
+    try:
+        asyncio.new_event_loop().run_until_complete(run_to_idle())
+    finally:
+        tm._taskScheduler_body = original_body3
+
+    check("drained item is no longer current", Queue.current is None,
+          repr(Queue.current))
+    check("queue reports idle after finishing",
+          Queue.pending == 0 and Queue.current is None,
+          f"pending={Queue.pending} current={Queue.current}")
+    Queue.clear()
+    check("queue exposes finish_current", callable(getattr(Queue, "finish_current", None)))
+    check("queue exposes requeue", callable(getattr(Queue, "requeue", None)))
+
+    # requeue puts an item back at the HEAD, not the tail
+    Queue.clear()
+    Queue.add(["https://cdn.example/first.zip"])
+    Queue.add(["https://cdn.example/second.zip"])
+    head = Queue.next()
+    Queue.requeue(head)
+    check("requeue restores the item to the front",
+          (Queue.list_items() or [""])[0].find("first.zip") >= 0,
+          str(Queue.list_items()))
+
+    # the task lifecycle clears `current` however the task ended
+    src_tm = inspect.getsource(tm.taskScheduler)
+    check("lifecycle clears current on every exit",
+          "_mark_queue_item_done" in src_tm and "finally" in src_tm)
+    Queue.clear()
+
+
 
 def test_plugins_import():
     print("\n-- plugin import guard --")

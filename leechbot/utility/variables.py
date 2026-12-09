@@ -124,6 +124,11 @@ class DownloadQueue:
         self._current = None
         return None
 
+    def requeue(self, item: dict):
+        """Put an item back at the head (used when a task could not start)."""
+        if item:
+            self._queue.appendleft(item)
+
     def peek(self):
         """Look at the next item without removing it."""
         return self._queue[0] if self._queue else None
@@ -135,6 +140,16 @@ class DownloadQueue:
     @property
     def current(self):
         return self._current
+
+    def finish_current(self):
+        """Mark the in-flight item as done.
+
+        `next()` sets `_current` but nothing ever cleared it, so the UI kept
+        reporting "1 running now" — /queue said an active task existed and the
+        console's queue card showed `current: true` — for a task that had
+        finished. The queue itself is untouched.
+        """
+        self._current = None
 
     def clear(self):
         self._queue.clear()

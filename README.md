@@ -190,6 +190,8 @@ Bad input and upstream breakage are handled deliberately, not by hope:
 | A link sent while the bot is busy | It is **queued** and starts by itself the moment the current task ends, keeping the mode that was active when it was sent. Previously it was silently dropped and answered with "I'm Already Working". |
 | `/cancel` with nothing running | If links are waiting, it clears the queue and says how many it dropped, instead of "No Active Task To Cancel". |
 | A queued task's predecessor finishes | The bot stays marked **busy** until the queued task really ends, so `/cancel` and the live indicators keep working on it. |
+| The queue drains | `/queue` and the console's queue card return to **idle** on their own. `Queue.current` used to be set and never cleared, so a finished task kept being reported as "1 running now". |
+| A queued task cannot be announced | It goes back to the **front** of the queue rather than vanishing, and is no longer reported as both running and pending. |
 
 ## 🧪 Quality gate
 

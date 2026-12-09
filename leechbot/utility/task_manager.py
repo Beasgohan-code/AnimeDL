@@ -86,6 +86,24 @@ async def taskScheduler():
         await _start_next_queued()
     else:
         await _start_next_queued()
+    finally:
+        # The item is no longer in flight, whichever way it ended. `next()`
+        # sets Queue.current and nothing used to clear it, so the UIs reported
+        # a running task for a queue that had already drained.
+        _mark_queue_item_done()
+
+
+def _mark_queue_item_done() -> None:
+    from leechbot.utility.variables import Queue
+
+    try:
+        finish = getattr(Queue, "finish_current", None)
+        if callable(finish):
+            finish()
+        elif not Queue.pending:
+            Queue.clear()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("could not clear the queue's current item: %s", exc)
 
 
 def _schedule_next_queued() -> None:
@@ -132,7 +150,13 @@ async def _start_next_queued() -> None:
         MSG.status_msg = await app.send_message(chat_id=OWNER, text=summary)
     except Exception as exc:  # noqa: BLE001 — client may be stopping
         logger.warning("could not announce queued task: %s", exc)
-        Queue.add(links, mode=BOT.Mode.mode, upload_type=BOT.Mode.type)
+        # Put it back at the head so it is not lost, and drop the `current`
+        # marker that next() just set — otherwise it is both "running" and
+        # "pending" and the UI reports a task that never started.
+        Queue.requeue(item)
+        finish = getattr(Queue, "finish_current", None)
+        if callable(finish):
+            finish()
         return
 
     # Both flags, not just `started`: task_going is what /cancel and the
