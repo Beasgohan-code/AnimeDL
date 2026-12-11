@@ -395,7 +395,9 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
             return None
         return streams[0] if streams else None
 
-    qual_str = quality if quality in ("360", "720", "1080") else "auto"
+    # any numeric quality (480 included) labels the file as itself; only a
+    # genuinely non-numeric request falls back to "auto"
+    qual_str = str(quality) if str(quality).isdigit() else "auto"
     task_dir = download_path / f"{provider_id}_{sanitize(title)[:40]}_{ep_num}_{qual_str}"
     task_dir.mkdir(parents=True, exist_ok=True)
 

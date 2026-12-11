@@ -334,9 +334,22 @@ async def handle_range_input(client: Client, message):
         await msg.delete()
         return
 
-    start, end = int(match.group(1)), int(match.group(2))
-    if start > end:
-        msg = await message.reply("❌ ꜱᴛᴀʀᴛ ᴇᴘɪꜱᴏᴅᴇ ᴄᴀɴɴᴏᴛ ʙᴇ ɢʀᴇᴀᴛᴇʀ ᴛʜᴀɴ ᴇɴᴅ ᴇᴘɪꜱᴏᴅᴇ.")
+    from cantarella.core.utils import parse_episode_range
+
+    # The old check only compared start>end, so "1-9999" on a 12-episode show
+    # was accepted and the bot walked thousands of episodes that do not exist.
+    total = None
+    cached = user_episodes.get(user_id) or {}
+    eps = cached.get("episodes") or [] if isinstance(cached, dict) else cached
+    nums = [e.get("ep_number") for e in eps
+            if isinstance(e, dict) and isinstance(e.get("ep_number"), int)]
+    if nums:
+        total = max(nums)
+
+    try:
+        start, end = parse_episode_range(text, total)
+    except ValueError as exc:
+        msg = await message.reply(f"❌ {exc}")
         await asyncio.sleep(5)
         await msg.delete()
         return
@@ -364,6 +377,7 @@ async def show_range_quality_selection(client, message, start, end, edit=False, 
     buttons = [
         [
             InlineKeyboardButton(btn("360", "360ᴘ"), callback_data="trq_360"),
+            InlineKeyboardButton(btn("480", "480ᴘ"), callback_data="trq_480"),
             InlineKeyboardButton(btn("720", "720ᴘ"), callback_data="trq_720"),
             InlineKeyboardButton(btn("1080", "1080ᴘ"), callback_data="trq_1080")
         ],
@@ -455,6 +469,12 @@ async def on_start_range_dl(client: Client, callback_query):
     from cantarella.telegram.pages import post_to_main_channel
     from cantarella.core.utils import chunk_list
 
+    # Shared ordering (cantarella.core.utils): 480p used to fall into the
+    # unknown bucket and be tried after 1080p. Sort before the status card so
+    # the header shows the order actually used.
+    from cantarella.core.utils import sort_qualities
+    qualities = sort_qualities(qualities)
+
     target_chat = int(TARGET_CHAT_ID) if TARGET_CHAT_ID else callback_query.message.chat.id
     status_msg  = await callback_query.message.reply(
         f"<blockquote>🔢 <b>ʀᴀɴɢᴇ ᴅᴏᴡɴʟᴏᴀᴅ ꜱᴛᴀʀᴛᴇᴅ</b>\nǫᴜᴀʟɪᴛɪᴇꜱ: {', '.join(qualities)}\nʀᴀɴɢᴇ: {start}-{end}</blockquote>",
@@ -463,9 +483,6 @@ async def on_start_range_dl(client: Client, callback_query):
     range_t0 = time.time()
     range_ok = 0
     range_fail = 0
-
-    quality_priority = {"360": 1, "720": 2, "1080": 3, "auto": 4}
-    qualities.sort(key=lambda q: quality_priority.get(q, 99))
 
     chunk_size = 25
     for chunk_idx, ep_chunk in enumerate(chunk_list(selected_episodes, chunk_size)):
@@ -557,6 +574,7 @@ async def on_episode_select(client: Client, callback_query):
     buttons = [
         [
             InlineKeyboardButton("360ᴘ",  callback_data=f"dl_360_{ep_idx}"),
+            InlineKeyboardButton("480ᴘ",  callback_data=f"dl_480_{ep_idx}"),
             InlineKeyboardButton("720ᴘ",  callback_data=f"dl_720_{ep_idx}"),
             InlineKeyboardButton("1080ᴘ", callback_data=f"dl_1080_{ep_idx}")
         ],

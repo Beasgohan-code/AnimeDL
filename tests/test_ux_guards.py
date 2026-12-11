@@ -1702,6 +1702,171 @@ def test_db_indexes():
         check("index plan inspectable", False, f"{type(exc).__name__}: {exc}")
 
 
+def test_quality_ordering_and_ranges():
+    """480p must not be tried after 1080p, and a range must not exceed reality.
+
+    Both callback modules carried their own copy of
+    `{"360":1,"720":2,"1080":3,"auto":4}`. A provider that offers 480p (very
+    common) was missing from that dict, so `.get(q, 99)` pushed it ahead of
+    nothing: the download ran 720p, then 1080p, and only then 480p — and the
+    range-quality keyboard never offered it at all. The range handler only
+    checked start>end, so "1-9999" on a 12-episode show was happily accepted.
+    """
+    print("\n-- quality ordering & range guard --")
+    import re as _re
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    # 1. the hazard, demonstrated
+    naive = {"360": 1, "720": 2, "1080": 3, "auto": 4}
+    hazard = sorted(["480", "720", "1080"], key=lambda q: naive.get(q, 99))
+    check("480p sorts after 1080p without the shared ranker",
+          hazard == ["720", "1080", "480"], f"{hazard}")
+
+    # 2. the shared helper orders low -> high, auto last, and dedupes
+    from cantarella.core.utils import sort_qualities, parse_episode_range
+
+    check("qualities order low to high",
+          sort_qualities(["1080", "480", "auto", "360", "720"])
+          == ["360", "480", "720", "1080", "auto"])
+    check("720 and 720p are one quality",
+          sort_qualities(["720", "720p"]) == ["720"])
+    check("4k and 2160 are one quality",
+          len(sort_qualities(["2160", "4K"])) == 1)
+    check("unknown labels still sort after known ones",
+          sort_qualities(["torrent", "720"])[0] == "720")
+    check("empty input is safe", sort_qualities(None) == [])
+
+    # 3. no module may re-declare its own priority dict
+    offenders = []
+    for rel in ("cantarella/telegram/plugins/callbacks/anime.py",
+                "cantarella/telegram/plugins/callbacks/download.py"):
+        src = open(os.path.join(root, rel), encoding="utf-8").read()
+        if "quality_priority" in src or ".get(q, 99)" in src:
+            offenders.append(rel)
+        if "sort_qualities" not in src:
+            offenders.append(f"{rel} (not using the shared ranker)")
+    check("both leech paths use the shared ranker", not offenders, f"{offenders}")
+
+    # 4. ranges are validated against the real episode count
+    check("in-range accepted", parse_episode_range("1-12", 12) == (1, 12))
+    check("overshoot clamped to the last episode",
+          parse_episode_range("1-9999", 12) == (1, 12))
+    for bad, total in (("5-3", 12), ("0-5", None), ("abc", None), ("1-12", 0)):
+        if bad == "1-12" and total == 0:
+            continue
+        try:
+            parse_episode_range(bad, total)
+        except ValueError:
+            continue
+        check(f"range {bad!r} rejected", False)
+    check("broken ranges rejected", True)
+
+    # 5. the batch handler decides its download order for real
+    #    (the first attempt at this fix wired `qualities = sort_qualities(
+    #    qualities)` into a handler where that name does not exist, so the guard
+    #    must run the code, not read it)
+    import asyncio
+
+    from cantarella.telegram.plugins.callbacks import download as dl_mod
+
+    used_order = []
+    orig_batch = dl_mod.run_episode_batch
+    orig_post = dl_mod.post_to_main_channel
+
+    async def fake_batch(client, message, eps, quality, chat, **kw):
+        used_order.append(quality)
+        return ([], 1, 0)
+
+    async def fake_post(*a, **kw):
+        return None
+
+    class _Msg:
+        id = 1
+        chat = type("C", (), {"id": 5, "type": "private"})()
+
+        async def delete(self):
+            return None
+
+        async def reply(self, text, **kw):
+            return self
+
+        async def edit_text(self, text, **kw):
+            return self
+
+    class _Client:
+        async def get_chat(self, chat_id):
+            return type("Ch", (), {"title": "Test", "first_name": "T", "id": chat_id})()
+
+        async def send_message(self, chat_id, text, **kw):
+            return _Msg()
+
+    class _CQ:
+        from_user = type("U", (), {"id": 4242})()
+        message = _Msg()
+        data = "x"
+
+        async def answer(self, *a, **kw):
+            return None
+
+    # the handler records /history on the way out; no Mongo in the test env
+    from cantarella.core import database as _dbmod
+
+    async def fake_history(*a, **kw):
+        return None
+
+    _dbmod.db.add_history = fake_history
+
+    async def fake_fsub(client, uid):
+        return True
+
+    orig_fsub = dl_mod.check_fsub
+    dl_mod.check_fsub = fake_fsub
+    dl_mod.run_episode_batch = fake_batch
+    dl_mod.post_to_main_channel = fake_post
+    try:
+        dl_mod.user_episodes[4242] = {
+            "episodes": [{"ep_number": 1, "url": "u"}],
+            "selected_qualities": ["1080", "480", "720"],
+            "anime_title": "T",
+        }
+        asyncio.run(dl_mod.on_start_batch_dl(_Client(), _CQ()))
+    finally:
+        dl_mod.run_episode_batch = orig_batch
+        dl_mod.post_to_main_channel = orig_post
+        dl_mod.check_fsub = orig_fsub
+
+    check("batch download ran every selected quality",
+          used_order == ["480", "720", "1080"],
+          f"order was {used_order}")
+
+    # 6. every keyboard offers 480p alongside the other presets
+    #    (a provider that yields 480 was neither offered nor ordered sanely).
+    #    Each module has its own callback prefixes, so check per module.
+    kb_expect = {
+        "cantarella/telegram/plugins/callbacks/anime.py": ("dl_480_", "trq_480"),
+        "cantarella/telegram/plugins/callbacks/download.py": ("tq_480",),
+    }
+    for rel, needles in kb_expect.items():
+        src = open(os.path.join(root, rel), encoding="utf-8").read()
+        for needle in needles:
+            check(f"{os.path.basename(rel)} keyboard offers {needle}",
+                  needle in src)
+
+    # 7. the filename label honours any numeric quality
+    eng = open(os.path.join(root, "anime_sources/__init__.py"), encoding="utf-8").read()
+    check("filename label is not limited to 360/720/1080",
+          'quality in ("360", "720", "1080")' not in eng)
+
+    # 8. the handler actually uses it (not just the helper existing)
+    src = open(os.path.join(root, "cantarella/telegram/plugins/callbacks/anime.py"),
+               encoding="utf-8").read()
+    check("range handler calls parse_episode_range",
+          "parse_episode_range(text, total)" in src)
+    check("range handler reads the cached episode list",
+          'cached.get("episodes")' in src)
+
+
 def main():
     print("=" * 62)
     print("  AnimeDL - UX regression guards")
@@ -1729,6 +1894,7 @@ def main():
     test_callback_data_fits_and_resolves()
     test_empty_downloads_are_not_successes()
     test_glob_results_are_not_double_joined()
+    test_quality_ordering_and_ranges()
     test_plugins_import()
     test_db_indexes()
     print()

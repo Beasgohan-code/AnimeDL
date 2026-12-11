@@ -109,7 +109,7 @@ def _env_str(name: str, default: str = "") -> str:
 # ============================================================================
 # Version
 # ============================================================================
-VERSION = os.getenv("VERSION", "7.16.0")
+VERSION = os.getenv("VERSION", "7.17.0")
 BUILD_DATE = os.getenv("BUILD_DATE", "2026-10-11")
 BOT_REPO = os.getenv("BOT_REPO", "https://github.com/Beasgohan-code/AnimeDL")
 
