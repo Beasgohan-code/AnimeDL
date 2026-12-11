@@ -30,8 +30,21 @@ _DUB_CD_RE = re.compile(r'class="countdown-time countdown-time-dub" datetime="([
 
 
 def _parse_countdown(value: str) -> datetime:
-    """Parse the countdown datetime (ISO 8601, usually Z-suffixed)."""
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    """Parse the countdown datetime into an aware UTC datetime.
+
+    The `datetime` attribute on the page is normally Z-suffixed, but it is
+    scraped HTML: a timestamp without an offset ("2030-01-01 00:00:00") parses
+    to a NAIVE datetime, and subtracting it from `datetime.now(timezone.utc)`
+    raises TypeError. That used to be swallowed by the per-show try/except and
+    logged at DEBUG, so every countdown for that show vanished and /nextep
+    said "no scheduled episodes" — for a show that was airing that day.
+    Treat an offset-less timestamp as UTC rather than failing.
+    """
+    text = str(value).strip().replace("Z", "+00:00")
+    dt = datetime.fromisoformat(text)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def fmt_countdown(value: str) -> str:
@@ -40,19 +53,21 @@ def fmt_countdown(value: str) -> str:
         return "?"
     try:
         dt = _parse_countdown(value)
+        delta = dt - datetime.now(timezone.utc)
     except (ValueError, TypeError):
         return "?"
-    delta = dt - datetime.now(timezone.utc)
     total = int(delta.total_seconds())
     if total <= 0:
         return "airing now"
     days, rem = divmod(total, 86400)
     hours, rem = divmod(rem, 3600)
     minutes = rem // 60
+    # "6h" is not "6h 0m" — drop a zero minutes field, but never drop hours
+    # when days are shown (there "0h" is meaningful).
     if days:
-        return f"{days}d {hours}h {minutes}m"
+        return f"{days}d {hours}h"
     if hours:
-        return f"{hours}h {minutes}m"
+        return f"{hours}h {minutes}m" if minutes else f"{hours}h"
     return f"{minutes}m"
 
 

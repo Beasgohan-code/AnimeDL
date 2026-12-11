@@ -1867,6 +1867,132 @@ def test_quality_ordering_and_ranges():
           'cached.get("episodes")' in src)
 
 
+def test_upstream_metadata_failures_degrade():
+    """A scraped/upstream body that is not what we expect must not abort work.
+
+    Two shapes of the same defect, both silent:
+
+    1. airschedule counted down with `dt - datetime.now(timezone.utc)`. The
+       `datetime` attribute comes from scraped HTML; when it carried no offset
+       the parse produced a NAIVE datetime and the subtraction raised
+       TypeError. `lookup()` caught it per-show and logged at DEBUG, so every
+       countdown for that show vanished and /nextep reported "no scheduled
+       episodes" for a show that was airing that day.
+
+    2. anilist `post_data()` called `await resp.json()` unconditionally. AniList
+       is behind Cloudflare; an outage returns 503 with an HTML body, so the
+       ValueError escaped *past* the status-driven retry and aborted the
+       download. 503/504 were not in the retriable set either.
+    """
+    print("\n-- upstream metadata degradation guard --")
+    import asyncio
+
+    from cantarella.core import airschedule
+    from cantarella.core.anilist import AniLister
+
+    # 1a. the hazard: a naive timestamp cannot be subtracted from an aware now
+    from datetime import datetime, timezone
+
+    try:
+        datetime.fromisoformat("2030-01-01 00:00:00") - datetime.now(timezone.utc)
+        check("naive-vs-aware subtraction is the hazard", False)
+    except TypeError:
+        check("naive-vs-aware subtraction is the hazard", True)
+
+    # 1b. every timestamp shape is handled, none raises
+    ok = True
+    for value in ("2030-01-01T00:00:00Z", "2030-01-01T00:00:00+00:00",
+                  "2030-01-01T00:00:00", "2030-01-01 00:00:00",
+                  "2030-01-01T00:00:00-05:00"):
+        try:
+            out = airschedule.fmt_countdown(value)
+        except Exception as exc:  # noqa: BLE001
+            ok = False
+            check(f"countdown parses {value!r}", False, f"{type(exc).__name__}: {exc}")
+            break
+        if not out or out == "?":
+            ok = False
+            check(f"countdown parses {value!r}", False, f"got {out!r}")
+            break
+    check("offset-less countdowns are treated as UTC", ok)
+    check("a past timestamp says airing now",
+          airschedule.fmt_countdown("2000-01-01T00:00:00Z") == "airing now")
+    check("garbage is '?' not a crash", airschedule.fmt_countdown("nope") == "?")
+
+    # 1c. lookup() keeps the countdown when the page is scrapeable
+    import cantarella.core.airschedule as A
+
+    class _Resp:
+        status_code = 200
+
+        def __init__(self, payload=None, text=""):
+            self._payload, self.text = payload, text
+
+        def json(self):
+            return self._payload
+
+    page = '<div class="countdown-time" datetime="2030-01-01 00:00:00">x</div>'
+    orig_get = A.requests.get
+
+    def fake_get(url, **kw):
+        if url.startswith(A.API):
+            return _Resp([{"english": "T", "status": "Ongoing", "route": "t"}])
+        return _Resp({}, page)
+
+    A.requests.get = fake_get
+    try:
+        entries = A.lookup("t")
+    finally:
+        A.requests.get = orig_get
+    got = entries[0].get("sub_countdown") if entries else None
+    check("lookup() keeps a countdown from a scrapeable page",
+          got not in (None, "?"), f"sub_countdown={got!r}")
+
+    # 2. anilist: non-JSON body + 503 must retry and give up, not raise
+    class _BadResp:
+        status = 503
+        headers = {}
+
+        async def json(self):
+            raise ValueError("<html>cloudflare</html>")
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    class _Sess:
+        def post(self, *a, **kw):
+            return _BadResp()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    import cantarella.core.anilist as AL
+
+    orig_sess, orig_sleep = AL.ClientSession, AL.asleep
+    AL.ClientSession = lambda *a, **kw: _Sess()
+    AL.asleep = lambda s: asyncio.sleep(0)
+    try:
+        out = asyncio.run(AniLister("Frieren", 2025).get_anidata())
+    except Exception as exc:  # noqa: BLE001
+        out = exc
+    finally:
+        AL.ClientSession, AL.asleep = orig_sess, orig_sleep
+    check("a non-JSON 5xx body returns no metadata instead of raising",
+          out == {}, f"got {type(out).__name__}: {out}" if out != {} else "")
+
+    # 2b. the retriable set covers the transient 5xx family
+    src = open(os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "cantarella/core/anilist.py"), encoding="utf-8").read()
+    for code in ("500", "502", "503", "504"):
+        check(f"HTTP {code} is retriable", code in src)
+
+
 def main():
     print("=" * 62)
     print("  AnimeDL - UX regression guards")
@@ -1895,6 +2021,7 @@ def main():
     test_empty_downloads_are_not_successes()
     test_glob_results_are_not_double_joined()
     test_quality_ordering_and_ranges()
+    test_upstream_metadata_failures_degrade()
     test_plugins_import()
     test_db_indexes()
     print()

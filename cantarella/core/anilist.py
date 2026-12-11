@@ -259,9 +259,29 @@ class AniLister:
             self.__vars = {'search': self.__ani_name}
 
     async def post_data(self):
+        """POST the query. Never raises on a body that is not JSON.
+
+        AniList sits behind Cloudflare; an outage returns 502/503 with an HTML
+        body. `await resp.json()` used to run unconditionally, so the ValueError
+        escaped *past* the status-driven retry below and aborted the download
+        with a traceback. Parse failures now degrade to an empty body, which
+        the caller already handles by status code.
+        """
         async with ClientSession() as sess:
             async with sess.post(self.__api, json={'query': ANIME_GRAPHQL_QUERY, 'variables': self.__vars}) as resp:
-                return (resp.status, await resp.json(), resp.headers)
+                try:
+                    body = await resp.json()
+                except Exception as exc:  # aiohttp.ContentTypeError / ValueError
+                    rep_report = getattr(rep, "report", None)
+                    if rep_report:
+                        await rep.report(
+                            f"AniList returned a non-JSON body (HTTP {resp.status}) "
+                            f"for {self.__ani_name!r}", "warning", log=False)
+                    logger.debug("AniList non-JSON body: %s", exc)
+                    body = {}
+                if not isinstance(body, dict):
+                    body = {}
+                return (resp.status, body, resp.headers)
 
     async def get_anidata(self):
         cache_key = f"{self.__ani_name}:{self.__ani_year}"
@@ -313,7 +333,7 @@ class AniLister:
                 retry_after = 10
             await asleep(min(max(retry_after, 1), 60) * 1.5)
             return await self.get_anidata()
-        elif res_code in [500, 501, 502]:
+        elif res_code in [500, 501, 502, 503, 504]:
             if self.__retries >= self.MAX_RETRIES:
                 await rep.report(
                     f"AniList server error persisted after {self.MAX_RETRIES} "
