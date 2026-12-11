@@ -2111,6 +2111,50 @@ def test_failed_lookups_are_not_answers():
         db.user_data = _Coll(until)
         return asyncio.run(db.is_premium(1))
 
+    # 3b. the freshness window must not depend on an assumed timestamp unit
+    import time as _time
+
+    from cantarella.telegram import ongoing as O2
+
+    now = _time.time()
+    now_ms = now * 1000
+    rows = [
+        {"id": "fresh_ms", "aired_at": now_ms - 60_000},       # ms, 1 min ago
+        {"id": "fresh_s", "aired_at": now - 60},               # seconds, 1 min ago
+        {"id": "stale_ms", "aired_at": now_ms - 5 * 3600 * 1000},
+        {"id": "iso_old", "aired_at": "2020-01-01T00:00:00Z"},
+        {"id": "junk", "aired_at": "not a date"},
+    ]
+
+    class _Scraper:
+        def __init__(self, data):
+            self.data = data
+
+        def fetch_recently_updated(self, per_page=20):
+            return self.data
+
+    import cantarella.scraper.animetsu as AM
+
+    orig_scraper = AM.AnimetsuScraper
+    AM.AnimetsuScraper = lambda *a, **kw: _Scraper(rows)
+    try:
+        kept = [r["id"] for r in O2.fetch_animetsu_recently_updated()]
+    except Exception as exc:  # noqa: BLE001  (report, don't abort the suite)
+        kept = f"{type(exc).__name__}: {exc}"
+    finally:
+        AM.AnimetsuScraper = orig_scraper
+
+    check("fresh releases survive in either epoch unit",
+          kept == ["fresh_ms", "fresh_s"], f"kept {kept}")
+    helper = getattr(O2, "_aired_ago_seconds", None)
+    check("a shared age helper exists", callable(helper))
+    if callable(helper):
+        check("a missing timestamp is 'unknown'", helper(None, now) is None)
+        check("epoch seconds are not read as milliseconds",
+              helper(int(now - 60), now) < 120)
+        check("milliseconds are normalised",
+              helper(int(now_ms - 60_000), now) < 120)
+
     check("a valid future expiry grants premium", premium("2999-01-01") is True)
     check("an expired date denies premium", premium("2000-01-01") is False)
     for bad in ("garbage", "01/02/2030", "not-a-date"):

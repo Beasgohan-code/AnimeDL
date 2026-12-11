@@ -24,7 +24,7 @@ HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
 }
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 def fetch_schedule_list(source="aniwatch"):
     """Fetch daily schedule."""
@@ -136,6 +136,39 @@ def fetch_recently_updated():
         logger.warning(f"Error fetching recently updated: {e}")
         return []
 
+FRESH_WINDOW_SECONDS = 2 * 60 * 60     # only releases from the last 2 hours
+
+
+def _aired_ago_seconds(aired_at, now_s):
+    """Seconds since `aired_at`, or None when the value is unusable.
+
+    The unit was assumed rather than pinned: if the API ever returned epoch
+    SECONDS instead of milliseconds, every timestamp reads as ancient and
+    nothing is ever "fresh" — a silent, total loss of auto-downloads for that
+    source. An ISO string raised TypeError and killed the whole batch. Accept
+    both epoch units and ISO text; anything else is "unknown", which falls back
+    to the newest few items instead of dropping them.
+    """
+    if isinstance(aired_at, str):
+        text = aired_at.strip().replace("Z", "+00:00")
+        try:
+            dt = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return now_s - dt.timestamp()
+    if isinstance(aired_at, bool):          # bool is an int; not a timestamp
+        return None
+    if isinstance(aired_at, (int, float)):
+        # 1e11 seconds is year 5138 — anything that large is milliseconds
+        value = float(aired_at)
+        if value > 1e11:
+            value = value / 1000.0
+        return now_s - value
+    return None
+
+
 def fetch_animetsu_recently_updated():
     from cantarella.scraper.animetsu import AnimetsuScraper
     scraper = AnimetsuScraper()
@@ -143,19 +176,18 @@ def fetch_animetsu_recently_updated():
     # Get Recently Updated Anime (Latest Release section)
     recent_list = scraper.fetch_recently_updated(per_page=20)
 
-    # Filter by freshness (Only releases in last 2 hours)
-    now_ms = time.time() * 1000
-    two_hours_ms = 2 * 60 * 60 * 1000
+    now_s = time.time()
+    newest_ids = {x['id'] for x in recent_list[:3]}
 
     filtered_results = []
     for anime in recent_list:
-        aired_at = anime.get('aired_at')
-        # If aired_at exists, we use it for strict 2-hour window
-        if aired_at:
-            if (now_ms - aired_at) <= two_hours_ms:
+        age = _aired_ago_seconds(anime.get('aired_at'), now_s)
+        if age is None:
+            # No usable timestamp: keep the newest few so a source that omits
+            # the field still works, exactly as before.
+            if anime['id'] in newest_ids:
                 filtered_results.append(anime)
-        # Fallback for the very first few items if timestamp is missing
-        elif anime['id'] in {x['id'] for x in recent_list[:3]}:
+        elif age <= FRESH_WINDOW_SECONDS:
             filtered_results.append(anime)
 
     return filtered_results

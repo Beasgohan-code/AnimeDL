@@ -93,7 +93,7 @@ def status() -> dict:
         activity.append({"text": text, "level": lvl, "ts": int(time.time()) - i * 47})
     return {
         "status": "degraded" if any(not s["ok"] for s in sources) else "ok",
-        "version": "7.19.0",
+        "version": "7.20.0",
         "uptime_s": int(t) + 41040,
         "started_at": "2025-12-04 21:14 UTC",
         "task": {
@@ -136,9 +136,9 @@ def status() -> dict:
                  "WATCHDOG_ENABLED='maybe' is not a boolean (use true/false) \u2014 using True",
              ],
              "missing": ["LOG_CHANNEL"],
-             "version": "7.19.0"}
+             "version": "7.20.0"}
             if os.getenv("DEMO_BAD_CONFIG") else
-            {"ok": True, "problems": [], "missing": [], "version": "7.19.0"}
+            {"ok": True, "problems": [], "missing": [], "version": "7.20.0"}
         ),
         "settings": {"stream_upload": "media", "convert_video": "Yes", "split_video": "Split",
                      "caption": "Regular", "prefix": "", "suffix": "", "thumbnail": True,
@@ -193,7 +193,7 @@ async def h_logs(_request):
 
 
 async def h_ping(_request):
-    return web.json_response({"status": "ok", "bot": "AnimeDL", "version": "7.19.0"})
+    return web.json_response({"status": "ok", "bot": "AnimeDL", "version": "7.20.0"})
 
 
 async def h_ok(_request):
