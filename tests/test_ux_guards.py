@@ -1993,6 +1993,131 @@ def test_upstream_metadata_failures_degrade():
         check(f"HTTP {code} is retriable", code in src)
 
 
+def test_failed_lookups_are_not_answers():
+    """'We could not fetch it' must never be stored as 'it is not there'.
+
+    `fetch_schedule_list()` returned `[]` both when the upstream schedule was
+    empty and when the request failed. `check_and_download_ongoing()` builds
+    `scheduled_ids = {item['id'] for item in sched}` and skips Chinese shows
+    that are not scheduled — so a single upstream outage made EVERY donghua
+    look unscheduled, and the skip then called `db.mark_processed()` on both
+    identifiers. Episodes were permanently blacklisted by a network error.
+
+    Same class, second instance: a corrupt `premium_until` value made
+    `is_premium()` fall through to `return True`, granting premium forever.
+    """
+    print("\n-- failed-lookup vs empty-answer guard --")
+    import asyncio
+
+    from cantarella.telegram import ongoing as O
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    src = open(os.path.join(root, "cantarella/telegram/ongoing.py"), encoding="utf-8").read()
+
+    # 1. the two answers must be distinguishable at the source
+    check("a failed schedule fetch returns None, not []",
+          "    return None\n\ndef fetch_recently_updated" in src or
+          ("return None" in src and "sched is None" in src))
+    check("the caller keeps the None distinction", "sched is None" in src)
+
+    # 2. drive the real watcher: a failed schedule must not blacklist anything
+    class _DB:
+        def __init__(self):
+            self.processed = set()
+            self.calls = []
+
+        async def get_user_setting(self, *a, **kw):
+            return "aniwatch"
+
+        async def is_processed(self, e):
+            return e in self.processed
+
+        async def mark_processed(self, e):
+            self.processed.add(e)
+            self.calls.append(e)
+
+    class _Client:
+        async def send_message(self, *a, **kw):
+            return "msg"
+
+    class _DL:
+        def list_episodes(self, url):
+            return [{"url": "e1", "title": "Episode 5", "ep_number": 5}]
+
+    class _TE:
+        adata = {"title": {"romaji": "Chinese Show", "english": "Chinese Show"},
+                 "countryOfOrigin": "CN", "nextAiringEpisode": None}
+        pdata = {}
+
+        def __init__(self, *a, **kw):
+            pass
+
+        async def load_anilist(self):
+            pass
+
+    async def _fake_handle(*a, **kw):
+        return ([], 0)
+
+    batch = [{"id": "donghua1", "title": "Chinese Show", "url": "u1"}]
+
+    saved = {}
+    for name in ("db", "fetch_recently_updated", "fetch_schedule_list",
+                 "cantarellatvDownloader", "TextEditor", "_handle_download",
+                 "post_to_main_channel"):
+        saved[name] = getattr(O, name)
+
+    try:
+        O.cantarellatvDownloader = _DL
+        O.TextEditor = _TE
+        O.fetch_recently_updated = lambda: batch
+        O._handle_download = _fake_handle
+
+        async def _noop(*a, **kw):
+            return None
+
+        O.post_to_main_channel = _noop
+
+        # (a) the schedule could not be fetched
+        O.fetch_schedule_list = lambda source=None: None
+        O.db = _DB()
+        asyncio.run(O.check_and_download_ongoing(_Client(), 1))
+        check("an upstream outage blacklists no episodes",
+              O.db.calls == [], f"marked {O.db.calls}")
+
+        # (b) the schedule really is empty -> the old behaviour is correct
+        O.fetch_schedule_list = lambda source=None: []
+        O.db = _DB()
+        asyncio.run(O.check_and_download_ongoing(_Client(), 1))
+        check("a confirmed-unscheduled show is still skipped and marked",
+              O.db.calls == ["donghua1_ep_5", "Chinese Show_S1_E5"],
+              f"marked {O.db.calls}")
+    finally:
+        for name, value in saved.items():
+            setattr(O, name, value)
+
+    # 3. premium must fail closed on an unreadable expiry
+    from cantarella.core.database import Database
+
+    class _Coll:
+        def __init__(self, until):
+            self.until = until
+
+        async def find_one(self, *a, **kw):
+            return {"_id": 1, "premium_status":
+                    {"is_premium": True, "premium_until": self.until}}
+
+    def premium(until):
+        db = Database("mongodb://localhost:27017/guard")
+        db.user_data = _Coll(until)
+        return asyncio.run(db.is_premium(1))
+
+    check("a valid future expiry grants premium", premium("2999-01-01") is True)
+    check("an expired date denies premium", premium("2000-01-01") is False)
+    for bad in ("garbage", "01/02/2030", "not-a-date"):
+        check(f"a corrupt expiry ({bad!r}) denies premium rather than granting it",
+              premium(bad) is False)
+
+
 def main():
     print("=" * 62)
     print("  AnimeDL - UX regression guards")
@@ -2022,6 +2147,7 @@ def main():
     test_glob_results_are_not_double_joined()
     test_quality_ordering_and_ranges()
     test_upstream_metadata_failures_degrade()
+    test_failed_lookups_are_not_answers()
     test_plugins_import()
     test_db_indexes()
     print()

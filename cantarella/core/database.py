@@ -231,7 +231,14 @@ class Database:
                     if _dt.strptime(until, "%Y-%m-%d").date() < date.today():
                         return False
                 except ValueError:
-                    pass
+                    # A corrupt/garbled expiry used to FALL THROUGH to
+                    # `return True`, so one bad write granted permanent
+                    # premium. An unreadable expiry is not a valid grant:
+                    # premium is not active, and the admin can re-issue it.
+                    logging.warning(
+                        "ᴄᴏʀʀᴜᴘᴛ ᴘʀᴇᴍɪᴜᴍ ᴇxᴘɪʀʏ ꜰᴏʀ %s: %r — treating as expired",
+                        user_id, until)
+                    return False
             return True
         except Exception as e:
             logging.error(f"ᴇʀʀᴏʀ ᴄʜᴇᴄᴋɪɴɢ ᴘʀᴇᴍɪᴜᴍ ꜰᴏʀ {user_id}: {e}")

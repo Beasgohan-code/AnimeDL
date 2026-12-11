@@ -52,7 +52,7 @@ def fetch_schedule_list(source="aniwatch"):
             except ValueError:
                 return []
             if not html.strip() or "No data to display" in html:
-                return []
+                return []      # genuinely nothing scheduled today
 
             soup = BeautifulSoup(html, 'html.parser')
 
@@ -74,7 +74,10 @@ def fetch_schedule_list(source="aniwatch"):
             return results
     except Exception as e:
         logger.warning(f"Error fetching schedule: {e}")
-    return []
+    # None, not [], means "we could not fetch the schedule". An empty list is a
+    # real answer ("nothing airs today") and the caller MUST be able to tell the
+    # two apart: it uses the set to decide whether an airing show is scheduled.
+    return None
 
 def fetch_recently_updated():
     try:
@@ -187,7 +190,11 @@ async def check_and_download_ongoing(client: Client, chat_id: int):
                 sched = await asyncio.to_thread(fetch_schedule_list, source="aniwatch")
             if batch:
                 recent_animes, used_source = batch, src
-                scheduled_ids = {item['id'] for item in sched}
+                # Keep the distinction: a failed schedule fetch is None, which
+                # means "we do not know", not "nothing is scheduled".
+                scheduled_ids = (
+                    None if sched is None else {item['id'] for item in sched}
+                )
                 break
             logger.info(f"Ongoing source {src}: no recently-updated data")
         except Exception as e:
@@ -346,9 +353,19 @@ async def check_and_download_ongoing(client: Client, chat_id: int):
             is_chinese = country_of_origin == "CN"
 
             if is_chinese and not is_scheduled:
-                logger.warning(f"⏭️ Skipping unscheduled Chinese anime (Donghua): {anime['title']}")
-                await db.mark_processed(ep_identifier)
-                await db.mark_processed(universal_ep_identifier)
+                # Only a CONFIRMED "not scheduled today" may be recorded as
+                # processed. When the schedule could not be fetched at all
+                # (scheduled_ids is None) we skip this cycle but leave the
+                # episode unmarked, so tomorrow's successful fetch retries it
+                # instead of the show being blacklisted for good.
+                if scheduled_ids is None:
+                    logger.warning(
+                        f"⏭️ Schedule unavailable — skipping {anime['title']} "
+                        f"for this cycle WITHOUT marking it processed")
+                else:
+                    logger.warning(f"⏭️ Skipping unscheduled Chinese anime (Donghua): {anime['title']}")
+                    await db.mark_processed(ep_identifier)
+                    await db.mark_processed(universal_ep_identifier)
                 continue
 
             # Send a starting message to edit (in LOG_CHANNEL if set)
