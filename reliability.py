@@ -105,8 +105,38 @@ def heartbeat_age(path: Path = None) -> float:
         return float("inf")
 
 
+def _leech_task_active() -> bool:
+    """Whether the leech scratch directories may belong to a running task.
+
+    Do not import ``leechbot`` here: reliability is imported during startup,
+    and importing the engine can initialise the Telegram client.  The variables
+    module is already loaded whenever a leech task can be using its paths.  If
+    it is partially initialised, err on the side of not deleting anything.
+    """
+    variables = sys.modules.get("leechbot.utility.variables")
+    if variables is None:
+        return False
+    state = getattr(getattr(variables, "BOT", None), "State", None)
+    if state is None:
+        return True
+    queue = getattr(variables, "Queue", None)
+    return bool(
+        getattr(state, "started", False)
+        or getattr(state, "task_going", False)
+        or getattr(queue, "current", None) is not None
+    )
+
+
 def cleanup_scratch(max_age_s: int = 3600) -> int:
-    """Delete old files in the leech scratch dirs. Returns files removed."""
+    """Delete old files in the leech scratch dirs. Returns files removed.
+
+    A download can be hours old while it is still being written.  Age alone is
+    therefore not proof that a file is disposable; while the leech engine says
+    a task is active (or is starting/finishing), leave both scratch trees alone.
+    """
+    if _leech_task_active():
+        logger.debug("scratch cleanup skipped while a leech task is active")
+        return 0
     removed = 0
     now = time.time()
     for d in (config.DOWNLOADS_PATH, config.TEMP_PATH):

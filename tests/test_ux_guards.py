@@ -1658,6 +1658,82 @@ def test_prompts_are_escapable():
           "~filters.command(_COMMANDS)" in src)
 
 
+def test_scratch_cleanup_preserves_active_task():
+    """Age-based cleanup must never delete a download that is still in use."""
+    print("\n-- scratch cleanup guard --")
+    import sys
+    import tempfile
+    import time
+    import types
+    from pathlib import Path
+
+    import config
+    import reliability
+
+    key = "leechbot.utility.variables"
+    missing = object()
+    old_module = sys.modules.get(key, missing)
+    old_downloads = config.DOWNLOADS_PATH
+    old_temp = config.TEMP_PATH
+    try:
+        with tempfile.TemporaryDirectory(prefix="animedl-scratch-guard-") as td:
+            root = Path(td)
+            downloads = root / "downloads"
+            temp = root / "temp"
+            (downloads / "nested").mkdir(parents=True)
+            temp.mkdir()
+            old_files = [
+                downloads / "active-part.mkv",
+                downloads / "nested" / "stale-part.mkv",
+                temp / "old.zip",
+            ]
+            old = time.time() - 7200
+            for path in old_files:
+                path.write_bytes(b"scratch")
+                os.utime(path, (old, old))
+            fresh = downloads / "fresh-part.mkv"
+            fresh.write_bytes(b"still downloading")
+            config.DOWNLOADS_PATH = downloads
+            config.TEMP_PATH = temp
+
+            fake = types.ModuleType(key)
+            fake.BOT = types.SimpleNamespace(
+                State=types.SimpleNamespace(started=True, task_going=True)
+            )
+            fake.Queue = types.SimpleNamespace(current=None)
+            sys.modules[key] = fake
+
+            removed = reliability.cleanup_scratch(max_age_s=60)
+            check("an active leech task keeps every old scratch file",
+                  removed == 0 and all(path.exists() for path in old_files),
+                  f"removed={removed}")
+
+            # The queue can be current during the small starting/finishing
+            # window before either BOT flag is set.
+            fake.BOT.State.started = False
+            fake.BOT.State.task_going = False
+            fake.Queue.current = {"links": ["https://example.invalid/file"]}
+            removed = reliability.cleanup_scratch(max_age_s=60)
+            check("a current queue item also protects scratch files",
+                  removed == 0 and all(path.exists() for path in old_files),
+                  f"removed={removed}")
+
+            fake.Queue.current = None
+            removed = reliability.cleanup_scratch(max_age_s=60)
+            check("idle cleanup still removes stale files",
+                  removed == len(old_files)
+                  and not any(path.exists() for path in old_files),
+                  f"removed={removed}")
+            check("idle cleanup keeps recent files", fresh.exists())
+    finally:
+        config.DOWNLOADS_PATH = old_downloads
+        config.TEMP_PATH = old_temp
+        if old_module is missing:
+            sys.modules.pop(key, None)
+        else:
+            sys.modules[key] = old_module
+
+
 def test_plugins_import():
     print("\n-- plugin import guard --")
     try:
@@ -2175,6 +2251,7 @@ def main():
     test_bounded_state()
     test_config_robustness()
     test_disk_space_guard()
+    test_scratch_cleanup_preserves_active_task()
     test_upload_failures_surface()
     test_task_crash_releases_bot()
     test_user_card_resolves()
