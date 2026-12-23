@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import os
@@ -814,12 +815,14 @@ def _check_auth(request) -> bool:
 
 
 def _safe_compare(a: str, b: str) -> bool:
-    if len(a) != len(b):
+    """Compare tokens without leaking whether they match early.
+
+    ``hmac.compare_digest`` handles UTF-8 tokens consistently as well as the
+    usual ASCII case; the previous manual byte loop was needlessly fragile.
+    """
+    if not isinstance(a, str) or not isinstance(b, str):
         return False
-    diff = 0
-    for x, y in zip(a.encode(), b.encode()):
-        diff |= x ^ y
-    return diff == 0
+    return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
 def _deny():
@@ -1178,8 +1181,9 @@ def probe_sources_blocking() -> list:
         try:
             result = probe_source(entry, "naruto", timeout=5.0, allow_adult=False)
         except Exception as exc:
+            logger.debug("legacy source probe failed for %s: %s", entry.get("id"), exc)
             result = {"id": entry.get("id"), "ok": False, "reachable": False,
-                      "probed": True, "probe": "error", "note": str(exc)[:180],
+                      "probed": True, "probe": "error", "note": "probe failed",
                       "latency_ms": None, "breaker": False}
         # Keep the original fields at the top level for old dashboard clients.
         result.setdefault("label", entry.get("label") or entry.get("id"))
@@ -1209,8 +1213,9 @@ def probe_all_sources_blocking() -> list:
             try:
                 result = future.result()
             except Exception as exc:
+                logger.debug("source probe failed for %s: %s", entry.get("id"), exc)
                 result = {"id": entry.get("id"), "ok": False, "reachable": False,
-                          "probed": True, "probe": "error", "note": str(exc)[:180],
+                          "probed": True, "probe": "error", "note": "probe failed",
                           "latency_ms": None, "breaker": False}
             result.setdefault("label", entry.get("label") or entry.get("id"))
             result.setdefault("host", entry.get("host") or "")
@@ -1271,7 +1276,10 @@ async def h_probe(request):
                 loop.run_in_executor(None, collector), timeout=180 if all_sources else 120,
             )
     except Exception as exc:
-        return web.json_response({"ok": False, "message": f"Probe failed: {exc}"}, status=500)
+        logger.debug("console source probe failed: %s", exc, exc_info=True)
+        return web.json_response(
+            {"ok": False, "message": "Probe failed; please try again"}, status=500,
+        )
 
     _remember_probe_results(items)
     if all_sources or source_id:
@@ -1318,7 +1326,10 @@ async def h_source_probe(request):
             timeout=20,
         )
     except Exception as exc:
-        return web.json_response({"ok": False, "message": f"Probe failed: {exc}"}, status=500)
+        logger.debug("single source probe failed for %s: %s", source_id, exc, exc_info=True)
+        return web.json_response(
+            {"ok": False, "message": "Probe failed; please try again"}, status=500,
+        )
     result.setdefault("label", entry.get("label") or entry.get("id"))
     result.setdefault("host", entry.get("host") or "")
     _remember_probe_results([result])

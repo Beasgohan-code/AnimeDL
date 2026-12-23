@@ -1,6 +1,8 @@
 import re
 import asyncio
+import logging
 import time
+
 from wzgram import Client, filters
 from wzgram.types import InlineKeyboardMarkup
 from animedl.button import Button as InlineKeyboardButton
@@ -15,6 +17,8 @@ from animedl.core.utils import chunk_list
 from animedl.telegram.adult import adult_allowed
 from config import *
 from .helpers import check_fsub, send_fsub_prompt
+
+logger = logging.getLogger(__name__)
 
 # ─────────────────────────────────────────────
 #  Batch download
@@ -174,10 +178,15 @@ async def on_start_batch_dl(client: Client, callback_query):
 
         if all_chunk_msgs:
             ep_url = ep_chunk[0]['url']
-            await post_to_main_channel(
-                client, ep_url, all_chunk_msgs, quality_map,
-                batch_ep_range=ep_range_str, user_id=callback_query.from_user.id,
-            )
+            try:
+                await post_to_main_channel(
+                    client, ep_url, all_chunk_msgs, quality_map,
+                    batch_ep_range=ep_range_str, user_id=callback_query.from_user.id,
+                )
+            except Exception as exc:
+                # The files are already in the requester's chat.  A metadata
+                # or channel-publishing failure must not abort the batch.
+                logger.debug("Batch channel post failed: %s", exc, exc_info=True)
 
     _took = int(time.time() - batch_t0)
     try:
@@ -259,10 +268,15 @@ async def on_download_quality(client: Client, callback_query):
                 quality_map[match.group(1)] = msg.id
             else:
                 quality_map[quality] = msg.id
-        await post_to_main_channel(
-            client, ep_url, uploaded_msgs, quality_map,
-            user_id=callback_query.from_user.id,
-        )
+        try:
+            await post_to_main_channel(
+                client, ep_url, uploaded_msgs, quality_map,
+                user_id=callback_query.from_user.id,
+            )
+        except Exception as exc:
+            # Delivery to the requester is complete even if the optional
+            # channel post or AniList enrichment is unavailable.
+            logger.debug("Episode channel post failed: %s", exc, exc_info=True)
     else:
         # silent-death fix: without this the user's "preparing download…"
         # message sat forever on total failure

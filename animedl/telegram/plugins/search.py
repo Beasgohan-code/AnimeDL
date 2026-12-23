@@ -1,13 +1,17 @@
 from wzgram import Client, filters
 from wzgram.enums import ParseMode
 from animedl import ui
+import uikit
 from animedl.telegram.rich_cards import (
     download_status_card, esc, result_keyboard, search_card, show_card,
 )
 from richgram import rich_caption, rich_thinking
 import asyncio
+import logging
 import re
 import time
+
+logger = logging.getLogger(__name__)
 
 from animedl.core.database import db
 from animedl.scraper.search import search_anime
@@ -115,9 +119,11 @@ async def _search_live(client, message, status_msg, query, keys, adult):
             progress=on_progress, on_source=on_source, on_found=on_found,
         )
     except Exception as exc:
-        # Keep the failure visible instead of leaving the thinking card up
-        # forever.  The normal empty-state renderer adds retry/settings buttons.
-        meta["error"] = str(exc) or exc.__class__.__name__
+        # Keep the failure visible without leaving a thinking card forever.
+        # Provider exceptions can contain credentials, internal URLs or
+        # implementation details; retain them in logs, not in the chat card.
+        logger.debug("Anime search failed: %s", exc, exc_info=True)
+        meta["error"] = "Search temporarily unavailable"
         final_rows = []
 
     # Some callers/mocks may not invoke callbacks.  Append only unseen rows;
@@ -187,7 +193,7 @@ async def handle_url(client: Client, message):
             tried_line = " · ".join(f"{s}: {o}" for s, o in tried)
             import html as _html
             error_line = (
-                f"<br>Search error: {_html.escape(search_meta['error'])}"
+                "<br>Search was interrupted; please retry."
                 if search_meta.get("error") else ""
             )
             empty_card = (
@@ -199,15 +205,18 @@ async def handle_url(client: Client, message):
                 )
                 + ui.details(
                     "💡 What to try",
-                    ui.note("The sites may be blocking this server or temporarily down. Retry in a minute or change the source in /settings."),
+                    ui.note("The sources may be temporarily unavailable. Retry in a minute, browse the feeds, or start a new search."),
                 )
                 + rich_thinking()
             )
             await show_card(
-                client, status_msg, empty_card,
+                client, status_msg, uikit.clamp_html(empty_card),
                 ui.kb([
-                    [ui.btn("Retry", f"retry_search_{message.id}", icon="🔁", color="primary")],
-                    [ui.btn("Source settings", "settings_menu", icon="⚙️", color="primary")],
+                    [
+                        ui.btn("Retry", f"retry_search_{message.id}", icon="🔁", color="primary"),
+                        ui.btn("Browse feeds", "feeds", icon="📡"),
+                    ],
+                    [ui.btn("New search", "start_search", icon="🔍")],
                 ]),
                 edit=True,
             )

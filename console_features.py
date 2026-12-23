@@ -385,9 +385,10 @@ def probe_source(entry: dict[str, Any], query: str = "naruto", timeout: float = 
             breaker = bool(breaker_open(key))
         except Exception:
             breaker = False
+        logger.debug("source probe failed for %s: %s", key, exc, exc_info=True)
         result.update(
             state=state, health=state, probe="error", breaker=breaker or state == "down",
-            note=_error_text(exc), latency_ms=round((time.monotonic() - started) * 1000),
+            note="source unavailable", latency_ms=round((time.monotonic() - started) * 1000),
         )
         return result
 

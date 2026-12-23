@@ -12,6 +12,7 @@ real-time progress.
 """
 
 import os
+import hmac
 import logging
 import asyncio
 from datetime import datetime
@@ -146,11 +147,17 @@ def _get_bot_state() -> dict:
 
 
 def _check_auth(request) -> bool:
-    """Check if request has valid auth token."""
-    token = request.headers.get("Authorization", "").replace("Bearer ", "")
+    """Check the dashboard token without an early-exit comparison."""
+    if not _auth_token:
+        return True
+    token = request.headers.get("Authorization", "")
+    if token.startswith("Bearer "):
+        token = token[len("Bearer "):].strip()
     if not token:
-        token = request.query.get("token", "")
-    return token == _auth_token
+        token = request.query.get("token", "").strip()
+    return bool(token) and hmac.compare_digest(
+        token.encode("utf-8"), _auth_token.encode("utf-8"),
+    )
 
 
 # =============================================================================
@@ -263,16 +270,21 @@ async def handle_ws(request):
     ws = web.WebSocketResponse()
     await ws.prepare(request)
 
-    # Auth check via first message
-    try:
-        auth_msg = await ws.receive(timeout=5)
-        auth_data = auth_msg.json()
-        if auth_data.get("auth") != _auth_token:
-            await ws.close(code=4001, message=b"Unauthorized")
+    # Auth check via first message when protection is enabled.  An open
+    # dashboard must not require a meaningless empty-token handshake.
+    if _auth_token:
+        try:
+            auth_msg = await ws.receive(timeout=5)
+            auth_data = auth_msg.json()
+            supplied = str(auth_data.get("auth") or "")
+            if not hmac.compare_digest(
+                supplied.encode("utf-8"), _auth_token.encode("utf-8"),
+            ):
+                await ws.close(code=4001, message=b"Unauthorized")
+                return ws
+        except Exception:
+            await ws.close(code=4002, message=b"Auth timeout")
             return ws
-    except Exception:
-        await ws.close(code=4002, message=b"Auth timeout")
-        return ws
 
     _ws_clients.add(ws)
     logger.info("WebSocket client connected (%d total)", len(_ws_clients))

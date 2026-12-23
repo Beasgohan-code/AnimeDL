@@ -77,6 +77,27 @@ function get(path) {
     checks[`view ${v} has content`] = (node?.textContent || "").trim().length > 40;
   }
 
+  // In-app navigation must create real browser history entries, and the
+  // command palette must restore focus when dismissed with Escape.
+  const historyBefore = window.history.length;
+  d.querySelector('[data-view="overview"]').click();
+  await new Promise(r => setTimeout(r, 80));
+  d.querySelector('[data-view="commands"]').click();
+  await new Promise(r => setTimeout(r, 80));
+  checks["console navigation uses browser history"] = window.history.length === historyBefore + 2;
+  window.history.back();
+  await new Promise(r => setTimeout(r, 180));
+  checks["browser back restores console view"] = window.location.hash === "#/overview" &&
+    !d.querySelector("#view-overview").hidden;
+
+  const paletteTrigger = d.querySelector("#paletteOpen");
+  paletteTrigger.focus();
+  paletteTrigger.click();
+  checks["command palette opens"] = !d.querySelector("#palette").hidden;
+  d.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  checks["command palette restores focus"] = d.querySelector("#palette").hidden &&
+    d.activeElement === paletteTrigger;
+
   checks["complete source inventory"] =
     d.querySelectorAll("#sourceList .source-row").length === (api.sources || []).length;
   checks["aggregate service health"] = /6\/6 services ready/.test(text("#serviceList"));

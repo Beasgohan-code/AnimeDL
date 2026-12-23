@@ -339,7 +339,7 @@
     $("#pageTitle").textContent = title;
     $("#pageSub").textContent = sub;
     document.title = `AnimeDL — ${title}`;
-    if (push && location.hash !== `#/${route}`) history.replaceState(null, "", `#/${route}`);
+    if (push && location.hash !== `#/${route}`) history.pushState(null, "", `#/${route}`);
     if (route === "logs") loadLogs();
     if (route === "links") loadLinkHistory();
     // Render the destination immediately — never leave a tab blank until the
@@ -1082,7 +1082,7 @@
 
   /* ---------------------------------------------------------------- commands */
   function renderCommands(d) {
-    const groups = d.commands || [];
+    const groups = Array.isArray(d.commands) ? d.commands.filter(Boolean) : [];
     const q = ($("#cmdSearch").value || "").toLowerCase().trim();
     const host = $("#cmdGroups");
     if (!groups.length) {
@@ -1093,8 +1093,11 @@
     const filtered = groups
       .map((g) => ({
         ...g,
-        items: (g.items || []).filter(
-          (c) => !q || c.cmd.toLowerCase().includes(q) || (c.desc || "").toLowerCase().includes(q)),
+        items: (Array.isArray(g.items) ? g.items : []).filter((c) => {
+          const command = String(c?.cmd || "").toLowerCase();
+          const description = String(c?.desc || "").toLowerCase();
+          return !q || command.includes(q) || description.includes(q);
+        }),
       }))
       .filter((g) => g.items.length);
     if (!filtered.length) {
@@ -1108,10 +1111,10 @@
           ${g.items.map((c) => `
             <div class="row">
               <div class="row-main">
-                <div class="row-title mono" style="color:var(--acc-2)">${esc(c.cmd)}</div>
-                <div class="row-sub">${esc(c.desc || "")}</div>
+                <div class="row-title mono" style="color:var(--acc-2)">${esc(c?.cmd)}</div>
+                <div class="row-sub">${esc(c?.desc || "")}</div>
               </div>
-              ${c.admin ? `<div class="row-meta"><span class="chip warn">admin</span></div>` : ""}
+              ${c?.admin ? `<div class="row-meta"><span class="chip warn">admin</span></div>` : ""}
             </div>`).join("")}
         </div>
       </div>`).join("");
@@ -1131,7 +1134,9 @@
 
   function renderLogs() {
     const lvl = state.logLevel;
-    const lines = state.logs.filter((l) => lvl === "all" || l.level === lvl);
+    const lines = (Array.isArray(state.logs) ? state.logs : []).filter(
+      (l) => l && (lvl === "all" || String(l.level || "info") === lvl),
+    );
     const host = $("#logList");
     if (!lines.length) {
       host.innerHTML = `<div class="empty">${icon("i-clip")}<b>No log lines</b><span>Nothing matches this filter.</span></div>`;
@@ -1140,7 +1145,7 @@
     host.innerHTML = lines.map((l) => `
       <div class="row" style="align-items:flex-start">
         <span class="chip ${l.level === "error" ? "bad" : l.level === "warning" ? "warn" : ""}" style="flex:none">
-          ${esc((l.level || "info").slice(0, 4).toUpperCase())}</span>
+          ${esc(String(l.level || "info").slice(0, 4).toUpperCase())}</span>
         <div class="row-main">
           <div class="row-title" style="white-space:pre-wrap;font-weight:450">${esc(neutralize(l.text))}</div>
         </div>
@@ -1332,8 +1337,10 @@
       startPolling();
       toast("Console unlocked", "ok");
     } catch (e) {
-      $("#gateErr").textContent = e.code === 401 ? "That token was rejected." : `Connection error: ${e.message}`;
+      $("#gateErr").textContent = e.code === 401
+        ? "That token was rejected." : "Connection error; please try again.";
       state.token = "";
+      store.set("token", "");
     }
   }
 
@@ -1357,34 +1364,51 @@
       { group: "Actions", label: "Open /health JSON", icon: "i-heart", run: () => window.open("/health", "_blank", "noopener") },
       { group: "Actions", label: "Sign out of console", icon: "i-key", run: () => { store.set("token", ""); state.token = ""; showGate(); } },
     );
-    ((state.data && state.data.commands) || []).forEach((g) => {
-      (g.items || []).forEach((c) => {
+    const commandGroups = state.data && Array.isArray(state.data.commands)
+      ? state.data.commands.filter(Boolean) : [];
+    commandGroups.forEach((g) => {
+      (Array.isArray(g.items) ? g.items : []).forEach((c) => {
+        const command = String(c?.cmd || "").trim();
+        if (!command) return;
         PALETTE_ACTIONS.push({
-          group: "Telegram", label: c.cmd, hint: c.desc || g.name, icon: "i-term",
-          run: () => copy(c.cmd, `Copied ${c.cmd}`),
+          group: "Telegram", label: command,
+          hint: String(c?.desc || g.name || ""), icon: "i-term",
+          run: () => copy(command, `Copied ${command}`),
         });
       });
     });
   }
 
   let paletteSel = 0, paletteItems = [];
+  let paletteReturnFocus = null;
 
   function openPalette() {
+    const palette = $("#palette");
+    if (palette.hidden) paletteReturnFocus = document.activeElement;
     buildPalette();
-    $("#palette").hidden = false;
+    palette.hidden = false;
     const input = $("#paletteInput");
     input.value = "";
     paletteSel = 0;
     renderPalette("");
     setTimeout(() => input.focus(), 40);
   }
-  function closePalette() { $("#palette").hidden = true; }
+  function closePalette() {
+    const palette = $("#palette");
+    if (palette.hidden) return;
+    palette.hidden = true;
+    if (paletteReturnFocus?.isConnected) paletteReturnFocus.focus();
+    paletteReturnFocus = null;
+  }
 
   function renderPalette(q) {
     q = q.toLowerCase().trim();
-    paletteItems = PALETTE_ACTIONS.filter(
-      (a) => !q || a.label.toLowerCase().includes(q) || (a.group || "").toLowerCase().includes(q) || (a.hint || "").toLowerCase().includes(q),
-    ).slice(0, 40);
+    paletteItems = PALETTE_ACTIONS.filter((a) => {
+      const label = String(a.label || "").toLowerCase();
+      const group = String(a.group || "").toLowerCase();
+      const hint = String(a.hint || "").toLowerCase();
+      return !q || label.includes(q) || group.includes(q) || hint.includes(q);
+    }).slice(0, 40);
     paletteSel = clamp(paletteSel, 0, Math.max(0, paletteItems.length - 1));
     const host = $("#paletteList");
     if (!paletteItems.length) {
@@ -1395,7 +1419,7 @@
     host.innerHTML = paletteItems.map((a, i) => {
       const head = a.group !== lastGroup ? `<div class="palette-group">${esc(a.group)}</div>` : "";
       lastGroup = a.group;
-      return `${head}<button class="palette-item" data-idx="${i}" aria-selected="${i === paletteSel}">
+      return `${head}<button type="button" class="palette-item" data-idx="${i}" aria-selected="${i === paletteSel}">
         ${icon(a.icon || "i-info")}<span>${esc(a.label)}</span>
         ${a.hint ? `<span class="hint">${esc(a.hint)}</span>` : ""}</button>`;
     }).join("");
@@ -1457,6 +1481,7 @@
     $$("[data-nav]").forEach((b) =>
       b.addEventListener("click", () => navigate(b.dataset.nav)));
     window.addEventListener("hashchange", () => navigate(routeFromHash(), { push: false }));
+    window.addEventListener("popstate", () => navigate(routeFromHash(), { push: false }));
 
     $("#btnRefresh").addEventListener("click", async () => {
       const button = $("#btnRefresh");
