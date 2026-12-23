@@ -65,6 +65,40 @@ COMMANDS = [
     ]},
 ]
 
+def link_preview(url: str = "https://example.com/anime/frieren") -> dict:
+    """A deterministic demo payload for the dependency-free preview harness."""
+    return {
+        "ok": True,
+        "url": url,
+        "metadata": {
+            "title": "Frieren: Beyond Journey's End — Episode 12",
+            "description": "A rich preview card with OpenGraph, JSON-LD, related links and media metadata.",
+            "image": "https://images.example/frieren-ep12.jpg",
+            "site_name": "AnimeDL Demo",
+            "type": "video.episode",
+            "url": url,
+            "canonical": url,
+            "author": "AnimeDL Demo",
+            "published": "2026-12-06",
+            "modified": "2026-12-06",
+            "year": "2026",
+            "rating": "8.7",
+            "duration": "PT24M",
+            "keywords": ["anime", "Frieren", "episode 12"],
+            "genres": ["Adventure", "Fantasy"],
+        },
+        "links": [
+            {"text": "Episode 12 · 1080p", "url": "https://example.com/anime/frieren/12/1080p"},
+            {"text": "Episode guide", "url": "https://example.com/anime/frieren/episodes"},
+        ],
+        "media": [
+            {"type": "image", "url": "https://images.example/frieren-ep12.jpg"},
+            {"type": "video", "url": "https://cdn.example/frieren-12.m3u8"},
+        ],
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 ACTIVITY = [
     ("Frieren S01E12 downloaded — 1080p Dual Audio", "ok"),
     ("Uploaded “Frieren - 12.mkv” to Telegram (1.2 GB)", "ok"),
@@ -86,8 +120,15 @@ def status() -> dict:
     sources = []
     for sid, label, host, ok, lat in SOURCES:
         sources.append({"id": sid, "label": label, "host": host, "ok": ok,
-                        "latency_ms": lat, "note": "12 result(s)" if ok else "unreachable",
-                        "breaker": not ok})
+                        "reachable": ok, "probed": True, "probe": "ok" if ok else "error",
+                        "state": "good" if ok else "down", "health": "good" if ok else "down",
+                        "adult": False, "engine": "provider", "latency_ms": lat,
+                        "note": "12 result(s)" if ok else "unreachable", "breaker": not ok})
+    source_health = {
+        "total": len(sources), "good": sum(s["state"] == "good" for s in sources),
+        "shaky": 0, "down": sum(s["state"] == "down" for s in sources),
+        "unknown": 0, "restricted": 0, "probed": len(sources), "adult": 0,
+    }
     activity = []
     for i, (text, lvl) in enumerate(ACTIVITY):
         activity.append({"text": text, "level": lvl, "ts": int(time.time()) - i * 47})
@@ -163,8 +204,10 @@ def status() -> dict:
             {"name": "aria2", "ok": True, "note": "multi-connection"},
             {"name": "pymongo", "ok": True, "note": "database driver"},
         ],
-        "catalog": {"sources": 133, "installed": True},
+        "catalog": {"sources": len(sources), "installed": True, "health": source_health},
         "sources": sources,
+        "source_health": source_health,
+        "link_previews": [link_preview()],
         "commands": COMMANDS,
         "activity": activity,
         "session": {"host": "animedl-7d9f", "platform": "Linux 5.15.0", "python": "3.11.9",
@@ -200,6 +243,47 @@ async def h_ok(_request):
     return web.json_response({"ok": True, "message": "demo"})
 
 
+async def h_probe(_request):
+    state = status()
+    return web.json_response({"ok": True, "sources": state["sources"], "state": state})
+
+
+async def h_sources(_request):
+    state = status()
+    return web.json_response({"ok": True, "sources": state["sources"],
+                              "source_health": state["source_health"], "catalog": state["catalog"]})
+
+
+async def h_source_probe(request):
+    source_id = request.match_info.get("source_id", "")
+    state = status()
+    source = next((item for item in state["sources"] if item["id"] == source_id), None)
+    if source is None:
+        return web.json_response({"ok": False, "message": "Unknown source"}, status=404)
+    return web.json_response({"ok": True, "source": source, "state": state})
+
+
+async def h_links(_request):
+    return web.json_response({"ok": True, "links": [link_preview()], "previews": [link_preview()]})
+
+
+async def h_link_preview(request):
+    if request.method == "GET":
+        url = request.query.get("url", "")
+    else:
+        try:
+            payload = await request.json()
+            url = payload.get("url", "")
+        except Exception:
+            return web.json_response({"ok": False, "error": "Invalid JSON"}, status=400)
+    if not url or not str(url).startswith(("http://", "https://")):
+        return web.json_response({"ok": False, "error": "Enter a public HTTP(S) URL"}, status=400)
+    preview = link_preview(str(url))
+    return web.json_response({"ok": True, "preview": preview, "url": preview["url"],
+                              "metadata": preview["metadata"], "links": preview["links"],
+                              "media": preview["media"]})
+
+
 async def h_index(_request):
     return web.FileResponse(PUBLIC / "index.html")
 
@@ -215,7 +299,12 @@ def main() -> int:
     app.router.add_get("/api/v1/ping", h_ping)
     app.router.add_post("/api/v1/cancel", h_ok)
     app.router.add_post("/api/v1/queue/clear", h_ok)
-    app.router.add_post("/api/v1/sources/probe", h_status)
+    app.router.add_post("/api/v1/sources/probe", h_probe)
+    app.router.add_get("/api/v1/sources", h_sources)
+    app.router.add_post("/api/v1/sources/{source_id}/probe", h_source_probe)
+    app.router.add_get("/api/v1/links/preview", h_link_preview)
+    app.router.add_post("/api/v1/links/preview", h_link_preview)
+    app.router.add_get("/api/v1/links", h_links)
     app.router.add_get("/health", h_ping)
     app.router.add_static("/assets", PUBLIC)
     # Bare filenames too, so the console works whether index.html is served

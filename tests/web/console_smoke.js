@@ -67,7 +67,7 @@ function get(path) {
   };
 
   // navigate every view and make sure nothing throws / stays blank
-  const views = ["overview","queue","activity","system","sources","commands","logs","settings"];
+  const views = ["overview","queue","activity","system","sources","links","commands","logs","settings"];
   for (const v of views) {
     window.location.hash = "#/" + v;
     window.dispatchEvent(new window.HashChangeEvent("hashchange"));
@@ -76,6 +76,24 @@ function get(path) {
     checks[`view ${v} visible`] = node && !node.hidden;
     checks[`view ${v} has content`] = (node?.textContent || "").trim().length > 40;
   }
+
+  checks["complete source inventory"] =
+    d.querySelectorAll("#sourceList .source-row").length === (api.sources || []).length;
+  checks["source health controls"] = !!d.querySelector("#sourceSearch") && !!d.querySelector("#sourceFilter");
+  checks["link preview form"] = !!d.querySelector("#linkPreviewForm") && !!d.querySelector("#linkUrl");
+
+  // Exercise the real preview form against the demo API, not just its markup.
+  window.location.hash = "#/links";
+  window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+  await new Promise(r => setTimeout(r, 120));
+  if (api.link_previews?.[0]?.url) {
+    d.querySelector("#linkUrl").value = api.link_previews[0].url;
+    d.querySelector("#linkPreviewForm").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+    await new Promise(r => setTimeout(r, 450));
+  }
+  checks["link metadata card"] = /Metadata & details/.test(text("#linkPreviewResult")) &&
+    /Frieren/.test(text("#linkPreviewResult"));
+  checks["related link details"] = !!d.querySelector("#linkPreviewResult .rich-details");
 
   // --- accessibility floor (keyboard + screen reader basics) ---
   const skip = d.querySelector(".skip-link");

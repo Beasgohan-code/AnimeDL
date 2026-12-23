@@ -28,6 +28,36 @@
     ));
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
+  const CARD_EMOJI = {
+    "i-dl": "📥", "i-up": "📤", "i-heart": "💓", "i-clock": "🕘", "i-queue": "🗂️",
+    "i-scroll": "📜", "i-cpu": "🖥️", "i-mem": "🧠", "i-disk": "💽", "i-shield": "🛡️",
+    "i-fork": "🌿", "i-layers": "🛰️", "i-plug": "🔌", "i-key": "🔑", "i-term": "⌨️",
+    "i-clip": "📋", "i-sliders": "🎛️", "i-sun": "☀️", "i-star": "✨",
+  };
+  const NAV_EMOJI = { overview: "🏠", queue: "🗂️", activity: "📜", system: "🖥️", sources: "🛰️", links: "🔗", commands: "⌨️", logs: "📋", settings: "🎛️" };
+
+  function decorateRichUI() {
+    // A single decoration pass keeps the original dependency-free shell while
+    // giving every existing card the same premium visual language.
+    $$(".card").forEach((card) => card.classList.add("rich-card"));
+    $$(".card-title").forEach((title) => {
+      if (title.querySelector(".title-emoji")) return;
+      const use = title.querySelector("use");
+      const emoji = CARD_EMOJI[(use?.getAttribute("href") || "").replace("#", "")];
+      if (emoji) title.insertAdjacentHTML("afterbegin", `<span class="title-emoji" aria-hidden="true">${emoji}</span>`);
+    });
+    $$(".nav-item").forEach((item) => {
+      if (item.querySelector(".nav-emoji")) return;
+      const emoji = NAV_EMOJI[item.dataset.view];
+      if (emoji) item.querySelector("span")?.insertAdjacentHTML("beforeend", ` <b class="nav-emoji" aria-hidden="true">${emoji}</b>`);
+    });
+    $$(".empty").forEach((empty) => {
+      if (empty.querySelector(".empty-emoji")) return;
+      const title = empty.querySelector("b");
+      if (title) title.insertAdjacentHTML("beforebegin", '<span class="empty-emoji" aria-hidden="true">✨</span>');
+    });
+  }
+
   const fmtBytes = (n) => {
     n = Number(n) || 0;
     if (n <= 0) return "0 B";
@@ -79,6 +109,9 @@
     route: "overview",
     feedFilter: "all",
     logLevel: "all",
+    sourceQuery: "",
+    sourceFilter: "all",
+    activePreview: null,
     logs: [],
     ws: null,
     wsOpen: false,
@@ -94,14 +127,25 @@
       if (state.token) headers.Authorization = `Bearer ${state.token}`;
       const res = await fetch(path, Object.assign({ cache: "no-store" }, opts, { headers }));
       if (res.status === 401) { const err = new Error("unauthorized"); err.code = 401; throw err; }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        let payload = {};
+        try { payload = await res.json(); } catch { /* non-JSON upstream */ }
+        const err = new Error(payload.error || payload.message || `HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
       return res.json();
     },
     status: () => API.call("/api/v1/status"),
     logs: (n = 200) => API.call(`/api/v1/logs?n=${n}`),
     cancel: () => API.call("/api/v1/cancel", { method: "POST" }),
     clearQueue: () => API.call("/api/v1/queue/clear", { method: "POST" }),
-    probeSources: () => API.call("/api/v1/sources/probe", { method: "POST" }),
+    probeSources: (all = true) => API.call(`/api/v1/sources/probe${all ? "?all=1" : ""}`, { method: "POST" }),
+    sources: () => API.call("/api/v1/sources"),
+    links: () => API.call("/api/v1/links"),
+    previewLink: (url) => API.call("/api/v1/links/preview", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }),
+    }),
   };
 
   /* ------------------------------------------------------------------ toasts */
@@ -254,7 +298,8 @@
     queue: ["Queue", "Pending work and delivered files"],
     activity: ["Activity", "Everything the bot has done"],
     system: ["System", "Host vitals, keep-alive and watchdog"],
-    sources: ["Sources", "Provider reachability and engines"],
+    sources: ["Sources", "Complete source health and provider engines"],
+    links: ["Links", "Safe previews, metadata and link details"],
     commands: ["Commands", "Full Telegram command reference"],
     logs: ["Logs", "Tail of the bot log"],
     settings: ["Settings", "Console preferences"],
@@ -272,6 +317,7 @@
     document.title = `AnimeDL — ${title}`;
     if (push && location.hash !== `#/${route}`) history.replaceState(null, "", `#/${route}`);
     if (route === "logs") loadLogs();
+    if (route === "links") loadLinkHistory();
     // Render the destination immediately — never leave a tab blank until the
     // next poll tick.
     if (state.data) render();
@@ -310,6 +356,9 @@
 
     const badges = [];
     badges.push(`<span class="chip ${d.telegram?.connected === false ? "bad" : "ok"}"><i class="dot"></i>Telegram ${d.telegram?.connected === false ? "offline" : "connected"}</span>`);
+    const sourceHealth = d.source_health || _sourceSummaryLocal(d.sources || []);
+    badges.push(`<span class="chip ${sourceHealth.down ? "bad" : sourceHealth.probed ? "ok" : ""}"><span aria-hidden="true">🩺</span>${esc(sourceHealth.probed || 0)}/${esc(sourceHealth.total || d.sources?.length || 0)} sources probed</span>`);
+    badges.push(`<span class="chip acc"><span aria-hidden="true">🔗</span>${esc((d.link_previews || []).length)} previews</span>`);
     badges.push(`<span class="chip acc">${icon("i-bolt")}${esc(d.task?.engine || "idle engine")}</span>`);
     badges.push(`<span class="chip">${icon("i-clock")}up ${esc(fmtUptime(d.uptime_s))}</span>`);
     if (d.system?.disk_percent >= 90) badges.push(`<span class="chip bad">${icon("i-disk")}disk ${Math.round(d.system.disk_percent)}%</span>`);
@@ -328,25 +377,25 @@
 
     const kpis = [
       {
-        label: "Downloaded", icon: "i-dl",
+        label: "Downloaded", icon: "i-dl", emoji: "📥",
         value: fmtBytes(d.transfer?.total_down_bytes),
         foot: `${d.stats?.total_tasks || 0} lifetime tasks`,
         spark: sparkline(state.history.down, { color: "var(--acc)" }),
       },
       {
-        label: "Files delivered", icon: "i-up",
+        label: "Files delivered", icon: "i-up", emoji: "📤",
         value: String(d.transfer?.files_sent ?? 0), small: "files",
         foot: `${fmtBytes(d.stats?.total_uploaded_bytes)} uploaded`,
         spark: sparkline(state.history.queue, { color: "var(--acc-2)" }),
       },
       {
-        label: "Queue", icon: "i-queue",
+        label: "Queue", icon: "i-queue", emoji: "🗂️",
         value: String(d.queue?.pending ?? 0), small: d.queue?.pending === 1 ? "task" : "tasks",
         foot: d.queue?.current ? "1 running now" : "nothing running",
         spark: sparkline(state.history.queue, { color: "var(--info)" }),
       },
       {
-        label: "CPU load", icon: "i-cpu",
+        label: "CPU load", icon: "i-cpu", emoji: "🖥️",
         value: `${Math.round(Number(d.system?.cpu) || 0)}`, small: "%",
         foot: `RAM ${Math.round(Number(d.system?.ram_percent) || 0)}% · disk ${Math.round(Number(d.system?.disk_percent) || 0)}%`,
         spark: sparkline(state.history.cpu, { color: "var(--warn)" }),
@@ -354,8 +403,8 @@
     ];
 
     $("#kpis").innerHTML = kpis.map((k) => `
-      <article class="card kpi">
-        <div class="kpi-label">${icon(k.icon)}${esc(k.label)}</div>
+      <article class="card kpi rich-card">
+        <div class="kpi-label"><span class="kpi-emoji" aria-hidden="true">${k.emoji || "✨"}</span>${esc(k.label)}</div>
         <div class="kpi-value">${esc(k.value)}${k.small ? `<small>${esc(k.small)}</small>` : ""}</div>
         <div class="kpi-foot">
           <span class="kpi-delta">${esc(k.foot)}</span>
@@ -455,7 +504,7 @@
           <div class="row-title" title="${esc(it.first_link || it.title || "")}">${esc(it.title || it.first_link || "Queued task")}</div>
           <div class="row-sub">${esc(it.mode || "leech")}${it.links ? ` · ${it.links} link${it.links > 1 ? "s" : ""}` : ""}${it.added_at ? ` · added ${fmtAgo(it.added_at)}` : ""}</div>
         </div>
-        <div class="row-meta"><span class="chip">${esc(it.mode || "leech")}</span></div>
+        <div class="row-meta">${safeWebUrl(it.first_link) ? `<button type="button" class="btn sm ghost" data-preview-url="${esc(it.first_link)}" aria-label="Preview ${esc(it.title || it.first_link)}">🔗 Preview</button>` : ""}<span class="chip">${esc(it.mode || "leech")}</span></div>
       </div>`).join("");
   }
 
@@ -586,46 +635,85 @@
 
   /* ----------------------------------------------------------------- sources */
   const SOURCE_FAIL_HINT = "unreachable";
+  const SOURCE_EMOJI = { good: "✅", shaky: "🟡", down: "🔴", restricted: "🔒", unknown: "❓" };
+
+  function sourceState(source) {
+    if (source.state) return source.state;
+    if (source.adult) return "restricted";
+    if (!source.probed && source.probe === "not_probed") return "unknown";
+    return source.ok ? "good" : source.breaker ? "down" : "shaky";
+  }
 
   function renderSources(d) {
     const sources = d.sources || [];
+    const health = d.source_health || _sourceSummaryLocal(sources);
+    const query = (state.sourceQuery || "").trim().toLowerCase();
+    const filter = state.sourceFilter || "all";
+    const visible = sources.filter((source) => {
+      const stateName = sourceState(source);
+      const haystack = `${source.label || ""} ${source.name || ""} ${source.id || ""} ${source.host || ""}`.toLowerCase();
+      return (!query || haystack.includes(query)) && (filter === "all" || stateName === filter);
+    });
+
+    const kpis = [
+      { label: "Configured", value: health.total ?? sources.length, note: "complete registry", emoji: "🗂️", kind: "" },
+      { label: "Healthy", value: health.good || 0, note: `${health.probed || 0} live probes`, emoji: "✅", kind: "ok" },
+      { label: "Attention", value: (health.shaky || 0) + (health.down || 0), note: `${health.down || 0} down · ${health.shaky || 0} shaky`, emoji: "🟡", kind: "warn" },
+      { label: "Not probed", value: health.unknown || 0, note: `${health.restricted || 0} restricted`, emoji: "❓", kind: "" },
+    ];
+    $("#sourceKpis").innerHTML = kpis.map((kpi) => `
+      <article class="card kpi rich-card source-kpi ${kpi.kind}">
+        <div class="kpi-label"><span aria-hidden="true">${kpi.emoji}</span>${esc(kpi.label)}</div>
+        <div class="kpi-value">${esc(kpi.value)}</div>
+        <div class="kpi-foot"><span class="kpi-delta">${esc(kpi.note)}</span></div>
+      </article>`).join("");
+
     const list = $("#sourceList");
     if (!sources.length) {
-      list.innerHTML = `<div class="empty">${icon("i-layers")}<b>No probe data</b>
-        <span>Hit “Test now” to probe every provider with a live search.</span></div>`;
+      list.innerHTML = `<div class="empty"><span class="empty-emoji" aria-hidden="true">🛰️</span><b>No source registry</b>
+        <span>The catalog could not be loaded. Existing download behavior is unchanged.</span></div>`;
+    } else if (!visible.length) {
+      list.innerHTML = `<div class="empty"><span class="empty-emoji" aria-hidden="true">🔎</span><b>No matching sources</b>
+        <span>Try a different name, host, or health filter.</span></div>`;
     } else {
-      list.innerHTML = sources.map((s) => `
-        <div class="row">
-          <span class="row-idx" style="background:${s.ok ? "color-mix(in srgb, var(--ok) 20%, transparent)" : "color-mix(in srgb, var(--bad) 20%, transparent)"};color:${s.ok ? "var(--ok)" : "var(--bad)"}">
-            ${s.ok ? "✓" : "✕"}</span>
+      list.innerHTML = visible.map((source) => {
+        const stateName = sourceState(source);
+        const label = source.label || source.name || source.id;
+        const note = source.note || (source.probed ? (source.ok ? "reachable" : SOURCE_FAIL_HINT) : "not probed yet");
+        return `<div class="row source-row state-${esc(stateName)}" data-source-id="${esc(source.id)}">
+          <span class="source-emoji" aria-hidden="true">${SOURCE_EMOJI[stateName] || "❓"}</span>
           <div class="row-main">
-            <div class="row-title">${esc(s.label || s.id)}</div>
-            <div class="row-sub">${esc(s.note || (s.ok ? "reachable" : SOURCE_FAIL_HINT))}${
-              s.host ? ` · ${esc(s.host)}` : ""}</div>
+            <div class="row-title">${esc(label)} ${source.adult ? `<span class="chip warn">🔒 18+</span>` : ""}</div>
+            <div class="row-sub">${esc(note)}${source.host ? ` · ${esc(source.host)}` : ""}${source.engine ? ` · ${esc(source.engine)}` : ""}</div>
           </div>
           <div class="row-meta">
-            ${s.latency_ms != null ? `<span class="chip">${Math.round(s.latency_ms)} ms</span>` : ""}
-            ${s.breaker ? `<span class="chip warn">breaker open</span>` : ""}
-            ${s.ok ? `<span class="chip ok"><i class="dot"></i>up</span>` : `<span class="chip bad"><i class="dot"></i>down</span>`}
+            ${source.latency_ms != null ? `<span class="chip">${Math.round(source.latency_ms)} ms</span>` : ""}
+            ${source.breaker ? `<span class="chip warn">breaker open</span>` : ""}
+            <span class="chip ${stateName === "good" ? "ok" : stateName === "down" ? "bad" : stateName === "shaky" ? "warn" : ""}">${SOURCE_EMOJI[stateName] || "❓"} ${esc(stateName)}</span>
+            <button type="button" class="btn sm ghost source-probe" data-source-probe="${esc(source.id)}" aria-label="Probe ${esc(label)}">↻</button>
           </div>
-        </div>`).join("");
+        </div>`;
+      }).join("");
     }
+    $("#sourceVisibleCount").textContent = `${visible.length} of ${sources.length} shown`;
 
     const engines = d.engines || [];
     $("#engineList").innerHTML = engines.length
-      ? engines.map((e) => `
+      ? engines.map((engine) => `
         <div class="row">
+          <span class="source-emoji" aria-hidden="true">${engine.ok !== false ? "🛠️" : "⚠️"}</span>
           <div class="row-main">
-            <div class="row-title">${esc(e.name)}</div>
-            <div class="row-sub">${esc(e.note || "")}</div>
+            <div class="row-title">${esc(engine.name)}</div>
+            <div class="row-sub">${esc(engine.note || "")}</div>
           </div>
-          <div class="row-meta">${chipState(e.ok !== false, "ready", "missing")}</div>
+          <div class="row-meta">${chipState(engine.ok !== false, "ready", "missing")}</div>
         </div>`).join("")
-      : `<div class="empty">${icon("i-plug")}<b>No engine data</b><span>Binary, ffmpeg and downloader status appear here.</span></div>`;
+      : `<div class="empty"><span class="empty-emoji" aria-hidden="true">🛠️</span><b>No engine data</b><span>Binary, ffmpeg and downloader status appear here.</span></div>`;
 
     $("#configBody").innerHTML = kvRowsInner([
-      ["Anime sources", esc(sources.filter((s) => s.ok).length) + " / " + esc(sources.length)],
-      ["Anime catalog", esc(d.catalog?.sources ?? "133")],
+      ["Anime sources", `${esc((health.good || 0))} healthy / ${esc(health.total ?? sources.length)}`],
+      ["Anime catalog", esc(d.catalog?.sources ?? sources.length)],
+      ["Live probes", esc(health.probed || 0)],
       ["Mongo", d.session?.mongo ? `<span class="ok-t">connected</span>` : `<span class="warn-t">unknown</span>`],
       ["Upload mode", esc(d.settings?.stream_upload || "media")],
       ["Convert video", esc(d.settings?.convert_video ?? "—")],
@@ -635,6 +723,19 @@
       ["Bandwidth limit", esc(d.settings?.bandwidth_limit || "unlimited")],
       ["Config", configHealthChip(d.config)],
     ]);
+    decorateRichUI();
+  }
+
+  function _sourceSummaryLocal(sources) {
+    return {
+      total: sources.length,
+      good: sources.filter((source) => sourceState(source) === "good").length,
+      shaky: sources.filter((source) => sourceState(source) === "shaky").length,
+      down: sources.filter((source) => sourceState(source) === "down").length,
+      unknown: sources.filter((source) => sourceState(source) === "unknown").length,
+      restricted: sources.filter((source) => sourceState(source) === "restricted").length,
+      probed: sources.filter((source) => source.probed).length,
+    };
   }
 
   function configHealthChip(cfg) {
@@ -646,6 +747,145 @@
     if (problems) bits.push(`${problems} warning${problems === 1 ? "" : "s"}`);
     if (missing) bits.push(`${missing} missing`);
     return `<span class="warn-t" title="${esc((cfg.problems || []).join(" · ") || "required settings unset")}">${esc(bits.join(" · "))}</span>`;
+  }
+
+  /* ------------------------------------------------------------------- links */
+  function safeWebUrl(value) {
+    const raw = String(value || "").trim();
+    if (!raw) return "";
+    try {
+      const url = new URL(raw.startsWith("//") ? `${location.protocol}${raw}` : raw);
+      return url.protocol === "http:" || url.protocol === "https:" ? url.href : "";
+    } catch { return ""; }
+  }
+
+  function renderLinkCard(preview) {
+    if (!preview) return "";
+    if (preview.error) {
+      return `<article class="card rich-card link-card link-error"><div class="card-head"><div class="card-title"><span class="title-emoji" aria-hidden="true">⚠️</span> Preview unavailable</div></div><p class="rich-lead">${esc(preview.error)}</p><code>${esc(preview.url || "")}</code></article>`;
+    }
+    if (preview.loading) {
+      return `<article class="card rich-card link-card"><div class="empty"><span class="empty-emoji loading-emoji" aria-hidden="true">✨</span><b>Reading public metadata…</b><span>${esc(preview.url || "")}</span></div></article>`;
+    }
+    const metadata = preview.metadata || preview || {};
+    const title = metadata.title || preview.url || "Untitled link";
+    const image = safeWebUrl(metadata.image);
+    const canonical = safeWebUrl(metadata.canonical || metadata.url || preview.url);
+    const keywords = Array.isArray(metadata.keywords) ? metadata.keywords.join(", ") : metadata.keywords;
+    const genres = Array.isArray(metadata.genres) ? metadata.genres.join(", ") : metadata.genres;
+    const rows = [
+      ["Site", esc(metadata.site_name || hostOf(preview.url || metadata.url))],
+      ["Type", esc(metadata.type)],
+      ["Canonical", canonical ? `<a href="${esc(canonical)}" target="_blank" rel="noopener noreferrer">${esc(hostOf(canonical))}</a>` : ""],
+      ["Author", esc(metadata.author)],
+      ["Published", esc(metadata.published)],
+      ["Modified", esc(metadata.modified)],
+      ["Year", esc(metadata.year)],
+      ["Rating", esc(metadata.rating)],
+      ["Duration", esc(metadata.duration)],
+      ["Keywords", esc(keywords)],
+      ["Genres", esc(genres)],
+    ].filter((row) => row[1] !== undefined && row[1] !== null && row[1] !== "");
+    const related = (Array.isArray(preview.links) ? preview.links : []).filter((link) => link && safeWebUrl(link.url)).slice(0, 12);
+    const media = (Array.isArray(preview.media) ? preview.media : []).filter((item) => item && safeWebUrl(item.url)).slice(0, 8);
+    return `<article class="card rich-card link-card">
+      <div class="link-card-hero ${image ? "has-image" : ""}">
+        ${image ? `<img class="link-cover" src="${esc(image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<div class="link-cover-fallback" aria-hidden="true">🎬</div>`}
+        <div class="link-card-heading">
+          <div class="link-eyebrow"><span aria-hidden="true">🔗</span>${esc(metadata.site_name || hostOf(preview.url || metadata.url) || "web preview")}</div>
+          <h3>${esc(title)}</h3>
+          ${metadata.description ? `<p>${esc(metadata.description)}</p>` : ""}
+          <div class="link-actions">
+            ${canonical ? `<a class="btn sm primary" href="${esc(canonical)}" target="_blank" rel="noopener noreferrer">Open original ↗</a>` : ""}
+            <button type="button" class="btn sm ghost" data-copy-url="${esc(preview.url || metadata.url || "")}">Copy URL</button>
+          </div>
+        </div>
+      </div>
+      <details class="rich-details" open>
+        <summary><span aria-hidden="true">📋</span> Metadata & details <span class="chip">${rows.length} fields</span></summary>
+        <div class="kv">${kvRowsInner(rows)}</div>
+      </details>
+      ${related.length ? `<details class="rich-details"><summary><span aria-hidden="true">🧭</span> Related links <span class="chip">${related.length}</span></summary><div class="link-related">${related.map((link) => `<a href="${esc(safeWebUrl(link.url))}" target="_blank" rel="noopener noreferrer"><span>${esc(link.text || hostOf(link.url))}</span><small>${esc(hostOf(link.url))}</small></a>`).join("")}</div></details>` : ""}
+      ${media.length ? `<details class="rich-details"><summary><span aria-hidden="true">🎞️</span> Media discovered <span class="chip">${media.length}</span></summary><div class="media-list">${media.map((item) => `<a href="${esc(safeWebUrl(item.url))}" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">${item.type === "video" ? "▶️" : "🖼️"}</span>${esc(hostOf(item.url))}</a>`).join("")}</div></details>` : ""}
+    </article>`;
+  }
+
+  function renderLinks(d) {
+    const previewData = d?.link_previews || state.data?.link_previews || [];
+    const previews = Array.isArray(previewData) ? previewData.filter(Boolean) : [];
+    const active = state.activePreview;
+    $("#linkPreviewResult").innerHTML = active ? renderLinkCard(active) : "";
+    const history = $("#linkHistory");
+    if (!previews.length) {
+      history.innerHTML = `<div class="empty"><span class="empty-emoji" aria-hidden="true">🔗</span><b>No previews yet</b><span>Paste a public link above. Previews stay in this dashboard session.</span></div>`;
+      return;
+    }
+    history.innerHTML = `<div class="link-history-grid">${previews.map((preview) => {
+      const metadata = preview.metadata || preview;
+      const url = safeWebUrl(preview.url || metadata.url);
+      return `<button type="button" class="history-card" data-preview-url="${esc(url)}">
+        <span class="history-emoji" aria-hidden="true">${metadata.image ? "🖼️" : "🔗"}</span>
+        <span class="history-body"><b>${esc(metadata.title || hostOf(url) || "Link preview")}</b><small>${esc(hostOf(url))}</small></span><span aria-hidden="true">↗</span>
+      </button>`;
+    }).join("")}</div>`;
+  }
+
+  async function previewLink(url) {
+    url = String(url || "").trim();
+    if (!url) { toast("Paste a link first", "info"); return; }
+    if (!safeWebUrl(url)) { toast("Only HTTP and HTTPS links are supported", "bad"); return; }
+    state.activePreview = { url, loading: true };
+    $("#linkPreviewStatus").textContent = "Fetching public metadata…";
+    const button = $("#btnLinkPreview");
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    renderLinks(state.data);
+    try {
+      const response = await API.previewLink(url);
+      const preview = response.preview || response;
+      if (!preview || typeof preview !== "object") throw new Error("Invalid preview response");
+      state.activePreview = preview;
+      const existing = (Array.isArray(state.data?.link_previews) ? state.data.link_previews : []).filter((item) => item && item.url !== preview.url);
+      state.data = state.data || {};
+      state.data.link_previews = [preview, ...existing].slice(0, 20);
+      $("#linkPreviewStatus").textContent = "Preview ready — metadata and related links are below.";
+      renderLinks(state.data);
+      toast("Link preview ready", "ok");
+    } catch (error) {
+      state.activePreview = { url, error: error.message || String(error) };
+      $("#linkPreviewStatus").textContent = error.message || "Preview failed";
+      renderLinks(state.data);
+      toast(`Preview failed: ${error.message || error}`, "bad");
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+
+  async function loadLinkHistory() {
+    try {
+      const response = await API.links();
+      if (state.data) state.data.link_previews = response.links || response.previews || [];
+      renderLinks(state.data);
+    } catch (error) {
+      // A missing history endpoint on an older compatible server must not
+      // prevent the manual preview form from working.
+      $("#linkPreviewStatus").textContent = "Preview form is ready; history is unavailable.";
+    }
+  }
+
+  async function probeOneSource(sourceId, button) {
+    if (!sourceId) return;
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    toast(`Probing ${sourceId}…`, "info");
+    try {
+      const response = await API.call(`/api/v1/sources/${encodeURIComponent(sourceId)}/probe`, { method: "POST" });
+      state.data = response.state || state.data;
+      render();
+      toast(response.source?.ok ? `${sourceId} is reachable` : `${sourceId}: ${response.source?.note || "needs attention"}`, response.source?.ok ? "ok" : "warn");
+    } catch (error) { toast(`Probe failed: ${error.message}`, "bad"); }
+    finally { button.disabled = false; button.removeAttribute("aria-busy"); }
   }
 
   /* ---------------------------------------------------------------- commands */
@@ -763,12 +1003,14 @@
     if (state.route === "activity") renderFeed($("#feedFull"), d.activity);
     if (state.route === "system") renderSystem(d);
     if (state.route === "sources") renderSources(d);
+    if (state.route === "links") renderLinks(d);
     if (state.route === "commands") renderCommands(d);
     if (state.route === "settings") renderSettings(d);
     // keep background widgets warm even when hidden
     if (state.route !== "overview") {
       renderTaskCard(d); renderVitals(d); renderQueueView(d);
     }
+    decorateRichUI();
   }
 
   /* -------------------------------------------------------------- data layer */
@@ -997,13 +1239,19 @@
   }
 
   async function probeSources() {
-    toast("Probing sources…", "info");
+    const button = $("#btnSourcePing");
+    if (button) { button.disabled = true; button.setAttribute("aria-busy", "true"); }
+    toast("Probing the complete source registry…", "info");
     try {
-      const res = await API.probeSources();
+      const res = await API.probeSources(true);
       state.data = res.state || state.data;
       render();
-      toast("Source probe finished", "ok");
+      const health = state.data?.source_health || {};
+      toast(`Probe finished — ${health.good || 0} healthy, ${health.down || 0} down`, health.down ? "warn" : "ok");
     } catch (e) { toast(`Probe failed: ${e.message}`, "bad"); }
+    finally {
+      if (button) { button.disabled = false; button.removeAttribute("aria-busy"); }
+    }
   }
 
   /* -------------------------------------------------------------------- wiring */
@@ -1055,6 +1303,39 @@
     });
 
     $("#cmdSearch")?.addEventListener("input", () => state.data && renderCommands(state.data));
+    $("#sourceSearch")?.addEventListener("input", (event) => {
+      state.sourceQuery = event.target.value;
+      if (state.data) renderSources(state.data);
+    });
+    $("#sourceFilter")?.addEventListener("change", (event) => {
+      state.sourceFilter = event.target.value;
+      if (state.data) renderSources(state.data);
+    });
+    $("#linkPreviewForm")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      previewLink($("#linkUrl").value);
+    });
+    $("#btnLinkRefresh")?.addEventListener("click", loadLinkHistory);
+
+    // Preview and probe buttons are rendered inside lists, so use one delegated
+    // listener instead of rebinding them on every five-second snapshot.
+    document.addEventListener("click", (event) => {
+      const previewButton = event.target.closest("[data-preview-url]");
+      if (previewButton) {
+        const url = previewButton.dataset.previewUrl;
+        navigate("links");
+        $("#linkUrl").value = url;
+        previewLink(url);
+        return;
+      }
+      const sourceButton = event.target.closest("[data-source-probe]");
+      if (sourceButton) {
+        probeOneSource(sourceButton.dataset.sourceProbe, sourceButton);
+        return;
+      }
+      const copyButton = event.target.closest("[data-copy-url]");
+      if (copyButton) copy(copyButton.dataset.copyUrl, "Copied link");
+    });
 
     $$("#feedFilter button").forEach((b) => b.addEventListener("click", () => {
       state.feedFilter = b.dataset.filter;
@@ -1134,7 +1415,7 @@
     const rows = (n) => Array.from({ length: n }, (_, i) =>
       `<div class="skel-row"><div class="skel skel-w${40 + ((i * 17) % 45)}"></div>` +
       `<div class="skel skel-sm"></div></div>`).join("");
-    ["#view-overview", "#view-system", "#view-sources", "#view-commands"].forEach((sel) => {
+    ["#view-overview", "#view-system", "#view-sources", "#view-links", "#view-commands"].forEach((sel) => {
       const node = $(sel);
       if (node && !node.querySelector(".skel")) {
         node.insertAdjacentHTML("afterbegin",
@@ -1165,6 +1446,7 @@
     state.token = store.get("token", "") || "";
     tokenFromURL();
 
+    decorateRichUI();
     wire();
     buildPalette();
     navigate(routeFromHash(), { push: false });

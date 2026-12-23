@@ -44,6 +44,7 @@
   <symbol id="i-clip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></symbol>
   <symbol id="i-fork" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.4"/><circle cx="18" cy="5" r="2.4"/><circle cx="12" cy="19" r="2.4"/><path d="M6 7.4v2.1a3 3 0 003 3h6a3 3 0 003-3V7.4M12 12.5v4.1"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="4"/><path d="M11 11l9 9M17 17l2-2M14 14l2-2"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1"/><path d="M14 11a5 5 0 0 0-7.1-.1l-2 2A5 5 0 0 0 12 20l1.1-1.1"/></symbol>
 </defs></svg>
 
 <!-- ─────────────────────────── auth gate ─────────────────────────── -->
@@ -92,6 +93,9 @@
     <nav class="nav" aria-label="Engine">
       <a class="nav-item" href="#/sources" data-view="sources" aria-label="Sources" title="Sources">
         <svg aria-hidden="true"><use href="#i-layers"/></svg><span>Sources</span>
+      </a>
+      <a class="nav-item" href="#/links" data-view="links" aria-label="Link previews" title="Link previews">
+        <svg aria-hidden="true"><use href="#i-link"/></svg><span>Links <b class="nav-emoji" aria-hidden="true">✨</b></span>
       </a>
       <a class="nav-item" href="#/commands" data-view="commands" aria-label="Commands" title="Commands">
         <svg aria-hidden="true"><use href="#i-term"/></svg><span>Commands</span>
@@ -144,6 +148,7 @@
             <h2 id="heroTitle">Good evening 👋</h2>
             <p id="heroSub">Everything is running smoothly. Transfers, queue and reliability are all live below.</p>
             <div class="hero-badges" id="heroBadges"></div>
+            <button type="button" class="btn sm premium hero-preview" data-nav="links"><span aria-hidden="true">✨</span> Preview a link</button>
           </div>
           <div class="hero-side">
             <div class="gauge" style="width:112px;height:112px" id="heroGauge"></div>
@@ -292,13 +297,26 @@
 
       <!-- ══════════════ SOURCES ══════════════ -->
       <section class="view" id="view-sources" hidden>
-        <article class="card">
+        <div class="grid cols-4 source-kpis" id="sourceKpis"></div>
+        <article class="card rich-card">
           <div class="card-head">
-            <div class="card-title"><svg aria-hidden="true"><use href="#i-layers"/></svg> Anime sources</div>
-            <div class="card-actions"><button type="button" class="btn sm success" id="btnSourcePing"><svg aria-hidden="true"><use href="#i-plug"/></svg> Test now</button></div>
+            <div class="card-title"><span class="title-emoji" aria-hidden="true">🩺</span><svg aria-hidden="true"><use href="#i-layers"/></svg> Anime source health</div>
+            <div class="card-actions"><button type="button" class="btn sm premium" id="btnSourcePing"><span aria-hidden="true">⚡</span> Probe all sources</button></div>
           </div>
-          <div class="list" id="sourceList"></div>
-          <div class="card-hint">Each source is probed with a real search. A tripped circuit breaker is retried automatically every 15&nbsp;minutes.</div>
+          <div class="source-toolbar">
+            <input type="text" id="sourceSearch" placeholder="Filter by name or host…" aria-label="Filter sources">
+            <select id="sourceFilter" aria-label="Filter source health">
+              <option value="all">All sources</option>
+              <option value="good">✅ Healthy</option>
+              <option value="shaky">🟡 Needs attention</option>
+              <option value="down">🔴 Down</option>
+              <option value="unknown">❓ Not probed</option>
+              <option value="restricted">🔒 Restricted</option>
+            </select>
+            <span class="chip" id="sourceVisibleCount">0 shown</span>
+          </div>
+          <div class="list source-list" id="sourceList"></div>
+          <div class="card-hint">Health is shown for the complete configured registry. “Not probed” is never reported as healthy; probing runs only when you ask.</div>
         </article>
 
         <div class="grid cols-2">
@@ -311,6 +329,34 @@
             <div class="kv" id="configBody"></div>
           </article>
         </div>
+      </section>
+
+      <!-- ══════════════ LINKS ══════════════ -->
+      <section class="view" id="view-links" hidden>
+        <article class="card rich-card link-composer">
+          <div class="card-head">
+            <div class="card-title"><span class="title-emoji" aria-hidden="true">🔗</span><svg aria-hidden="true"><use href="#i-link"/></svg> Link preview studio</div>
+            <span class="chip acc">✨ safe metadata</span>
+          </div>
+          <p class="rich-lead">Paste a public anime, episode, or download link. AnimeDL reads OpenGraph, JSON-LD, titles, descriptions, images, and related links without executing page scripts.</p>
+          <form class="link-form" id="linkPreviewForm">
+            <label class="sr-only" for="linkUrl">Public HTTP or HTTPS URL</label>
+            <input type="url" id="linkUrl" placeholder="https://example.com/anime/one-piece" autocomplete="off" required>
+            <button type="submit" class="btn premium" id="btnLinkPreview"><span aria-hidden="true">✨</span> Preview link</button>
+          </form>
+          <div class="link-form-note"><span aria-hidden="true">🔒</span> Only public HTTP(S) pages are fetched. Private networks, credentials, and unsafe schemes are blocked.</div>
+          <div id="linkPreviewStatus" class="link-status" role="status" aria-live="polite"></div>
+        </article>
+
+        <div id="linkPreviewResult"></div>
+
+        <article class="card rich-card">
+          <div class="card-head">
+            <div class="card-title"><span class="title-emoji" aria-hidden="true">🕘</span> Recent link previews</div>
+            <div class="card-actions"><button type="button" class="btn sm ghost" id="btnLinkRefresh"><span aria-hidden="true">↻</span> Refresh</button></div>
+          </div>
+          <div class="link-history" id="linkHistory"></div>
+        </article>
       </section>
 
       <!-- ══════════════ COMMANDS ══════════════ -->

@@ -18,12 +18,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import os
 import platform
 import re
 import socket
 import sys
+import threading
 import time
 from collections import deque
 from datetime import datetime, timezone
@@ -45,9 +48,30 @@ _auth_token: str = config.WEB_TOKEN or ""
 _started_monotonic = time.monotonic()
 _started_at = datetime.now(timezone.utc)
 _activity: deque = deque(maxlen=220)        # newest-first event ring buffer
-_source_cache: dict = {"at": 0.0, "items": []}
+_source_cache: dict = {"at": 0.0, "items": []}  # legacy probe results
+_source_probe_cache: dict = {}                 # latest result for every source id
+_inventory_cache: dict = {"at": 0.0, "items": []}
+_link_cache: dict = {"items": []}
+_source_lock = threading.RLock()
 _progress: dict = {}          # live transfer progress pushed by the engines
 _log_cache: dict = {"at": 0.0, "path": None, "size": 0, "lines": []}
+
+# Keep the dashboard importable on a partially installed bot.  The feature
+# module itself is guarded by the collectors below; a missing optional parser
+# must not take down the existing status endpoint.
+try:
+    from console_features import (
+        LinkPreviewError, build_source_inventory, fetch_link_metadata,
+        probe_source, source_health_summary,
+    )
+except Exception as exc:  # pragma: no cover - exercised on minimal installs
+    logger.debug("console feature helpers unavailable: %s", exc)
+    LinkPreviewError = ValueError
+    build_source_inventory = None
+    fetch_link_metadata = None
+    probe_source = None
+    source_health_summary = None
+
 
 SOURCE_LABELS = {
     "hianime": ("Hianime", "hianime.at"),
@@ -550,13 +574,131 @@ def _engines() -> list:
     return engines
 
 
-def _catalog() -> dict:
-    out = {"sources": 133, "installed": False}
+def _current_sources(force: bool = False) -> list[dict]:
+    """Return the complete registry plus the latest explicit probe results.
+
+    Inventory construction is cached briefly because importing the scraper
+    registry can be comparatively expensive.  Probe results are merged on
+    every snapshot so a successful/failed check appears immediately.
+    """
+    now = time.time()
+    with _source_lock:
+        if force or not _inventory_cache["items"] or now - _inventory_cache["at"] > 30:
+            items = []
+            if build_source_inventory is not None:
+                try:
+                    items = build_source_inventory(SOURCE_LABELS)
+                except Exception as exc:
+                    logger.debug("source inventory collector: %s", exc)
+            if not isinstance(items, list):
+                items = []
+            if not items:
+                # A minimal installation still gets a truthful, unprobed list
+                # instead of an empty dashboard or a fabricated healthy one.
+                try:
+                    from anime_sources.base import SOURCE_CYCLE, SOURCE_NAMES
+                    fallback_ids = list(dict.fromkeys([*SOURCE_CYCLE, *SOURCE_NAMES]))
+                except Exception:
+                    fallback_ids = [key for key in SOURCE_LABELS if key not in {"anikoto", "animesalt"}]
+                items = [
+                    {"id": key, "key": key,
+                     "label": SOURCE_LABELS.get(key, (key, ""))[0],
+                     "host": SOURCE_LABELS.get(key, ("", ""))[1],
+                     "state": "unknown", "health": "unknown", "adult": False,
+                     "engine": "legacy", "probed": False, "ok": False,
+                     "reachable": False, "note": "not probed yet", "breaker": False}
+                    for key in fallback_ids
+                ]
+            _inventory_cache.update(at=now, items=items)
+        items = [dict(item) for item in _inventory_cache["items"]]
+        results = dict(_source_probe_cache)
+        # Preserve the old cache as an input for clients which used the
+        # original probe route directly.
+        for old in _source_cache.get("items", []) or []:
+            if isinstance(old, dict) and old.get("id"):
+                results.setdefault(old["id"], old)
+        for item in items:
+            result = results.get(item.get("id"))
+            if result:
+                # Never let a probe result overwrite registry metadata such as
+                # adult permission or the display label.
+                for key, value in result.items():
+                    if key not in {"id", "key", "label", "name", "host", "base_url", "adult", "engine"}:
+                        item[key] = value
+        return items
+
+
+def _source_summary(items: list[dict]) -> dict:
+    if source_health_summary is not None:
+        try:
+            return source_health_summary(items)
+        except Exception:
+            pass
+    return {
+        "total": len(items),
+        "good": sum(1 for item in items if item.get("state") == "good"),
+        "shaky": sum(1 for item in items if item.get("state") == "shaky"),
+        "down": sum(1 for item in items if item.get("state") == "down"),
+        "unknown": sum(1 for item in items if item.get("state") == "unknown"),
+        "restricted": sum(1 for item in items if item.get("state") == "restricted"),
+        "probed": sum(1 for item in items if item.get("probed")),
+        "adult": sum(1 for item in items if item.get("adult")),
+    }
+
+
+def _catalog(items: list[dict] | None = None) -> dict:
+    items = _current_sources() if items is None else items
+    summary = _source_summary(items)
+    catalog_count = None
     try:
-        out["installed"] = (REPO_ROOT / "animedl" / "scraper" / "sites").is_dir()
+        from animedl.scraper import catalog
+        catalog_count = len(catalog.source_rows(include_adult=True))
+    except Exception as exc:
+        logger.debug("catalog count collector: %s", exc)
+    if catalog_count is None:
+        catalog_count = sum(1 for item in items if item.get("engine") == "catalog")
+    installed = False
+    try:
+        installed = (
+            (REPO_ROOT / "animedl" / "scraper" / "anime_sites.py").is_file()
+            or (REPO_ROOT / "animedl" / "scraper" / "sites").is_dir()
+        )
     except Exception:
         pass
-    return out
+    return {
+        # ``sources`` remains the catalog's numeric field used by the original
+        # UI and external consumers.  ``configured``/``total`` describe the
+        # larger union shown in the source-health inventory.
+        "sources": catalog_count,
+        "catalog_sources": catalog_count,
+        "total": len(items),
+        "configured": len(items),
+        "installed": installed,
+        "health": summary,
+        **summary,
+    }
+
+
+def _link_previews() -> list[dict]:
+    with _source_lock:
+        return [dict(item) for item in _link_cache.get("items", [])]
+
+
+def _cache_link_preview(preview: dict) -> None:
+    if not isinstance(preview, dict) or not preview.get("url"):
+        return
+    with _source_lock:
+        items = [item for item in _link_cache.get("items", []) if item.get("url") != preview.get("url")]
+        items.insert(0, preview)
+        _link_cache["items"] = items[:20]
+
+
+def _remember_probe_results(results: list[dict]) -> None:
+    with _source_lock:
+        for result in results:
+            if isinstance(result, dict) and result.get("id"):
+                _source_probe_cache[str(result["id"])] = dict(result)
+        _inventory_cache["at"] = 0
 
 
 def _commands() -> list:
@@ -679,8 +821,10 @@ def snapshot() -> dict:
     if system.get("disk_percent", 0) >= 95:
         status = "degraded"
 
-    if not _source_cache["items"]:
-        _warm_sources()
+    sources = _current_sources()
+    source_health = _source_summary(sources)
+    if source_health.get("down"):
+        status = "degraded"
 
     activity = list(_activity)
     if not activity:
@@ -705,8 +849,10 @@ def snapshot() -> dict:
         "watchdog": watchdog,
         "telegram": _telegram(),
         "engines": _engines(),
-        "catalog": _catalog(),
-        "sources": _source_cache["items"],
+        "catalog": _catalog(sources),
+        "sources": sources,
+        "source_health": source_health,
+        "link_previews": _link_previews(),
         "commands": _commands(),
         "activity": activity,
         "session": {
@@ -775,72 +921,238 @@ async def h_clear(request):
         return web.json_response({"ok": False, "message": f"Clear failed: {exc}"}, status=500)
 
 
-def probe_sources_blocking() -> list:
-    """Probe every in-process anime source with a cheap search. Blocking."""
-    results = []
+def _legacy_probe_entries() -> list[dict]:
+    inventory = {item.get("id"): item for item in _current_sources()}
     try:
-        from anime_sources import SOURCE_NAMES
+        from anime_sources.base import SOURCE_CYCLE, SOURCE_NAMES
+        # Keep SOURCE_NAMES' original order for legacy API consumers, then
+        # append any cycle entry that an older registry may have omitted.
+        order = list(SOURCE_NAMES) + [key for key in SOURCE_CYCLE if key not in SOURCE_NAMES]
     except Exception:
-        SOURCE_NAMES = list(SOURCE_LABELS)
+        order = list(SOURCE_LABELS)
+    entries = []
+    for source_id in order:
+        entry = dict(inventory.get(source_id) or {
+            "id": source_id, "label": SOURCE_LABELS.get(source_id, (source_id, ""))[0],
+            "host": SOURCE_LABELS.get(source_id, ("", ""))[1], "engine": "legacy",
+        })
+        entries.append(entry)
+    return entries
 
-    for source_id in SOURCE_NAMES:
-        label, host = SOURCE_LABELS.get(source_id, (source_id.title(), ""))
-        entry = {"id": source_id, "label": label, "host": host,
-                 "ok": False, "latency_ms": None, "note": "", "breaker": False}
-        started = time.monotonic()
+
+def probe_sources_blocking() -> list:
+    """Probe the original provider cycle with a cheap search. Blocking.
+
+    This function intentionally remains available with its original route and
+    return shape.  The dashboard's all-source mode uses the parallel collector
+    below instead.
+    """
+    if probe_source is None:
+        return [{"id": item.get("id"), "ok": False, "reachable": False,
+                 "note": "source probe helper unavailable", "breaker": False}
+                for item in _legacy_probe_entries()]
+    results = []
+    for entry in _legacy_probe_entries():
         try:
-            breaker_open = False
-            try:
-                import anime_sources as engine
-                breaker_open = engine.breaker_open(source_id)
-            except Exception:
-                pass
-            entry["breaker"] = bool(breaker_open)
-
-            from anime_sources import search_provider
-            found = search_provider(source_id, "naruto")
-            entry["latency_ms"] = round((time.monotonic() - started) * 1000)
-            if found:
-                entry.update(ok=True, note=f"{len(found)} result(s)")
-            elif breaker_open:
-                entry.update(ok=False, note="circuit breaker open — host unreachable")
-            else:
-                entry.update(ok=False, note="reachable, but returned no results")
+            result = probe_source(entry, "naruto", timeout=5.0, allow_adult=False)
         except Exception as exc:
-            entry["latency_ms"] = round((time.monotonic() - started) * 1000)
-            entry["note"] = str(exc)[:160]
-        results.append(entry)
+            result = {"id": entry.get("id"), "ok": False, "reachable": False,
+                      "probed": True, "probe": "error", "note": str(exc)[:180],
+                      "latency_ms": None, "breaker": False}
+        # Keep the original fields at the top level for old dashboard clients.
+        result.setdefault("label", entry.get("label") or entry.get("id"))
+        result.setdefault("host", entry.get("host") or "")
+        results.append(result)
     return results
+
+
+def probe_all_sources_blocking() -> list:
+    """Probe every non-restricted registry entry with bounded concurrency."""
+    entries = _current_sources(force=True)
+    if probe_source is None:
+        return entries
+    # Adult sources remain visible in the response but are never crawled by
+    # this endpoint.  They stay explicitly restricted unless a trusted caller
+    # separately supplies the existing global adult permission.
+    workers = min(12, max(1, len(entries)))
+    import concurrent.futures
+    results: list[dict] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {
+            pool.submit(probe_source, entry, "naruto", 4.0, False): entry
+            for entry in entries
+        }
+        for future in concurrent.futures.as_completed(futures):
+            entry = futures[future]
+            try:
+                result = future.result()
+            except Exception as exc:
+                result = {"id": entry.get("id"), "ok": False, "reachable": False,
+                          "probed": True, "probe": "error", "note": str(exc)[:180],
+                          "latency_ms": None, "breaker": False}
+            result.setdefault("label", entry.get("label") or entry.get("id"))
+            result.setdefault("host", entry.get("host") or "")
+            merged = dict(entry)
+            merged.update(result)
+            # Probe results must not erase registry/permission metadata.
+            for field in ("id", "key", "label", "name", "host", "base_url", "adult", "engine", "priority"):
+                merged[field] = entry.get(field, merged.get(field))
+            results.append(merged)
+    by_id = {result.get("id"): result for result in results}
+    # Preserve registry order in the API even though probes finish out of order.
+    return [by_id.get(item.get("id"), item) for item in entries]
 
 
 async def h_probe(request):
     if not _check_auth(request):
         return _deny()
     import asyncio
+
+    all_sources = request.query.get("scope", "").lower() in {"all", "full"} \
+        or request.query.get("all", "").lower() in {"1", "true", "yes"}
+    source_id = request.query.get("source", "").strip()
+    # JSON is optional; query parameters keep the old route easy to call from
+    # scripts and health checks.  Read JSON even when a client uses chunked
+    # transfer encoding, but never allow an unbounded body.
+    if request.method == "POST" and request.content_type == "application/json":
+        if request.content_length and request.content_length > 16384:
+            return web.json_response({"ok": False, "message": "Probe request is too large"}, status=413)
+        raw = await request.text()
+        if len(raw) > 16384:
+            return web.json_response({"ok": False, "message": "Probe request is too large"}, status=413)
+        try:
+            payload = json.loads(raw or "{}")
+            if isinstance(payload, dict):
+                all_sources = all_sources or bool(payload.get("all"))
+                source_id = source_id or str(payload.get("source") or "").strip()
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "message": "Invalid JSON body"}, status=400)
+
+    loop = asyncio.get_event_loop()
     try:
-        items = await asyncio.wait_for(
-            asyncio.get_event_loop().run_in_executor(None, probe_sources_blocking),
-            timeout=120,
-        )
+        if source_id:
+            entry = next((item for item in _current_sources() if item.get("id") == source_id), None)
+            if entry is None:
+                return web.json_response({"ok": False, "message": "Unknown source"}, status=404)
+            if probe_source is None:
+                raise RuntimeError("source probe helper unavailable")
+            result = await asyncio.wait_for(
+                loop.run_in_executor(None, probe_source, entry, "naruto", 5.0, False),
+                timeout=20,
+            )
+            result.setdefault("label", entry.get("label") or entry.get("id"))
+            result.setdefault("host", entry.get("host") or "")
+            items = [result]
+        else:
+            collector = probe_all_sources_blocking if all_sources else probe_sources_blocking
+            items = await asyncio.wait_for(
+                loop.run_in_executor(None, collector), timeout=180 if all_sources else 120,
+            )
     except Exception as exc:
         return web.json_response({"ok": False, "message": f"Probe failed: {exc}"}, status=500)
-    _source_cache.update(at=time.time(), items=items)
-    up = sum(1 for i in items if i["ok"])
+
+    _remember_probe_results(items)
+    if all_sources or source_id:
+        _source_cache.update(at=time.time(), items=[item for item in items if item.get("priority")])
+    else:
+        _source_cache.update(at=time.time(), items=items)
+    up = sum(1 for item in items if item.get("ok"))
     add_activity(f"Source probe: {up}/{len(items)} reachable", "ok" if up else "bad")
-    return web.json_response({"ok": True, "sources": items, "state": snapshot()}, dumps=_json_dumps)
+    response_items = _current_sources() if all_sources or source_id else items
+    return web.json_response({"ok": True, "sources": response_items, "state": snapshot()}, dumps=_json_dumps)
 
 
 def _warm_sources():
-    """Populate the source cache lazily (import-time, best effort)."""
+    """Build inventory without claiming that an unprobed source is healthy."""
     try:
-        _source_cache.update(at=time.time(), items=[
-            {"id": sid, "label": SOURCE_LABELS.get(sid, (sid, ""))[0],
-             "host": SOURCE_LABELS.get(sid, ("", ""))[1],
-             "ok": True, "latency_ms": None, "note": "not probed yet", "breaker": False}
-            for sid in SOURCE_NAMES
-        ])
-    except Exception:
-        pass
+        _current_sources(force=True)
+    except Exception as exc:
+        logger.debug("source warm-up: %s", exc)
+
+
+async def h_sources(request):
+    if not _check_auth(request):
+        return _deny()
+    items = _current_sources()
+    return web.json_response({
+        "ok": True, "sources": items, "source_health": _source_summary(items),
+        "catalog": _catalog(items),
+    }, dumps=_json_dumps)
+
+
+async def h_source_probe(request):
+    if not _check_auth(request):
+        return _deny()
+    source_id = request.match_info.get("source_id", "")
+    entry = next((item for item in _current_sources() if item.get("id") == source_id), None)
+    if entry is None:
+        return web.json_response({"ok": False, "message": "Unknown source"}, status=404)
+    if probe_source is None:
+        return web.json_response({"ok": False, "message": "Probe helper unavailable"}, status=503)
+    import asyncio
+    try:
+        result = await asyncio.wait_for(
+            asyncio.get_event_loop().run_in_executor(None, probe_source, entry, "naruto", 5.0, False),
+            timeout=20,
+        )
+    except Exception as exc:
+        return web.json_response({"ok": False, "message": f"Probe failed: {exc}"}, status=500)
+    result.setdefault("label", entry.get("label") or entry.get("id"))
+    result.setdefault("host", entry.get("host") or "")
+    _remember_probe_results([result])
+    return web.json_response({"ok": True, "source": result, "state": snapshot()}, dumps=_json_dumps)
+
+
+async def _preview_url(request) -> str:
+    if request.method == "GET":
+        return request.query.get("url", "").strip()
+    if request.content_length and request.content_length > 16384:
+        raise LinkPreviewError("Preview request is too large")
+    if request.content_type == "application/x-www-form-urlencoded":
+        payload = await request.post()
+        return str(payload.get("url") or "").strip()
+    raw = await request.text()
+    if len(raw) > 16384:
+        raise LinkPreviewError("Preview request is too large")
+    try:
+        payload = json.loads(raw or "{}")
+    except (TypeError, ValueError) as exc:
+        raise LinkPreviewError("Send a JSON body with a url field") from exc
+    if not isinstance(payload, dict):
+        raise LinkPreviewError("Send a JSON body with a url field")
+    return str(payload.get("url") or "").strip()
+
+
+async def h_link_preview(request):
+    if not _check_auth(request):
+        return _deny()
+    if fetch_link_metadata is None:
+        return web.json_response({"ok": False, "error": "Link preview helper unavailable"}, status=503)
+    try:
+        url = await _preview_url(request)
+        if not url:
+            raise LinkPreviewError("Enter a URL to preview")
+        preview = await asyncio.get_event_loop().run_in_executor(None, fetch_link_metadata, url)
+    except LinkPreviewError as exc:
+        return web.json_response({"ok": False, "error": str(exc), "message": str(exc)}, status=400)
+    except Exception as exc:
+        logger.debug("link preview handler: %s", exc)
+        return web.json_response({"ok": False, "error": "The link preview could not be read"}, status=502)
+    if not isinstance(preview, dict):
+        return web.json_response({"ok": False, "error": "Invalid preview response"}, status=502)
+    _cache_link_preview(preview)
+    return web.json_response({
+        "ok": True, "preview": preview, "url": preview.get("url"),
+        "metadata": preview.get("metadata") or {},
+        "links": preview.get("links") or [], "media": preview.get("media") or [],
+    }, dumps=_json_dumps)
+
+
+async def h_links(request):
+    if not _check_auth(request):
+        return _deny()
+    items = _link_previews()
+    return web.json_response({"ok": True, "links": items, "previews": items}, dumps=_json_dumps)
 
 
 try:
@@ -942,6 +1254,13 @@ def register_routes(app: web.Application, *, include_console: bool = True,
     add("POST", "/api/v1/cancel", h_cancel)
     add("POST", "/api/v1/queue/clear", h_clear)
     add("POST", "/api/v1/sources/probe", h_probe)
+    add("GET", "/api/v1/sources", h_sources)
+    add("POST", "/api/v1/sources/{source_id}/probe", h_source_probe)
+    add("GET", "/api/v1/links/preview", h_link_preview)
+    add("POST", "/api/v1/links/preview", h_link_preview)
+    add("GET", "/api/v1/link-preview", h_link_preview)
+    add("POST", "/api/v1/link-preview", h_link_preview)
+    add("GET", "/api/v1/links", h_links)
     add("GET", "/ws", h_ws)
 
     # Legacy aliases (old dashboard / external scripts)
