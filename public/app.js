@@ -640,7 +640,7 @@
   function sourceState(source) {
     if (source.state) return source.state;
     if (source.adult) return "restricted";
-    if (!source.probed && source.probe === "not_probed") return "unknown";
+    if (!source.probed && (source.probe === "not_probed" || /not probed/i.test(source.note || ""))) return "unknown";
     return source.ok ? "good" : source.breaker ? "down" : "shaky";
   }
 
