@@ -199,12 +199,28 @@ def rss_feed_keyboard(page: int = 0, pages: int = 1):
     )
 
 
-def search_prompt_card() -> str:
+def search_prompt_card(source_name: str = "All sources") -> str:
     return (
         uikit.heading("🔍 Find your anime", level=3)
-        + uikit.note("Type an anime title in this chat. You can also paste a supported download link.")
+        + uikit.note(
+            "Type an anime title in this chat. You can also paste a supported download link.<br>"
+            f"Search source: <b>{esc(source_name)}</b>"
+        )
         + rich_thinking()
         + uikit.footer()
+    )
+
+
+def search_prompt_keyboard(source_name: str = "All sources"):
+    label = str(source_name or "All sources")
+    if len(label) > 42:
+        label = label[:41] + "…"
+    return ui.kb(
+        [ui.btn(f"Source: {label}", "adl_source_search", icon="🌐", color="primary")],
+        [
+            ui.btn("Back", "start", icon="⬅️"),
+            ui.btn("Close", "adl_close", icon="❌", color="danger"),
+        ],
     )
 
 
@@ -647,6 +663,7 @@ def result_keyboard(results: list[dict], page: int = 0, *, page_size: int = PAGE
     if nav:
         rows.append(nav)
     rows.append([
+        ui.btn("Sources", "adl_source_search_results", icon="🌐"),
         ui.btn("New search", "start_search", icon="🔍", color="primary"),
         ui.btn("Close", "adl_close", icon="❌", color="danger"),
     ])
@@ -834,11 +851,13 @@ async def help_page(client: Client, callback_query):
 @Client.on_callback_query(filters.regex(r"^start_search$"))
 async def start_search(client: Client, callback_query):
     """Start a normal text search instead of relying on stale /anime state."""
-    markup = ui.kb([
-        ui.btn("Back", "start", icon="⬅️"),
-        ui.btn("Close", "adl_close", icon="❌", color="danger"),
-    ])
-    await show_card(client, callback_query, search_prompt_card(), markup)
+    from animedl.telegram.plugins.source_picker import get_source_name
+
+    source_name = await get_source_name(callback_query.from_user.id, "search")
+    await show_card(
+        client, callback_query, search_prompt_card(source_name),
+        search_prompt_keyboard(source_name),
+    )
     try:
         await callback_query.answer("Type an anime title or link")
     except Exception:

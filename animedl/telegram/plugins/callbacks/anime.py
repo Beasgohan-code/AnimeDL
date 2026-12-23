@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import re
 import time
 from wzgram import Client, filters
@@ -22,6 +23,9 @@ from animedl.core.images import get_random_image
 from config import *
 from .helpers import check_fsub, send_fsub_prompt
 from animedl.telegram.adult import adult_allowed
+
+logger = logging.getLogger(__name__)
+
 # ─────────────────────────────────────────────
 #  Anime select & episode pagination
 # ─────────────────────────────────────────────
@@ -606,13 +610,23 @@ async def show_range_quality_selection(client, message, start, end, edit=False, 
             InlineKeyboardButton(btn("1080", "1080ᴘ"), callback_data="trq_1080")
         ],
         [InlineKeyboardButton(btn("auto", "ᴀᴜᴛᴏ (ʙᴇꜱᴛ)"), callback_data="trq_auto")],
+        [InlineKeyboardButton("🌐 Choose download source", callback_data="adl_source_range")],
         [
             InlineKeyboardButton("✅ ᴅᴏɴᴇ", callback_data="start_range_dl"),
             InlineKeyboardButton("❌ ᴄᴀɴᴄᴇʟ", callback_data="cancel_range")
         ]
     ]
 
-    text = f"<blockquote>🔢 <b>ʀᴀɴɢᴇ ꜱᴇʟᴇᴄᴛᴇᴅ:</b> {start}-{end}\nꜱᴇʟᴇᴄᴛ ǫᴜᴀʟɪᴛɪᴇꜱ:</blockquote>"
+    preferred = (user_episodes.get(user_id) or {}).get("preferred_source") or "all"
+    if preferred == "all":
+        source_label = "Automatic / all sources"
+    else:
+        from anime_sources.base import SOURCE_NAMES
+        source_label = SOURCE_NAMES.get(preferred, preferred)
+    text = (
+        f"<blockquote>🔢 <b>ʀᴀɴɢᴇ ꜱᴇʟᴇᴄᴛᴇᴅ:</b> {start}-{end}\n"
+        f"ꜱᴇʟᴇᴄᴛ ǫᴜᴀʟɪᴛʏᴇꜱ: {uikit.esc(source_label)}</blockquote>"
+    )
     if edit:
         await message.edit_text(text, reply_markup=InlineKeyboardMarkup(buttons), parse_mode=ParseMode.HTML)
     else:
@@ -663,6 +677,9 @@ async def on_start_range_dl(client: Client, callback_query):
         return await callback_query.answer("❌ ꜱᴇꜱꜱɪᴏɴ ᴇxᴘɪʀᴇᴅ. ᴘʟᴇᴀꜱᴇ ꜱᴇᴀʀᴄʜ ᴀɴɪᴍᴇ ᴀɢᴀɪɴ.", show_alert=True)
 
     range_data = user_range_data[user_id]
+    preferred_source = user_episodes[user_id].get("preferred_source")
+    if preferred_source == "all":
+        preferred_source = None
     allow_adult = await adult_allowed(user_id)
     if user_episodes[user_id].get("adult") and not allow_adult:
         return await callback_query.answer(
@@ -693,7 +710,9 @@ async def on_start_range_dl(client: Client, callback_query):
     except:
         pass
 
-    from animedl.telegram.download import _handle_download, run_episode_batch
+    from animedl.telegram.download import (
+        _handle_download, run_episode_batch, batch_error_summary,
+    )
     from animedl.telegram.pages import post_to_main_channel
     from animedl.core.utils import chunk_list
 
@@ -718,6 +737,7 @@ async def on_start_range_dl(client: Client, callback_query):
     range_t0 = time.time()
     range_ok = 0
     range_fail = 0
+    range_errors = []
 
     chunk_size = 25
     for chunk_idx, ep_chunk in enumerate(chunk_list(selected_episodes, chunk_size)):
@@ -728,13 +748,18 @@ async def on_start_range_dl(client: Client, callback_query):
         for q in qualities:
             first_id = None
             last_id = None
+            range_options = (
+                {"preferred_source": preferred_source} if preferred_source else {}
+            )
             results_list, ok_n, fail_n = await run_episode_batch(
                 client, None, ep_chunk, q, target_chat, progress_msg=status_msg,
                 allow_adult=allow_adult,
                 request_user_id=callback_query.from_user.id,
+                **range_options,
             )
             range_ok += ok_n
             range_fail += fail_n
+            range_errors.extend(getattr(results_list, "errors", []) or [])
             ep_msgs = [m for ms in results_list for m in ms]
             if ep_msgs:
                 all_chunk_msgs.extend(ep_msgs)
@@ -746,10 +771,15 @@ async def on_start_range_dl(client: Client, callback_query):
                 quality_map[q_label] = str(first_id) if first_id == last_id else f"{first_id}-{last_id}"
 
         if all_chunk_msgs:
-            await post_to_main_channel(
-                client, ep_chunk[0]['url'], all_chunk_msgs, quality_map,
-                batch_ep_range=ep_range_str, user_id=callback_query.from_user.id,
-            )
+            try:
+                await post_to_main_channel(
+                    client, ep_chunk[0]['url'], all_chunk_msgs, quality_map,
+                    batch_ep_range=ep_range_str, user_id=callback_query.from_user.id,
+                )
+            except Exception as exc:
+                # Files already delivered to the requester remain successful;
+                # a separate channel publication failure is not a download failure.
+                logger.debug("Range channel post failed: %s", exc, exc_info=True)
 
     _took = int(time.time() - range_t0)
     try:
@@ -757,16 +787,21 @@ async def on_start_range_dl(client: Client, callback_query):
         _where = f"📍 ꜰɪʟᴇꜱ ɪɴ: <b>{getattr(_chat, 'title', None) or getattr(_chat, 'first_name', target_chat)}</b>"
     except Exception:
         _where = f"📍 ꜰɪʟᴇꜱ ɪɴ: <code>{target_chat}</code>"
+    _error_note = (
+        f"\n<i>Last error: {_esc(batch_error_summary(range_errors))}</i>"
+        if range_errors else ""
+    )
     if range_ok:
         card = download_status_card(
             f"<blockquote>✅ <b>Range download complete!</b>\n"
             f"📦 Episodes: ✅ {range_ok}" + (f" · ❌ {range_fail}" if range_fail else "") +
-            f"\n⏱ Took: {_took//60}m {_took%60:02d}s\n{_where}</blockquote>"
+            f"\n⏱ Took: {_took//60}m {_took%60:02d}s\n{_where}{_error_note}</blockquote>"
         )
     else:
         card = download_status_card(
             f"<blockquote>❌ <b>Range failed — nothing was uploaded.</b>\n"
             f"⏱ After {_took//60}m {_took%60:02d}s\n"
+            f"{_error_note}\n"
             "💡 Try again or pick another source from /settings.</blockquote>"
         )
     await show_card(client, status_msg, card, edit=True)
@@ -825,6 +860,13 @@ async def on_episode_select(client: Client, callback_query):
     if not 0 <= ep_idx < len(entries):
         await callback_query.answer("❌ This episode is no longer available.", show_alert=True)
         return
+    user_episodes[user_id]["active_episode"] = ep_idx
+    preferred = user_episodes[user_id].get("preferred_source") or "all"
+    if preferred == "all":
+        source_label = "Automatic / all sources"
+    else:
+        from anime_sources.base import SOURCE_NAMES
+        source_label = SOURCE_NAMES.get(preferred, preferred)
 
     page = ep_idx // 20
     buttons = [
@@ -837,6 +879,7 @@ async def on_episode_select(client: Client, callback_query):
         [InlineKeyboardButton("ᴀᴜᴛᴏ (ʙᴇꜱᴛ)",    callback_data=f"dl_auto_{ep_idx}")],
         [InlineKeyboardButton("ᴀʟʟ ǫᴜᴀʟɪᴛɪᴇꜱ", callback_data=f"dl_all_{ep_idx}")],
         [InlineKeyboardButton("🔗 ꜱᴛʀᴇᴀᴍ ʟɪɴᴋ", callback_data=f"sl_{ep_idx}")],
+        [InlineKeyboardButton("🌐 Choose download source", callback_data="adl_source_single")],
         [
             InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data=f"eps_page_{page}"),
             InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ", callback_data="adl_cancel")
@@ -844,11 +887,14 @@ async def on_episode_select(client: Client, callback_query):
     ]
     quality_caption = (
         f"<blockquote>📥 <b>Download episode {ep_idx + 1}</b>\n"
-        "Select quality:</blockquote>"
+        f"Select quality · Source: {_esc(source_label)}:</blockquote>"
     )
     quality_card = (
         ui.head(f"📥 Episode {ep_idx + 1}", level=3)
-        + ui.note("Select a quality, stream link, or batch option.")
+        + ui.note(
+            "Select a quality, stream link, or batch option.<br>"
+            f"Source: <b>{_esc(source_label)}</b>"
+        )
         + rich_thinking()
     )
     try:
@@ -1063,24 +1109,30 @@ async def on_ani_search(client: Client, callback_query):
         return
 
     from animedl.scraper import catalog
-    from animedl.core.database import db as _db
-    active_source = await _db.get_user_setting(callback_query.from_user.id, "active_source", None)
-    if active_source is None:
-        active_source = await _db.get_user_setting(0, "active_source", "all")
+    from animedl.telegram.plugins.source_picker import get_search_source
+    active_source = await get_search_source(callback_query.from_user.id)
     valid_keys = {row["key"] for row in catalog.source_rows()}
     keys = None if active_source in (None, "", "all") else [active_source]
     if keys and not set(keys) & valid_keys:
+        active_source = "all"
         keys = None
     from animedl.telegram.adult import adult_allowed
     adult = await adult_allowed(callback_query.from_user.id)
     results = await catalog.search_all(name, keys=keys, allow_adult=adult)
-    tried = [(active_source, f"{len(results)} found")]
+    search_errors = list(getattr(results, "errors", []) or [])
+    tried = (
+        [(active_source, search_errors[-1])] if search_errors
+        else [(active_source, f"{len(results)} found")]
+    )
 
     if not results:
         import html as _html
         tried_line = " · ".join(f"{s}: {o}" for s, o in tried)
         empty_card = (
-            ui.head("❌ No results found", level=3)
+            ui.head(
+                "❌ Search unavailable" if search_errors else "❌ No results found",
+                level=3,
+            )
             + ui.note(f"Query: <code>{_esc(name)}</code><br>Sources tried: {_html.escape(tried_line)}")
             + rich_thinking()
         )

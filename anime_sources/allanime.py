@@ -291,10 +291,48 @@ class AllAnimeSource(BaseProvider):
         cipher = AES.new(AES_KEY, AES.MODE_CTR, counter=ctr)
         return cipher.decrypt(raw[13:len(raw) - 16]).decode("utf-8", errors="ignore")
 
+    def _decode_payload_blobs(self, payload):
+        """Decode encrypted response blobs without assuming one JSON shape.
+
+        The persisted-query endpoint has returned both a top-level
+        ``tobeparsed`` value and a value nested inside ``data.episode``.  A
+        non-empty GraphQL error response is not a usable episode payload and
+        must not prevent the POST fallback below.
+        """
+        if isinstance(payload, str):
+            text = payload.strip()
+            if text[:1] in "{[":
+                try:
+                    return self._decode_payload_blobs(json.loads(text))
+                except (ValueError, TypeError):
+                    return payload
+            return payload
+        if isinstance(payload, dict):
+            for key, value in list(payload.items()):
+                if key == "tobeparsed" and isinstance(value, str):
+                    try:
+                        plain = self._tobeparsed_plain(value)
+                        logging.getLogger(__name__).info(
+                            "allanime: tobeparsed blob decoded (%d chars)", len(plain))
+                        return plain
+                    except Exception as exc:  # noqa: BLE001
+                        logging.getLogger(__name__).info(
+                            "allanime: could not decode tobeparsed blob: %s", exc)
+                        continue
+                payload[key] = self._decode_payload_blobs(value)
+            return payload
+        if isinstance(payload, list):
+            return [self._decode_payload_blobs(value) for value in payload]
+        return payload
+
     def _episode_query(self, show_id: str, ep_num: str, mode: str):
-        """Episode links payload: GET persistedQuery (jerry primary) with
-        whole-response tobeparsed decode, POST raw-query as fallback.
-        Returns parsed json (dict) OR plaintext text — caller scrapes."""
+        """Fetch episode links, falling back when the GET is not usable.
+
+        A persisted GET can return HTTP 200 with ``PersistedQueryNotFound``,
+        an empty episode, or another GraphQL error.  Returning that body as
+        though it were an episode response produced the misleading
+        ``0 sourceUrl(s)`` log and skipped the working POST query entirely.
+        """
         variables = json.dumps(
             {"showId": show_id, "translationType": mode, "episodeString": str(ep_num)},
             separators=(",", ":"))
@@ -304,64 +342,81 @@ class AllAnimeSource(BaseProvider):
         try:
             resp = http_session().get(
                 API, params={"variables": variables, "extensions": ext},
-                headers={"Referer": "https://allanime.to",
+                headers={"Referer": REFERER,
                          "Origin": "https://youtu-chan.com",
                          "User-Agent": UA},
                 timeout=(6, 15))
             if resp.status_code == 200 and resp.text.strip():
-                txt = resp.text
-                if "tobeparsed" in txt:
-                    m = re.search(r'"tobeparsed"\s*:\s*"([^"]+)"', txt)
-                    if m:
-                        plain = self._tobeparsed_plain(m.group(1))
-                        logging.getLogger(__name__).info(
-                            "allanime: tobeparsed blob decoded (%d chars)", len(plain))
-                        return plain
-                return txt
+                try:
+                    payload = resp.json()
+                except (ValueError, TypeError):
+                    payload = resp.text
+                payload = self._decode_payload_blobs(payload)
+                if self._source_urls_from_payload(payload):
+                    return payload
+                logging.getLogger(__name__).info(
+                    "allanime: persisted GET had no sourceUrls — POST fallback")
         except Exception as e:  # noqa: BLE001
             logging.getLogger(__name__).info(
                 "allanime: GET persistedQuery failed (%s) — POST fallback", e)
 
-        # ── POST fallback (raw query, our long-standing route) ──
         data = self._gql(
             {"showId": show_id, "translationType": mode, "episodeString": str(ep_num)},
             EPISODE_EMBED_GQL,
         )
-        if isinstance(data, dict):
-            scopes = [self._dig(data, "data", "episode")]
-            dd = data.get("data")
-            if isinstance(dd, dict):
-                scopes.append(dd)
-            scopes.append(data)
-            for scope in scopes:
-                if isinstance(scope, dict) and scope.get("tobeparsed"):
-                    logging.getLogger(__name__).info(
-                        "allanime: tobeparsed blob (POST route) decoded")
-                    return self._tobeparsed_plain(str(scope["tobeparsed"]))
-        return data
+        return self._decode_payload_blobs(data)
 
     def _source_urls_from_payload(self, payload) -> list:
-        """payload (parsed json of any shape, or plaintext) → sourceUrl list.
-        Entries keep their dict shape when names are available; scraped
-        text entries become plain marker strings."""
+        """Return source entries from plain, nested, or double-encoded JSON."""
         urls = []
-        if isinstance(payload, (dict, list)):
-            try:
-                ep = self._dig(payload, "data", "episode") if isinstance(payload, dict) else {}
-                raw = ep.get("sourceUrls") or (payload.get("sourceUrls") if isinstance(payload, dict) else None) or []
-                if isinstance(raw, list):
-                    for e in raw:
-                        if isinstance(e, dict) and e.get("sourceUrl"):
-                            urls.append({"sourceName": e.get("sourceName", ""),
-                                         "sourceUrl": str(e["sourceUrl"])})
-                        elif isinstance(e, str) and e:
-                            urls.append(str(e))
-            except Exception:  # noqa: BLE001
-                pass
-        if not urls:
-            text = payload if isinstance(payload, str) else json.dumps(payload)
-            for m in re.finditer(r'"sourceUrl"\s*:\s*"([^"]+)"', text or ""):
-                urls.append(m.group(1).replace("\\u002F", "/").replace("\\/", "/"))
+        seen = set()
+
+        def clean(value):
+            return str(value).replace("\\/", "/").replace("\\u002F", "/").replace(
+                "\\u003A", ":").replace("\\u003D", "=")
+
+        def add(entry):
+            if isinstance(entry, dict):
+                raw_url = entry.get("sourceUrl")
+                if not raw_url:
+                    return
+                name = str(entry.get("sourceName") or "")
+                raw_url = clean(raw_url)
+                item = {"sourceName": name, "sourceUrl": raw_url}
+            elif isinstance(entry, str) and entry.strip():
+                name, raw_url = "", clean(entry.strip())
+                item = raw_url
+            else:
+                return
+            key = (name, raw_url) if isinstance(item, dict) else raw_url
+            if key not in seen:
+                seen.add(key)
+                urls.append(item)
+
+        def walk(value):
+            if isinstance(value, str):
+                text = value.strip()
+                if text[:1] in "{[":
+                    try:
+                        walk(json.loads(text))
+                        return
+                    except (ValueError, TypeError):
+                        pass
+                for match in re.finditer(r'"sourceUrl"\s*:\s*"([^"]+)"', text):
+                    add(match.group(1))
+                return
+            if isinstance(value, dict):
+                if value.get("sourceUrl"):
+                    add(value)
+                for key, child in value.items():
+                    if key != "sourceUrl":
+                        walk(child)
+                return
+            if isinstance(value, (list, tuple)):
+                for child in value:
+                    walk(child)
+
+        walk(payload)
         return urls
 
     def resolve(self, url: str, mode: str = "sub") -> ResolvedEpisode:

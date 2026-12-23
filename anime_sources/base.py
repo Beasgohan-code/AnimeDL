@@ -55,6 +55,10 @@ class Stream:
     quality: str = "auto"      # "1080", "720", … or "auto"
     audio: str = "sub"         # "sub" (JP + subs) or "dub"
     headers: dict = field(default_factory=dict)
+    # Caption tracks belong to the stream that produced them.  Keeping them
+    # here (rather than dropping them or passing an unknown kwarg) lets the
+    # engine mux them after an alternate stream is selected.
+    subtitles: list = field(default_factory=list)
 
 
 @dataclass
@@ -236,12 +240,15 @@ _IMPERSONATE_CHAIN = ("chrome124", "chrome131", "safari17_0")
 
 def tls_get(url: str, headers: dict = None, params: dict = None,
             timeout=(6, 20), impersonate: str = None):
-    """GET with a Chrome TLS fingerprint; escalates fingerprints on
-    challenge/blocked answers (some CF configs reject specific chrome
-    builds by IP reputation) and falls back to the plain session when
-    curl itself can't run. Raises SourceError with the concrete reason.
+    """GET with browser fingerprints and a plain-session fallback.
+
+    Fingerprint/transport errors are retried, but the final failure is wrapped
+    as ``SourceError`` with the host and original exception.  Providers can then
+    apply their mirror/circuit-breaker policy without losing the actual reason
+    for a failed request.
     """
     mod = curl_session()
+    tls_errors = []
     if mod is not None:
         targets = (impersonate,) if impersonate else _IMPERSONATE_CHAIN
         for t in targets:
@@ -251,17 +258,36 @@ def tls_get(url: str, headers: dict = None, params: dict = None,
                 return _tls_guard(resp, url)
             except SourceError as e:
                 msg = str(e).lower()
-                if ("challenge" in msg or "blocked" in msg) and t is not targets[-1]:
-                    continue  # escalate to the next fingerprint
+                if "challenge" in msg or "blocked" in msg:
+                    tls_errors.append(e)
+                    if t is not targets[-1]:
+                        continue  # escalate to the next fingerprint
+                    break  # still try the plain session before reporting the block
                 raise
-            except Exception:
-                # unsupported fingerprint (older curl_cffi) or transport error
-                # → try the next fingerprint before the plain fallback
+            except Exception as e:
+                # Unsupported fingerprints and transport errors are retried;
+                # retain the last one for the final diagnostic.
+                tls_errors.append(e)
                 if t is not targets[-1]:
                     continue
                 break
-    resp = http_session().get(url, headers=headers, params=params, timeout=timeout)
-    return _tls_guard(resp, url)
+
+    host = url.split("/")[2] if "://" in url else url
+    try:
+        resp = http_session().get(url, headers=headers, params=params, timeout=timeout)
+        return _tls_guard(resp, url)
+    except SourceError as e:
+        if tls_errors:
+            previous = tls_errors[-1]
+            detail = f"{e}; fingerprint attempt: {type(previous).__name__}: {previous}"
+            raise SourceError(detail[:700]) from e
+        raise
+    except Exception as e:
+        detail = f"{type(e).__name__}: {e}"
+        if tls_errors:
+            previous = tls_errors[-1]
+            detail += f"; fingerprint attempt: {type(previous).__name__}: {previous}"
+        raise SourceError(f"request failed on {host}: {detail[:500]}") from e
 
 
 def cached_streams(cache_key: str, fetch, *args):
@@ -365,6 +391,9 @@ def is_provider_url(url: str) -> bool:
         or "anitaku" in u
         or "animepahe" in u
         or "tokyoinsider" in u
+        or "animeworldindia" in u
+        or "anime-world.in" in u
+        or "animeworld-india" in u
     )
 
 
@@ -420,12 +449,17 @@ def provider_id_for_url(url: str) -> str:
         return "zangetsu"
     if u.startswith("tokyoinsider://") or "tokyoinsider" in u:
         return "tokyoinsider"
+    # Raw mirror URLs are accepted by search/result flows as well as the
+    # provider-local schemes.  Without these markers they fell into generic
+    # recovery instead of using the provider's own mirror chain.
+    if "animeworldindia" in u or "anime-world.in" in u or "animeworld-india" in u:
+        return "animeworldind"
     # aniwatchtv.to runs the SAME platform as hianime (same /api/theme
     # paths) and is in our mirror fleet — legacy-flow URLs must resolve here,
     # not die with "No provider handles URL" (this exact gap made EVERY
     # default-source download fail after the v4.14.0 routing change)
     if "aniwatchtv" in u or "hianime" in u:
         return "hianime"
-    if "gogoanime" in u:
+    if "gogoanime" in u or "anitaku" in u:
         return "gogo"
     raise SourceError(f"No provider handles URL: {url}")

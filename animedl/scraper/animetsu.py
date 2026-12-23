@@ -8,6 +8,8 @@ import shutil
 import os
 from pathlib import Path
 
+from animedl.core.progress import parse_progress_line
+
 logger = logging.getLogger(__name__)
 
 class AnimetsuScraper:
@@ -290,7 +292,7 @@ class AnimetsuScraper:
             self.progress_queue.put({'status': f"📥 **Downloading (Animetsu): {anime_name} [{qual_str}p]**\nPlease wait..."})
 
         # 4. Download tracks
-        def run_n_m3u8dl(dl_url, save_name, dl_type='sub'):
+        def run_n_m3u8dl(dl_url, save_name, dl_type='sub', quality='auto'):
             cmd = [
                 str(self.binary_path), dl_url,
                 "--save-dir", str(task_dir),
@@ -299,9 +301,13 @@ class AnimetsuScraper:
                 "-H", f"Referer: {self.BASE_URL}/",
                 "--check-segments-count", "False",
                 "-mt", "--thread-count", "50",
-                "--download-retry-count", "5",
-                "--auto-select"
+                "--download-retry-count", "5"
             ]
+            wanted_quality = str(quality) if quality not in (None, "") else "auto"
+            if wanted_quality.isdigit():
+                cmd.extend(["-sv", f"res='{wanted_quality}':for=best"])
+            else:
+                cmd.append("--auto-select")
             if self.proxy:
                 cmd.extend(["--custom-proxy", self.proxy])
 
@@ -312,33 +318,19 @@ class AnimetsuScraper:
                     break
                 line = line.decode('utf-8', errors='replace').strip()
 
-                if "%" in line and self.progress_queue:
-                    percent_match = re.search(r"(\d+(\.\d+)?)%", line)
-                    if percent_match:
-                        # Improved parsing for speed and sizes
-                        parts = re.split(r"\d+(\.\d+)?%", line)
-                        speed_match = None
-                        if len(parts) > 1:
-                            after_percent = parts[-1]
-                            speed_match = re.search(r"(\d+(\.\d+)?\s*[MKG]?i?(B/s|bps|b/s|bit/s))", after_percent, re.I)
-                        if not speed_match:
-                            speed_match = re.search(r"(\d+(\.\d+)?\s*[MKG]?i?(B/s|bps|b/s|bit/s))", line, re.I)
-
-                        size_match = re.search(r"(\d+(\.\d+)?\s*\S+)\s*/\s*(\d+(\.\d+)?\s*\S+)", line, re.I)
-
+                if self.progress_queue:
+                    parsed = parse_progress_line(line)
+                    if parsed:
                         self.progress_queue.put({
-                            'percent': f"{percent_match.group(1)}%",
-                            'speed': speed_match.group(1) if speed_match else "0 MB/s",
-                            'downloaded': size_match.group(1) if size_match else "0 MB",
-                            'total': size_match.group(3) if size_match else "0 MB",
+                            **parsed,
                             'type': dl_type,
-                            'title': f"Episode {ep_num}"
+                            'title': f"Episode {ep_num}",
                         })
             process.wait()
             return process.returncode == 0
 
         # Download Sub (Main Video)
-        if not run_n_m3u8dl(m3u8_url, f"{base_filename}_sub", 'sub'):
+        if not run_n_m3u8dl(m3u8_url, f"{base_filename}_sub", 'sub', quality=qual_str):
             if self.progress_queue:
                 self.progress_queue.put({'error': 'Video download failed'})
             return False
@@ -347,7 +339,8 @@ class AnimetsuScraper:
         dub_downloaded = False
         if dub_data and dub_data.get('sources'):
             dub_srcs = [s for s in dub_data['sources'] if isinstance(s, dict) and s.get('url')]
-            if dub_srcs and run_n_m3u8dl(dub_srcs[0]['url'], f"{base_filename}_dub", 'dub'):
+            if dub_srcs and run_n_m3u8dl(
+                    dub_srcs[0]['url'], f"{base_filename}_dub", 'dub', quality=qual_str):
                 dub_downloaded = True
 
         # 5. Extract Subs

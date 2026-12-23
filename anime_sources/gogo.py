@@ -9,7 +9,7 @@
 import base64
 import json
 import re
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import requests
 
@@ -25,6 +25,7 @@ AJAX_EPISODES = "https://ajax.gogo-load.com/ajax/load-list-episode"
 class GogoSource(BaseProvider):
     id = "gogo"
     name = "GogoAnime"
+    _base_used = None
 
     @property
     def bases(self) -> list:
@@ -50,7 +51,9 @@ class GogoSource(BaseProvider):
         last = None
         for b in self.bases:
             try:
-                return self._get(f"{b}{path}", **kw)
+                response = self._get(f"{b}{path}", **kw)
+                self._base_used = b
+                return response
             except (SourceError, requests.RequestException) as e:
                 last = e
         raise last or SourceError("Gogo: all mirrors failed")
@@ -143,10 +146,12 @@ class GogoSource(BaseProvider):
             r'<a[^>]+href="([^"]+)"[^>]*>.*?<div class="name">\s*Episode\s*([0-9.]+)',
             listing, re.S,
         ):
-            eps.append(Episode(
-                number=name,
-                url=f"{self.base}{a.strip()}" if a.startswith("/") else a.strip(),
-            ))
+            href = a.strip()
+            if href.startswith(("http://", "https://")):
+                episode_url = href
+            else:
+                episode_url = f"{(self._base_used or self.base)}/{href.lstrip('/')}"
+            eps.append(Episode(number=name, url=episode_url))
         try:
             eps.sort(key=lambda e: float(e.number))
         except ValueError:
@@ -155,7 +160,14 @@ class GogoSource(BaseProvider):
 
     # ---------------------------------------------------------------- resolve
     def resolve(self, url: str, mode: str = "sub") -> ResolvedEpisode:
-        page = self._get(url).text
+        # Episode links remember the mirror that listed them.  If that mirror
+        # has since gone away, retry the same path on the other Gogo mirrors
+        # instead of repeatedly requesting the dead host.
+        parts = urlsplit(url)
+        path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+        if not path.startswith("/"):
+            path = "/" + path
+        page = self._fetch(path).text
         m_name = re.search(r"<h1>(.+?)</h1>", page)
         m_ep = re.search(r"-episode-([0-9.]+)", url)
         title = re.sub(r"<[^>]+>", "", m_name.group(1)).strip() if m_name else "Gogo Anime"

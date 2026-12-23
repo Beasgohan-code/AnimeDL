@@ -12,6 +12,7 @@ import shutil
 import os as _os
 from threading import Thread
 from animedl.scraper.megacloud import Megacloud
+from animedl.core.progress import parse_progress_line
 
 logger = logging.getLogger(__name__)
 
@@ -258,14 +259,17 @@ class LegacyAnimeTVDownloader:
 
     def download_episode(self, url, quality="auto", name_override=None, season_override=None, ep_num_override=None):
         if quality == "all":
-            # If all qualities are requested, download each one sequentially
-            success = True
+            # Any successfully produced variant is a successful episode;
+            # individual variant failures remain visible in the progress queue.
+            success = False
             for q in ["360", "720", "1080"]:
-                if not self._download_with_retry(url, quality=q, name_override=name_override, season_override=season_override, ep_num_override=ep_num_override):
-                    success = False
+                if self._download_with_retry(url, quality=q, name_override=name_override, season_override=season_override, ep_num_override=ep_num_override):
+                    success = True
             return success
         else:
-            return self._download_with_retry(url, quality=quality, name_override=name_override, season_override=season_override, ep_num_override=ep_num_override)
+            return bool(self._download_with_retry(
+                url, quality=quality, name_override=name_override,
+                season_override=season_override, ep_num_override=ep_num_override))
 
     def _download_with_retry(self, url, quality="auto", name_override=None, season_override=None, ep_num_override=None, max_retries=3):
         # The provider engine has its own resolve retry and cross-source
@@ -452,41 +456,13 @@ class LegacyAnimeTVDownloader:
                                 # Print non-progress lines too (errors, info)
                                 logger.info(f"[{dl_type.upper()}] {line}", flush=True)
 
-                            if "%" in line:
-                                percent_match = re.search(r"(\d+(\.\d+)?)%", line)
-
-                                # Search for speed specifically after the percentage indicator,
-                                # as the actual download speed usually appears after progress
-                                parts = re.split(r"\d+(\.\d+)?%", line)
-                                speed_match = None
-                                if len(parts) > 1:
-                                    after_percent = parts[-1]
-                                    speed_match = re.search(r"(\d+(\.\d+)?\s*[MKG]?i?(B/s|bps|b/s|bit/s))", after_percent, re.I)
-                                    if not speed_match:
-                                        speed_match = re.search(r"(\d+(\.\d+)?\s*\S+/(s|sec))", after_percent, re.I)
-
-                                # Fallback to general search if the specific one fails
-                                if not speed_match:
-                                    speed_match = re.search(r"(\d+(\.\d+)?\s*[MKG]?i?(B/s|bps|b/s|bit/s))", line, re.I)
-                                    if not speed_match:
-                                        speed_match = re.search(r"(\d+(\.\d+)?\s*\S+/(s|sec))", line, re.I)
-
-                                size_match = re.search(r"(\d+(\.\d+)?\s*\S+)\s*/\s*(\d+(\.\d+)?\s*\S+)", line, re.I)
-
-                                if percent_match:
-                                    # Extract values with fallbacks
-                                    pct_val = percent_match.group(1)
-                                    speed_val = speed_match.group(1) if speed_match else "0 MB/s"
-
-                                    progress_data = {
-                                        'percent': f"{pct_val}%",
-                                        'speed': speed_val,
-                                        'downloaded': size_match.group(1) if size_match else "0 MB",
-                                        'total': size_match.group(3) if size_match else "0 MB",
-                                        'type': dl_type,
-                                        'title': ep_title
-                                    }
-                                    self.progress_queue.put(progress_data)
+                            parsed = parse_progress_line(line)
+                            if parsed:
+                                self.progress_queue.put({
+                                    **parsed,
+                                    'type': dl_type,
+                                    'title': ep_title,
+                                })
                         buffer = b""
                     else:
                         buffer += char
@@ -713,24 +689,26 @@ class LegacyAnimeTVDownloader:
         return []
 
     def download_all_episodes(self, anime_url, quality="auto"):
-        eps = self.list_episodes(anime_url)
-        for ep in eps:
-            self.download_episode(ep['url'], quality=quality)
-        return True
+        produced = False
+        for ep in self.list_episodes(anime_url):
+            produced = bool(self.download_episode(
+                ep['url'], quality=quality)) or produced
+        return produced
 
     def download_range(self, anime_url, start, end, quality="auto"):
-        eps = self.list_episodes(anime_url)
-        for ep in eps:
+        produced = False
+        for ep in self.list_episodes(anime_url):
             try:
                 num = int(ep.get('ep_number', 0))
                 if not num:
                     num = int(re.search(r'Episode (\d+)', ep['title']).group(1))
 
                 if start <= num <= end:
-                    self.download_episode(ep['url'], quality=quality)
-            except:
-                pass
-        return True
+                    produced = bool(self.download_episode(
+                        ep['url'], quality=quality)) or produced
+            except (TypeError, ValueError, KeyError, AttributeError):
+                continue
+        return produced
 
 
 class AnimeTVDownloader:
@@ -776,7 +754,8 @@ class AnimeTVDownloader:
             return False
 
     def _provider_download(self, url, quality="auto", name_override=None,
-                           season_override=None, ep_num_override=None):
+                           season_override=None, ep_num_override=None,
+                           preferred_source=None):
         """Use the provider engine without the legacy retry wrapper.
 
         Provider resolution already retries and performs cross-source recovery.
@@ -791,18 +770,21 @@ class AnimeTVDownloader:
                 if self._provider_download(
                         url, quality=wanted, name_override=name_override,
                         season_override=season_override,
-                        ep_num_override=ep_num_override):
+                        ep_num_override=ep_num_override,
+                        preferred_source=preferred_source):
                     success = True
             return success
-        return download_provider_episode(
-            url,
-            download_path=Path(self.download_path),
-            progress_queue=self.progress_queue or Queue(),
-            quality=quality,
-            name_override=name_override,
-            season_override=season_override,
-            ep_num_override=ep_num_override,
-        )
+        kwargs = {
+            "download_path": Path(self.download_path),
+            "progress_queue": self.progress_queue or Queue(),
+            "quality": quality,
+            "name_override": name_override,
+            "season_override": season_override,
+            "ep_num_override": ep_num_override,
+        }
+        if preferred_source and preferred_source != "all":
+            kwargs["preferred_source"] = preferred_source
+        return download_provider_episode(url, **kwargs)
 
     def list_episodes(self, value):
         if self._is_catalog(value):
@@ -810,25 +792,75 @@ class AnimeTVDownloader:
         return self._legacy_downloader().list_episodes(value)
 
     def download_episode(self, url, quality="auto", name_override=None,
-                         season_override=None, ep_num_override=None):
-        if self._is_catalog(url):
+                         season_override=None, ep_num_override=None,
+                         preferred_source=None):
+        if preferred_source in (None, "", "all"):
+            preferred_source = None
+        if self._is_catalog(url) and not preferred_source:
             return self._catalog_route().download_episode(
                 url, quality=quality, name_override=name_override,
                 season_override=season_override, ep_num_override=ep_num_override)
         if self._is_provider(url):
             return self._provider_download(
                 url, quality=quality, name_override=name_override,
-                season_override=season_override, ep_num_override=ep_num_override)
+                season_override=season_override, ep_num_override=ep_num_override,
+                preferred_source=preferred_source)
+        if self._is_catalog(url) or preferred_source:
+            # A preferred provider can re-resolve a catalog/legacy episode by
+            # title and number.  If that fails, retain the original route as a
+            # fallback rather than returning a dead-end error.
+            from anime_sources import download_provider_episode
+            try:
+                return download_provider_episode(
+                    url, download_path=Path(self.download_path),
+                    progress_queue=self.progress_queue or Queue(),
+                    quality=quality, name_override=name_override,
+                    season_override=season_override, ep_num_override=ep_num_override,
+                    preferred_source=preferred_source,
+                )
+            except Exception:
+                if self._is_catalog(url):
+                    return self._catalog_route().download_episode(
+                        url, quality=quality, name_override=name_override,
+                        season_override=season_override, ep_num_override=ep_num_override)
         return self._legacy_downloader().download_episode(
             url, quality=quality, name_override=name_override,
             season_override=season_override, ep_num_override=ep_num_override)
 
-    def download_all_episodes(self, url, quality="auto"):
+    def download_all_episodes(self, url, quality="auto", preferred_source=None):
+        if preferred_source in (None, "", "all"):
+            preferred_source = None
+        if preferred_source:
+            produced = False
+            for episode in self.list_episodes(url):
+                number = episode.get("number") or episode.get("ep_number")
+                produced = bool(self.download_episode(
+                    episode["url"], quality=quality,
+                    name_override=episode.get("series_title"),
+                    ep_num_override=number, preferred_source=preferred_source,
+                )) or produced
+            return produced
         if self._is_catalog(url):
             return self._catalog_route().download_all_episodes(url, quality=quality)
         return self._legacy_downloader().download_all_episodes(url, quality=quality)
 
-    def download_range(self, url, start, end, quality="auto"):
+    def download_range(self, url, start, end, quality="auto", preferred_source=None):
+        if preferred_source in (None, "", "all"):
+            preferred_source = None
+        if preferred_source:
+            produced = False
+            for episode in self.list_episodes(url):
+                try:
+                    number = int(episode.get("ep_number") or episode.get("number") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if start <= number <= end:
+                    produced = bool(self.download_episode(
+                        episode["url"], quality=quality,
+                        name_override=episode.get("series_title"),
+                        ep_num_override=number, preferred_source=preferred_source,
+                    )) or produced
+            return produced
         if self._is_catalog(url):
             return self._catalog_route().download_range(url, start, end, quality=quality)
         return self._legacy_downloader().download_range(url, start, end, quality=quality)

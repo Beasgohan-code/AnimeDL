@@ -216,13 +216,14 @@ def _source_card(prefs: dict) -> str:
     return uikit.panel(
         "🌐 Episode & feed source",
         uikit.kv([("Current", uikit.code(_source_name(prefs.get("source"))))])
-        + uikit.note("Title searches race every installed source. Choose a source for pasted links and feeds."),
+        + uikit.note("Use Choose search source for focused title searches, or Automatic / all sources for the full race. Download menus also offer a preferred provider."),
         level=3,
     )
 
 
 def _source_markup(prefs: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
+        [_button("🌐 Choose search source", "adl_source_search", ButtonStyle.PRIMARY)],
         [_button("🌐 All sources", "us_source_all", ButtonStyle.PRIMARY)],
         [_button("🔁 Next source", "us_source_next")],
         [_button("❰ Back", "us_back")],

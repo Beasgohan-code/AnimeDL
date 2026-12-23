@@ -50,8 +50,9 @@ _DNS_MARKERS = (
 # reachable but rejecting this server, and should remain retryable.
 _TRANSPORT_MARKERS = (
     "ssl", "certificate", "connecttimeout", "connectiontimeout", "timed out",
-    "connectionbroken", "connection error", "remoteendclosed",
-    "max retries exceeded", "network is unreachable",
+    "connectionbroken", "connection error", "connectionerror",
+    "connection refused", "remoteendclosed", "max retries exceeded",
+    "network is unreachable",
 )
 
 
@@ -76,12 +77,19 @@ def _is_network_dead(exc: Exception) -> bool:
     return any(m in text for m in _DNS_MARKERS + _TRANSPORT_MARKERS)
 
 
-def search_provider(provider_id: str, query: str) -> list:
+def search_provider(provider_id: str, query: str, *, raise_errors: bool = False) -> list:
     """Search one provider; returns dicts shaped like the legacy scrapers'
-    results so the Telegram layer needs no special casing."""
+    results so the Telegram layer needs no special casing.
+
+    The catalog uses ``raise_errors=True`` to distinguish a provider failure
+    from a successful empty search.  Existing recovery/callers retain the
+    original best-effort ``[]`` behavior.
+    """
     already_open = breaker_open(provider_id)
     if already_open:
         logger.info("%s: breaker open — search skipped", provider_id)
+        if raise_errors:
+            raise SourceError(f"{provider_id}: temporarily unavailable (circuit breaker open)")
         return []
     try:
         provider = get_provider(provider_id)
@@ -101,6 +109,8 @@ def search_provider(provider_id: str, query: str) -> list:
         logger.warning("search on %s failed: %s", provider_id, e)
         if _is_network_dead(e) and not already_open:
             breaker_trip(provider_id)
+        if raise_errors:
+            raise
         return []
 
 
@@ -259,7 +269,9 @@ def _cross_source_recover(url, progress_queue, name_hint=None):
                     if str(e.number) == str(ep_num):
                         ep = e
                         break
-            if ep is None and eps:
+            # Never silently download episode 1 when the requested episode
+            # is absent; that produces a plausible but wrong file.
+            if ep is None and eps and not ep_num:
                 ep = eps[0]
             if ep is None:
                 continue
@@ -279,12 +291,150 @@ def _cross_source_recover(url, progress_queue, name_hint=None):
     return None
 
 
+def _url_episode_number(url: str) -> str | None:
+    """Best-effort episode number for preferred-provider recovery."""
+    value = str(url or "")
+    patterns = (
+        r"[?&]ep=([^&#]+)",
+        r"/episode/([^/?#]+)",
+        r"episode[_-](\d+(?:\.\d+)?)",
+        r"://[^/]+/([^/?#]+)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, value, re.I)
+        if match:
+            return match.group(1)
+    return None
+
+
+def _same_episode(left, right) -> bool:
+    if left is not None and right is not None and str(left) == str(right):
+        return True
+    try:
+        return float(left) == float(right)
+    except (TypeError, ValueError):
+        return False
+
+
+def _title_hint_from_url(url: str) -> str:
+    """Recover a searchable show name when a pasted link has only EP metadata."""
+    value = str(url or "")
+    match = re.match(r"([a-z]+)://([^/]+)/", value, re.I)
+    scheme_provider = match.group(1).lower() if match else ""
+    scheme_series_id = match.group(2) if match else ""
+    if match:
+        try:
+            original = get_provider(scheme_provider)
+            series_id = match.group(2)
+            variants = getattr(original, "show_name_variants", None)
+            if callable(variants):
+                names = variants(series_id) or []
+            else:
+                show_name = getattr(original, "show_name", None)
+                names = [show_name(series_id)] if callable(show_name) else []
+            if isinstance(names, str):
+                names = [names]
+            name = next((str(item).strip() for item in names if str(item).strip()), "")
+            if name:
+                return name
+        except Exception:
+            pass
+    if value.startswith("catalog://"):
+        from urllib.parse import unquote
+        raw = value[len("catalog://"):].split("/", 1)[0]
+        value = unquote(raw).split(":", 1)[-1]
+    else:
+        slug_match = re.search(r"/(?:anime|watch)/([a-z0-9-]+)", value, re.I)
+        if slug_match:
+            value = slug_match.group(1)
+        elif scheme_series_id and scheme_provider in {
+                "hianime", "zangetsu", "gogo", "aniwave", "animeworldind",
+                "animegg", "tokyoinsider"}:
+            value = scheme_series_id
+        else:
+            return ""
+    words = [
+        word for word in re.split(r"[-_]+", value.lower())
+        if word and not word.isdigit()
+    ]
+    return " ".join(words[:5])
+
+
+def _preferred_provider_resolve(url: str, source: str, name_hint: str | None,
+                                episode_number, progress_queue):
+    """Resolve a named episode on one explicitly selected provider.
+
+    This is intentionally conservative: a title search alone is not enough to
+    select an episode.  The caller supplies the episode number from its session,
+    and a missing/ambiguous match returns ``None`` so normal recovery can run.
+    """
+    if not source or source == "all" or episode_number in (None, ""):
+        return None
+    name_hint = str(name_hint or "").strip()
+    if not name_hint or re.fullmatch(
+            r"\s*episode\s+\d+(?:\.\d+)?\s*", name_hint, re.I):
+        name_hint = _title_hint_from_url(url)
+    if not name_hint:
+        return None
+    try:
+        provider = get_provider(source)
+        results = search_provider(source, str(name_hint))
+        if not results:
+            return None
+        query = re.sub(r"[^a-z0-9]+", " ", str(name_hint).lower()).strip()
+        words = [word for word in query.split() if len(word) > 1]
+
+        def score(row):
+            title = re.sub(r"[^a-z0-9]+", " ", str(row.get("title") or "").lower())
+            identifier = re.sub(r"[^a-z0-9]+", " ", str(row.get("id") or "").lower())
+            if title == query:
+                return 10000
+            return sum(1 for word in words if word in title or word in identifier)
+
+        best = max(results, key=score)
+        if score(best) <= 0:
+            return None
+        anime_id = str(best.get("id") or "")
+        if anime_id.startswith(f"{source}:"):
+            anime_id = anime_id.split(":", 1)[1]
+        if not anime_id:
+            return None
+        episodes = provider.episodes(anime_id) or []
+        episode = None
+        for item in episodes:
+            number = (item.get("number") or item.get("ep_number")) \
+                if isinstance(item, dict) else getattr(item, "number", "")
+            if _same_episode(number, episode_number):
+                episode = item
+                break
+        if episode is None:
+            return None
+        episode_url = (episode.get("url") if isinstance(episode, dict)
+                       else getattr(episode, "url", ""))
+        if not episode_url:
+            return None
+        from anime_sources.base import cached_streams
+        resolved = cached_streams(
+            f"res:{source}:{episode_url}", provider.resolve, episode_url,
+        )
+        if not resolved or not getattr(resolved, "streams", []):
+            return None
+        progress_queue.put({
+            "status": f"🌐 Using selected source: {getattr(provider, 'name', source)}"
+        })
+        return provider, resolved
+    except Exception as exc:
+        logger.info("preferred source %s could not resolve %s: %s", source, url, exc)
+        return None
+
+
 def download_provider_episode(url: str, download_path: Path, progress_queue,
                               quality: str = "auto", name_override: str = None,
                               season_override: str = None,
                               ep_num_override: str = None,
                               title_fallback: str = None,
-                              ep_num_fallback: str = None) -> bool:
+                              ep_num_fallback: str = None,
+                              preferred_source: str = None) -> bool:
     """Resolve + download one episode from any provider, emitting the
     progress-queue contract used by animedl's upload pipeline.
 
@@ -301,19 +451,40 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
     # (Cloudflare interstitials, AJAX blips), and a batch/auto run should
     # not lose an episode to a one-off hiccup.
     resolved = None
+    resolve_failures = []
+    selected_source = str(preferred_source or "").strip()
+    if selected_source and selected_source != "all":
+        try:
+            original_source = provider_id_for_url(url)
+        except Exception:
+            original_source = None
+        if selected_source != original_source:
+            episode_number = ep_num_override or ep_num_fallback or _url_episode_number(url)
+            recovered = _preferred_provider_resolve(
+                url, selected_source, name_override or title_fallback,
+                episode_number, progress_queue,
+            )
+            if recovered is not None:
+                provider, resolved = recovered
+                provider_id = getattr(provider, "id", selected_source)
+    if provider is not None and breaker_open(provider_id):
+        resolve_failures.append(f"{provider_id}: temporarily unavailable (circuit breaker open)")
     from anime_sources.base import SourceError as _SE, cached_streams as _cs
-    for _attempt in range(2 if provider is not None else 0):
+    for _attempt in range(2 if provider is not None and resolved is None and not breaker_open(provider_id) else 0):
         try:
             # cache-hit when the quality menu prefetched this episode already
             resolved = _cs(f"res:{provider_id}:{url}", provider.resolve, url)
             break
         except Exception as e:
+            resolve_failures.append(f"{type(e).__name__}: {e}")
+            if _is_network_dead(e):
+                breaker_trip(provider_id)
             # PROD FIX (v4.19.0): this used to catch only (_SE, RequestException),
             # so any resolver bug — e.g. AllAnime returning a JSON string and the
             # code calling .get on it — escaped as the cryptic
             # "Download error on attempt N: 'str' object has no attribute 'get'"
             # instead of falling through to retry + cross-source recovery.
-            if _attempt:
+            if _attempt or breaker_open(provider_id):
                 break  # fall into cross-source recovery, then the guard raises
             logging.getLogger(__name__).info(
                 "resolve failed for %s (%s: %s) — retrying once", url, type(e).__name__, e
@@ -324,14 +495,17 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
     # ── DUB FALLBACK (v4.20.0): some shows publish links for one audio
     # track only (allanime '1P' EP19 served 0 sub sourceUrls). Retry the
     # SAME provider in the other mode before abandoning the source. ──
-    if provider is not None and (resolved is None or not getattr(resolved, "streams", [])):
+    if (provider is not None and not breaker_open(provider_id)
+            and (resolved is None or not getattr(resolved, "streams", []))):
         try:
             resolved_dub = _cs(f"res:{provider_id}:{url}:dub", provider.resolve, url, "dub")
             if resolved_dub and getattr(resolved_dub, "streams", []):
                 progress_queue.put({"status": "🔁 ꜱᴜʙ ʟɪɴᴋꜱ ᴇᴍᴘᴛʏ — ᴜꜱɪɴɢ ᴅᴜʙ ᴀᴜᴅɪᴏ…"})
                 resolved = resolved_dub
-        except Exception:
-            pass
+        except Exception as e:
+            resolve_failures.append(f"{type(e).__name__}: {e}")
+            if _is_network_dead(e):
+                breaker_trip(provider_id)
 
     # ── CROSS-SOURCE RECOVERY ──
     # Legacy flows (default source was the DNS-dead animetsu / the rotated
@@ -353,7 +527,8 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
             else:
                 _RECOVERY_MISS[url] = _tm.time()
     if resolved is None or not getattr(resolved, "streams", []):
-        raise _SE(f"resolve failed for {url} — no stream on any source")
+        detail = resolve_failures[-1] if resolve_failures else "no stream on any source"
+        raise _SE(f"resolve failed for {url}: {detail}")
 
     # ── STREAM SHAPE NORMALIZATION (PROD FIX v4.19.0) ──
     # Resolvers return dicts, Stream dataclasses (zangetsu/kaiwave/tokyoinsider),
@@ -396,19 +571,32 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
     def sanitize(name: str) -> str:
         return re.sub(r'[\\/*?:"<>|]', "", name)
 
+    def quality_number(value):
+        """Canonicalize 720/720p (and 4K/2160) for selector decisions."""
+        label = str(value or "").strip().lower()
+        if label in ("4k", "uhd"):
+            return "2160"
+        match = re.fullmatch(r"(\d{3,4})p?", label)
+        return match.group(1) if match else None
+
     def pick(streams, wanted: str):
         # strict on a numeric want: the explicit fallback below reports the
         # substitution to the user (silent best-guess hid quality surprises)
-        if wanted.isdigit():
+        wanted_number = quality_number(wanted)
+        if wanted_number:
             for s in streams:
-                if str(s.get("quality")) == wanted:
+                if quality_number(s.get("quality")) == wanted_number:
                     return s
             return None
         return streams[0] if streams else None
 
     # any numeric quality (480 included) labels the file as itself; only a
     # genuinely non-numeric request falls back to "auto"
-    qual_str = str(quality) if str(quality).isdigit() else "auto"
+    wanted_quality = str(quality) if quality not in (None, "") else "auto"
+    requested_number = quality_number(wanted_quality)
+    if requested_number:
+        wanted_quality = requested_number
+    qual_str = wanted_quality if wanted_quality.isdigit() else "auto"
     task_dir = download_path / f"{provider_id}_{sanitize(title)[:40]}_{ep_num}_{qual_str}"
     task_dir.mkdir(parents=True, exist_ok=True)
 
@@ -418,8 +606,8 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
         quality=f"{qual_str}p", audio="JP",
     ))
 
-    stream = pick(resolved.streams, quality if quality.isdigit() else "")
-    if not stream and quality.isdigit() and resolved.streams:
+    stream = pick(resolved.streams, wanted_quality if wanted_quality.isdigit() else "")
+    if not stream and wanted_quality.isdigit() and resolved.streams:
         # quality fallback: requested variant missing → nearest available
         stream = resolved.streams[0]
         progress_queue.put({"status": f"ℹ️ {qual_str}ᴘ ɴᴏᴛ ᴀᴠᴀɪʟᴀʙʟᴇ — ᴜꜱɪɴɢ {stream.get('quality', 'auto')}"})
@@ -427,51 +615,86 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
         progress_queue.put({"error": "No stream available on this source."})
         return False
 
+    # A resolved playlist can contain several variants.  If one CDN/embed
+    # fails, try the other variants before declaring the whole source dead.
+    # Keep the attempt count bounded; each downloader already has its own
+    # segment/network retries.
+    candidates = [stream] + [item for item in resolved.streams if item is not stream]
+    candidates = candidates[:3]
     save_name = f"{base_name}_{provider_id}"
-    try:
-        final_path = download_stream(
-            stream_url=stream["url"],
-            headers=stream.get("headers") or {},
-            task_dir=task_dir,
-            save_name=save_name,
-            title=f"{title} [EP {ep_num}]",
-            progress_queue=progress_queue,
-        )
-
-        # rename to the canonical format name (keep extension)
-        final_file = download_path / f"{base_name}{Path(final_path).suffix}"
+    last_error = None
+    errors = []
+    for attempt, candidate in enumerate(candidates):
+        if attempt:
+            progress_queue.put({
+                "status": f"ℹ️ ꜱᴛʀᴇᴀᴍ ꜰᴀɪʟᴇᴅ — ᴛʀʏɪɴɢ ᴀɴᴏᴛʜᴇʀ ꜱᴏᴜʀᴄᴇ ꜱᴛʀᴇᴀᴍ…"
+            })
         try:
-            os.replace(final_path, final_file)
-        except Exception:
-            final_file = Path(final_path)
+            final_path = download_stream(
+                stream_url=candidate["url"],
+                headers=candidate.get("headers") or {},
+                task_dir=task_dir,
+                save_name=save_name,
+                title=f"{title} [EP {ep_num}]",
+                progress_queue=progress_queue,
+                quality=(
+                    quality_number(candidate.get("quality"))
+                    or (
+                        wanted_quality
+                        if wanted_quality.isdigit()
+                        and str(candidate.get("quality") or "auto") == "auto"
+                        else str(candidate.get("quality") or wanted_quality)
+                    )
+                ),
+            )
 
-        # Subtitle embedding (hianime/aniwave/zangetsu resolvers ship .vtt
-        # tracks — mux them in, stream-copy) — before chapters so the
-        # chapter remux carries the sub streams too. Strictly fail-open.
-        _subs = list(getattr(resolved, "subtitles", []) or [])
-        if _subs:
+            # rename to the canonical format name (keep extension)
+            final_file = download_path / f"{base_name}{Path(final_path).suffix}"
             try:
-                from anime_sources.subtitles import embed_subtitles
-                if embed_subtitles(str(final_file), _subs):
-                    progress_queue.put({"status": "ℹ️ ꜱᴜʙᴛɪᴛʟᴇꜱ ᴇᴍʙᴇᴅᴅᴇᴅ (ᴇɴɢ)"})
+                os.replace(final_path, final_file)
+            except Exception:
+                final_file = Path(final_path)
+
+            # Subtitle embedding (hianime/aniwave/zangetsu resolvers ship .vtt
+            # tracks — mux them in, stream-copy) — before chapters so the
+            # chapter remux carries the sub streams too. Strictly fail-open.
+            _subs = list(getattr(resolved, "subtitles", []) or [])
+            if _subs:
+                try:
+                    from anime_sources.subtitles import embed_subtitles
+                    if embed_subtitles(str(final_file), _subs):
+                        progress_queue.put({"status": "ℹ️ ꜱᴜʙᴛɪᴛʟᴇꜱ ᴇᴍʙᴇᴅᴅᴇᴅ (ᴇɴɢ)"})
+                except Exception:
+                    pass
+
+            # AniSkip chapters (OP/ED markers for players) — strictly fail-open
+            try:
+                from anime_sources.aniskip import maybe_add_chapters
+                if maybe_add_chapters(str(final_file), title, ep_num):
+                    progress_queue.put({"status": "ℹ️ ᴏᴘ/ᴇᴅ ᴄʜᴀᴘᴛᴇʀꜱ ᴀᴅᴅᴇᴅ (ᴀɴɪꜱᴋɪᴘ)"})
             except Exception:
                 pass
 
-        # AniSkip chapters (OP/ED markers for players) — strictly fail-open
-        try:
-            from anime_sources.aniskip import maybe_add_chapters
-            if maybe_add_chapters(str(final_file), title, ep_num):
-                progress_queue.put({"status": "ℹ️ ᴏᴘ/ᴇᴅ ᴄʜᴀᴘᴛᴇʀꜱ ᴀᴅᴅᴇᴅ (ᴀɴɪꜱᴋɪᴘ)"})
-        except Exception:
-            pass
+            progress_queue.put({
+                "finished": True,
+                "filename": str(final_file),
+                "title": f"{base_name}",
+            })
+            return True
+        except Exception as e:
+            last_error = e
+            errors.append(f"{candidate.get('quality', 'auto')}: {e}")
+            logging.getLogger(__name__).info(
+                "download failed for %s (%s), trying another stream: %s",
+                provider_id, candidate.get("quality", "auto"), e,
+            )
+            # Retrying cannot fix a full disk and would only duplicate the
+            # user-facing error.  Other failures are safe to recover from.
+            if "disk space" in str(e).lower():
+                break
 
-        progress_queue.put({
-            "finished": True,
-            "filename": str(final_file),
-            "title": f"{base_name}",
-        })
-        return True
-    except Exception as e:
-        progress_queue.put({"error": f"{provider.name}: {e}"})
-        return False
-
+    detail = " | ".join(errors) or str(last_error or "download failed")
+    progress_queue.put({
+        "error": f"{provider.name}: {detail[:1200]} — try another quality/source or retry in a minute."
+    })
+    return False

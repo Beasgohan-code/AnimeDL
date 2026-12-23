@@ -11,7 +11,9 @@ from animedl.telegram.rich_cards import download_status_card, show_card
 from richgram import rich_thinking
 
 from animedl.core.state import user_episodes
-from animedl.telegram.download import _handle_download, run_episode_batch
+from animedl.telegram.download import (
+    _handle_download, run_episode_batch, batch_error_summary,
+)
 from animedl.telegram.pages import post_to_main_channel
 from animedl.core.utils import chunk_list
 from animedl.telegram.adult import adult_allowed
@@ -61,11 +63,20 @@ async def show_quality_selection(client: Client, callback_query):
     ]
     episode_count = len(user_episodes[user_id].get("episodes") or [])
     title = "📥 Batch download" if episode_count > 1 else "📥 Download"
+    preferred = user_episodes[user_id].get("preferred_source") or "all"
+    if preferred == "all":
+        source_label = "Automatic / all sources"
+    else:
+        from anime_sources.base import SOURCE_NAMES
+        source_label = SOURCE_NAMES.get(preferred, preferred)
     note = (
         "Select one or more qualities, then tap Done."
         if episode_count > 1 else
         "Choose a quality, then tap Done."
-    )
+    ) + f"<br>Source: <b>{uikit.esc(source_label)}</b>"
+    buttons.insert(2, [InlineKeyboardButton(
+        f"🌐 Source: {str(source_label)[:38]}", callback_data="adl_source_download"
+    )])
     await show_card(
         client, callback_query,
         uikit.panel(title, uikit.note(note), level=3),
@@ -109,6 +120,9 @@ async def on_start_batch_dl(client: Client, callback_query):
             "🔞 18+ access was revoked; download denied.", show_alert=True)
         return
     selected_qualities = user_episodes[user_id].get('selected_qualities', [])
+    preferred_source = user_episodes[user_id].get("preferred_source")
+    if preferred_source == "all":
+        preferred_source = None
     if not selected_qualities:
         await callback_query.answer("⚠️ ᴘʟᴇᴀꜱᴇ ꜱᴇʟᴇᴄᴛ ᴀᴛ ʟᴇᴀꜱᴛ ᴏɴᴇ ǫᴜᴀʟɪᴛʏ!", show_alert=True)
         return
@@ -138,6 +152,7 @@ async def on_start_batch_dl(client: Client, callback_query):
     batch_t0 = time.time()
     batch_ok = 0
     batch_fail = 0
+    batch_errors = []
 
     chunk_size = 25
     for chunk_idx, ep_chunk in enumerate(chunk_list(episodes, chunk_size)):
@@ -152,15 +167,20 @@ async def on_start_batch_dl(client: Client, callback_query):
             first_msg_id = None
             last_msg_id  = None
 
+            batch_options = (
+                {"preferred_source": preferred_source} if preferred_source else {}
+            )
             results_list, ok_n, fail_n = await run_episode_batch(
                 client, callback_query.message, ep_chunk, quality, target_chat,
                 progress_msg=status_msg,
                 name_override=user_episodes[user_id].get('anime_title'),
                 allow_adult=allow_adult,
                 request_user_id=user_id,
+                **batch_options,
             )
             batch_ok += ok_n
             batch_fail += fail_n
+            batch_errors.extend(getattr(results_list, "errors", []) or [])
             ep_msgs = [m for ms in results_list for m in ms]
             if ep_msgs:
                 all_chunk_msgs.extend(ep_msgs)
@@ -194,16 +214,21 @@ async def on_start_batch_dl(client: Client, callback_query):
         _where = f"📍 ꜰɪʟᴇꜱ ɪɴ: <b>{getattr(_chat, 'title', None) or getattr(_chat, 'first_name', target_chat)}</b>"
     except Exception:
         _where = f"📍 ꜰɪʟᴇꜱ ɪɴ: <code>{target_chat}</code>"
+    _error_note = (
+        f"\n<i>Last error: {uikit.esc(batch_error_summary(batch_errors))}</i>"
+        if batch_errors else ""
+    )
     if batch_ok:
         card = download_status_card(
             f"<blockquote>✅ <b>Batch download complete!</b>\n"
             f"📦 Episodes: ✅ {batch_ok}" + (f" · ❌ {batch_fail}" if batch_fail else "") +
-            f"\n⏱ Took: {_took//60}m {_took%60:02d}s\n{_where}</blockquote>"
+            f"\n⏱ Took: {_took//60}m {_took%60:02d}s\n{_where}{_error_note}</blockquote>"
         )
     else:
         card = download_status_card(
             f"<blockquote>❌ <b>Batch failed — nothing was uploaded.</b>\n"
             f"⏱ After {_took//60}m {_took%60:02d}s\n"
+            f"{_error_note}\n"
             "💡 Try again or pick another source from /settings.</blockquote>"
         )
     await show_card(client, status_msg, card, edit=True)
@@ -242,6 +267,15 @@ async def on_download_quality(client: Client, callback_query):
         return
     ep_data = user_episodes[user_id]['episodes'][ep_idx]
     ep_url = ep_data['url']
+    preferred_source = user_episodes[user_id].get("preferred_source")
+    if preferred_source == "all":
+        preferred_source = None
+    download_options = {}
+    episode_number = ep_data.get("number") or ep_data.get("ep_number")
+    if episode_number is not None:
+        download_options["ep_num_override"] = episode_number
+    if preferred_source:
+        download_options["preferred_source"] = preferred_source
     status_msg = await show_card(
         client, callback_query.message,
         download_status_card("<blockquote>🔄 Preparing download...</blockquote>")
@@ -258,6 +292,7 @@ async def on_download_quality(client: Client, callback_query):
         name_override=user_episodes[user_id].get('anime_title'),
         allow_adult=allow_adult,
         request_user_id=user_id,
+        **download_options,
     )
 
     if uploaded_msgs:

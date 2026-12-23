@@ -102,6 +102,7 @@ user_episodes = BoundedDict(maxsize=1024, ttl=SESSION_TTL)
 user_search_results = BoundedDict(maxsize=2048, ttl=SEARCH_TTL)
 user_search_queries = BoundedDict(maxsize=2048, ttl=SEARCH_TTL)
 user_search_pages = BoundedDict(maxsize=2048, ttl=SEARCH_TTL)
+user_search_sources = BoundedDict(maxsize=2048, ttl=SEARCH_TTL)
 user_result_details = BoundedDict(maxsize=1024, ttl=SEARCH_TTL)
 user_range_data = BoundedDict(maxsize=1024, ttl=SESSION_TTL)
 

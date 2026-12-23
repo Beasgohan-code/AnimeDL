@@ -54,6 +54,8 @@ BRAND = "AnimeDL"
 def clamp_percent(percent) -> float:
     """Convert a worker percentage to a finite, bounded float."""
     try:
+        if isinstance(percent, str):
+            percent = percent.strip().rstrip("%")
         value = float(percent or 0)
     except (TypeError, ValueError):
         return 0.0
@@ -266,10 +268,18 @@ def progress_panel(head_html: str, percentage: float, speed: str, eta: str,
         f"<blockquote><code>{bar(percentage, 14)}</code>  "
         f"<b>{percentage:.1f}%</b></blockquote>"
     )
+    done_text = _progress_value(done)
+    left_text = _progress_value(left)
+    done_segments = _re.fullmatch(r"(\d+)\s+seg(?:ments?)?", done_text, _re.I)
+    left_segments = _re.fullmatch(r"(\d+)\s+seg(?:ments?)?", left_text, _re.I)
+    if done_segments and left_segments:
+        size_html = code(f"{done_segments.group(1)} / {left_segments.group(1)} segments")
+    else:
+        size_html = f"{code(done_text)} / {code(left_text)}"
     rows = kv([
         ("⚡ Speed", code(_progress_value(speed))),
         ("⏳ ETA", code(_progress_value(eta))),
-        ("📦 Size", f"{code(_progress_value(done))} / {code(_progress_value(left))}"),
+        ("📦 Size", size_html),
     ])
     safe_head = clamp_html(neutralize_engines(head_html), 700)
     return clamp_html(

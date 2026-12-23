@@ -120,14 +120,32 @@ def sign_player_url(url: str, now: float = None) -> str:
 
 
 def source_files(value):
-    """Normalize a getSources payload into a list of https urls."""
+    """Normalize a getSources payload into a list of https urls.
+
+    Providers variously return a list, a single source object, or the whole
+    decrypted player object (``{"sources": [...]}``).  Accept all three so an
+    ``enc`` response does not look like an empty source list.
+    """
+    if isinstance(value, dict):
+        direct = value.get("file") or value.get("url")
+        if isinstance(direct, str):
+            return [direct] if re.match(r"^https?://", direct, re.I) else []
+        for key in ("sources", "data", "result"):
+            if key in value:
+                files = source_files(value[key])
+                if files:
+                    return files
+        return []
     if isinstance(value, str):
         value = [value]
-    if not isinstance(value, list):
+    if not isinstance(value, (list, tuple)):
         value = [value]
     out = []
     for x in value:
-        f = x if isinstance(x, str) else (x or {}).get("file")
+        if isinstance(x, dict):
+            f = x.get("file") or x.get("url")
+        else:
+            f = x
         if isinstance(f, str) and re.match(r"^https?://", f, re.I):
             out.append(f)
     return out
@@ -393,13 +411,15 @@ class KaiWaveSource(BaseProvider):
             t = "dub" if re.search(r"/dub(?:[?#]|$)", url.split("?")[0]) else "sub"
             qid = quote(m.group(1), safe="")
             api = self._get(
-                f"{host}/stream/getSources?id={qid}&id={qid}&type={t}&type={t}",
+                f"{host}/stream/getSources?id={qid}&type={t}",
                 referer=url).json()
             if isinstance(api, str):  # some mirrors return a raw JSON string
                 try:
                     api = json.loads(api)
                 except ValueError:
                     api = {}
+            if not isinstance(api, dict):
+                raise SourceError(f"{server['name']}: invalid getSources response")
             files = source_files(api.get("sources"))
             if not files and api.get("enc"):
                 try:
@@ -407,6 +427,8 @@ class KaiWaveSource(BaseProvider):
                 except Exception:  # noqa: BLE001 — fall through to next server
                     files = []
             tracks = api.get("tracks") or []
+            if not isinstance(tracks, list):
+                tracks = []
             subs = [t.get("file") for t in tracks
                     if isinstance(t, dict) and t.get("kind") == "captions" and t.get("file")]
             if not files:

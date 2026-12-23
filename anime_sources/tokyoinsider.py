@@ -16,6 +16,7 @@
 
 import re
 import time
+from datetime import datetime
 from difflib import SequenceMatcher
 from html import escape as _escape
 from urllib.parse import urljoin, urlsplit
@@ -34,9 +35,38 @@ BASE = "https://www.tokyoinsider.com"
 _LIST_TTL = 86400  # 24h
 _list_cache = {"at": 0.0, "items": []}
 
-_EP_HREF_RE = re.compile(r'href="([^"]*?/episode/(\d+)(?:\?[^"]*)?)"', re.I)
+_EP_HREF_RE = re.compile(
+    r'href=["\']([^"\']*?episode/(\d+)(?:\?[^"\']*)?)["\']', re.I
+)
+_MOVIE_HREF_RE = re.compile(
+    r'href=["\']([^"\']*?movie/1(?:\?[^"\']*)?)["\']', re.I
+)
 _SIZE_RE = re.compile(r"([0-9.]+)\s*(MB|GB)", re.I)
 _RES_RE = re.compile(r"(\d{3,4})x(\d{3,4})")
+
+
+def _normalize_path(value) -> str:
+    """Return a series/episode path for every supported URL form."""
+    raw = str(value or "").strip()
+    if raw.startswith("tokyoinsider://"):
+        raw = raw[len("tokyoinsider://"):]
+    if raw.startswith(BASE):
+        raw = raw[len(BASE):]
+    elif raw.startswith(("http://", "https://")):
+        raw = urlsplit(raw).path
+    raw = raw.split("?", 1)[0].split("#", 1)[0]
+    if not raw.startswith("/"):
+        raw = "/" + raw
+    return raw.rstrip("/") or "/"
+
+
+def _date_key(value: str) -> float:
+    for fmt in ("%m/%d/%y", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(value, fmt).timestamp()
+        except ValueError:
+            continue
+    return 0.0
 
 
 def _score(name: str, query: str) -> float:
@@ -96,19 +126,26 @@ class TokyoInsiderSource(BaseProvider):
 
     # -------------------------------------------------------------- episodes
     def episodes(self, anime_id: str) -> list:
-        if not anime_id.startswith("/"):
-            anime_id = "/" + anime_id
-        page = self._get(f"{BASE}{anime_id}")
-        numbers = sorted({int(m.group(2)) for m in _EP_HREF_RE.finditer(page)})
-        if numbers:
+        anime_path = _normalize_path(anime_id)
+        page = self._get(f"{BASE}{anime_path}")
+        links = {int(m.group(2)): urljoin(BASE, m.group(1))
+                 for m in _EP_HREF_RE.finditer(page)}
+        if links:
             return [
-                Episode(number=str(n), url=f"{BASE}{anime_id}/episode/{n}",
-                        title=f"Episode {n}")
-                for n in numbers
+                Episode(number=str(n), url=links[n], title=f"Episode {n}")
+                for n in sorted(links)
             ]
-        # Movie (or listing without per-episode links): single "episode"
-        return [Episode(number="1", url=f"{BASE}{anime_id}/movie/1",
-                        title="Movie")]
+        # Only turn a page into a movie when the page actually identifies a
+        # movie.  A layout change on a TV page must not download episode 1 of
+        # an unrelated movie URL.
+        movie_link = _MOVIE_HREF_RE.search(page)
+        is_movie_path = re.search(r"/movie(?:/|$)", anime_path, re.I)
+        if not is_movie_path and not movie_link:
+            raise SourceError("TokyoInsider: no episode links on anime page")
+        movie_url = urljoin(BASE, movie_link.group(1)) if movie_link else (
+            f"{BASE}{anime_path}/movie/1"
+        )
+        return [Episode(number="1", url=movie_url, title="Movie")]
 
     # --------------------------------------------------------------- resolve
     def resolve(self, anime_id: str, ep_num: str = None, season: str = "1",
@@ -121,22 +158,17 @@ class TokyoInsiderSource(BaseProvider):
         """
         if ep_num in ("sub", "dub", "raw"):
             mode, ep_num = ep_num, None
-        raw = str(anime_id or "")
-        if raw.startswith(BASE):
-            raw = raw[len(BASE):]
-        elif raw.startswith(("http://", "https://")):
-            raw = urlsplit(raw).path
-        if not raw.startswith("/"):
-            raw = "/" + raw
-
-        path_match = re.search(r"/(?:episode|movie)/([0-9.]+)(?:[/?#]|$)", raw)
+        raw = _normalize_path(anime_id)
+        path_match = re.search(r"/(?:episode|movie)/([0-9.]+)(?:[/?#]|$)", raw, re.I)
         if ep_num is None:
             ep_num = path_match.group(1) if path_match else "1"
-        movie = "/movie/" in raw or (ep_num == "movie")
-        anime_path = re.sub(r"/(?:episode|movie)/[0-9.]+.*$", "", raw).rstrip("/")
+        movie = bool(re.search(r"/movie(?:/|$)", raw, re.I)) or ep_num == "movie"
+        anime_path = re.sub(
+            r"/(?:episode|movie)/[0-9.]+.*$", "", raw, flags=re.I
+        ).rstrip("/")
         if not anime_path:
             anime_path = "/"
-        if movie or (ep_num in ("1", "movie") and "/movie" in raw):
+        if movie:
             page_url = f"{BASE}{anime_path}/movie/1"
         else:
             page_url = f"{BASE}{anime_path}/episode/{ep_num}"
@@ -160,24 +192,31 @@ class TokyoInsiderSource(BaseProvider):
             href = urljoin(BASE, href)
             div_text = div.get_text(" ", strip=True)
             m = _RES_RE.search(div_text)
-            quality = f"{m.group(2)}p" if m else "auto"
+            if m:
+                quality = f"{m.group(2)}p"
+            else:
+                m = re.search(r"\b(\d{3,4})p\b", div_text, re.I)
+                quality = f"{m.group(1)}p" if m else "auto"
             ms = _SIZE_RE.search(div_text)
             size = f"{ms.group(1)}{ms.group(2)}" if ms else ""
-            mdate = re.search(r"(\d{2}/\d{2}/\d{2})", div_text)
-            date_key = mdate.group(1) if mdate else "00/00/00"
+            mdate = re.search(r"(\d{2}/\d{2}/(?:\d{2}|\d{4}))", div_text)
+            date_key = _date_key(mdate.group(1)) if mdate else 0.0
             candidates.append((date_key, quality, size, href))
 
         if not candidates:
             raise SourceError("TokyoInsider: no download links on the page")
 
-        # newest links first (upstream sorts by date added, descending)
+        # Newest links first.  Parse dates instead of comparing their strings,
+        # and deduplicate before taking the three-link limit.
         candidates.sort(key=lambda x: x[0], reverse=True)
         seen, streams = set(), []
-        for _, quality, size, href in candidates[:3]:
+        for _, quality, size, href in candidates:
             if href in seen:
                 continue
             seen.add(href)
             streams.append(Stream(url=href, quality=quality, audio="sub"))
+            if len(streams) >= 3:
+                break
 
         return ResolvedEpisode(
             title=anime_path.strip("/").split("/")[-1].replace("-", " ").title(),

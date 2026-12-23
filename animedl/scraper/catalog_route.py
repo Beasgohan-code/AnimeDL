@@ -87,19 +87,23 @@ class CatalogRoute:
             return False
 
     def download_all_episodes(self, url, quality="auto"):
+        produced = False
         for episode in self.list_episodes(url):
-            self.download_episode(episode["url"], quality=quality)
-        return True
+            produced = bool(self.download_episode(
+                episode["url"], quality=quality)) or produced
+        return produced
 
     def download_range(self, url, start, end, quality="auto"):
+        produced = False
         for episode in self.list_episodes(url):
             try:
                 number = int(float(episode.get("ep_number") or 0))
             except (TypeError, ValueError):
                 continue
             if start <= number <= end:
-                self.download_episode(episode["url"], quality=quality)
-        return True
+                produced = bool(self.download_episode(
+                    episode["url"], quality=quality)) or produced
+        return produced
 
     def get_episode_info(self, url):
         parsed = catalog.parse_catalog_url(url)

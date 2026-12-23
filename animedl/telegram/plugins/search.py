@@ -45,6 +45,7 @@ async def _search_live(client, message, status_msg, query, keys, adult):
     final card is always forced through once the search finishes.
     """
     user_id = message.from_user.id
+    search_label = "Multi-source search" if not keys else "Source search"
     results = []
     outcomes = {}
     meta = {"done": 0, "total": len(keys) if keys else 0, "error": "",
@@ -72,7 +73,7 @@ async def _search_live(client, message, status_msg, query, keys, adult):
                 card = (
                     ui.head("🔍 Searching anime", level=3)
                     + ui.note(
-                        f"Multi-source search · <code>{_esc_query(query)}</code><br>"
+                        f"{search_label} · <code>{_esc_query(query)}</code><br>"
                         f"Checked {meta['done']}/{total_label} sources · "
                         f"{len(results)} result(s)"
                     )
@@ -159,11 +160,24 @@ async def handle_url(client: Client, message):
     is_provider_link = is_provider_url(url)
 
     if "hianime" not in url.lower() and "animedl" not in url.lower() and "aniwatchtv.to" not in url.lower() and not is_animetsu and not is_provider_link:
-        # Treat as a search query
+        # Treat as a search query.  The default remains an all-installed-source
+        # race; a personal source choice opts into a focused search.
+        from animedl.telegram.plugins.source_picker import get_search_source
+        active_source = await get_search_source(message.from_user.id)
+        keys = None if active_source in (None, "", "all") else [active_source]
+        if keys and not set(keys) & {row["key"] for row in catalog.source_rows()}:
+            active_source = "all"
+            keys = None
+        adult = await adult_allowed(message.from_user.id)
+        search_label = (
+            "Multi-source race" if active_source in (None, "", "all")
+            else "Source search"
+        )
         searching_card = (
             ui.head("🔍 Searching anime", level=3)
             + ui.note(
-                f"Multi-source race · <code>{_esc_query(url)}</code><br>"
+                f"{search_label} · <code>{_esc_query(url)}</code><br>"
+                f"Source: <code>{_esc_query(active_source)}</code><br>"
                 "The best available sources will appear here."
             )
             + rich_thinking()
@@ -174,13 +188,6 @@ async def handle_url(client: Client, message):
         )
         if status_msg is None:
             return
-        # A normal title/link search is deliberately an all-installed-source
-        # race.  The saved source preference remains available to direct
-        # episode/feed flows; it must not silently reduce this search to one
-        # provider.  Adult sources still obey the requester's permission.
-        active_source = "all"
-        keys = None
-        adult = await adult_allowed(message.from_user.id)
         results, status_msg, search_meta = await _search_live(
             client, message, status_msg, url, keys, adult
         )
@@ -196,8 +203,15 @@ async def handle_url(client: Client, message):
                 "<br>Search was interrupted; please retry."
                 if search_meta.get("error") else ""
             )
+            has_search_errors = bool(search_meta.get("error")) or any(
+                str(outcome).startswith("error:")
+                for outcome in search_meta.get("outcomes", {}).values()
+            )
             empty_card = (
-                ui.head("❌ No anime found", level=3)
+                ui.head(
+                    "❌ Search unavailable" if has_search_errors else "❌ No anime found",
+                    level=3,
+                )
                 + ui.note(
                     f"Query: <code>{_esc_query(url)}</code><br>"
                     f"Sources checked: {search_meta['done']}/{search_meta['total'] or '…'}<br>"

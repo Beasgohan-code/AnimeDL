@@ -17,6 +17,7 @@ import re
 
 from anime_sources.base import (
     BaseProvider, Episode, ResolvedEpisode, SearchResult, SourceError, DEFAULT_UA,
+    looks_like_challenge,
 )
 
 # Mirror fleet — hianime rotates domains constantly ( TorrentFreak: goodbye
@@ -55,8 +56,10 @@ class HianimeSource(BaseProvider):
         return cls._CURL_SESSION
 
     def _get(self, url: str, headers: dict = None) -> str:
-        # one transparent retry: a pooled keep-alive socket can be closed by
-        # the CDN while idle — the immediate re-issue lands on a fresh one
+        # A pooled keep-alive socket can be closed while idle. Retry transport
+        # and transient CDN failures, but preserve the final host/reason for
+        # the provider's mirror walk and circuit breaker.
+        host = url.split("/")[2] if "://" in url else url
         for attempt in (1, 2):
             try:
                 resp = self._curl().get(
@@ -65,13 +68,22 @@ class HianimeSource(BaseProvider):
                     impersonate=IMPERSONATE,
                     timeout=(6, 15),
                 )
-                break
-            except Exception:
-                if attempt == 2:
-                    raise
-        if resp.status_code != 200:
-            raise SourceError(f"Hianime: HTTP {resp.status_code}")
-        return resp.text
+            except Exception as e:
+                if attempt < 2:
+                    continue
+                raise SourceError(
+                    f"Hianime: request failed on {host}: {type(e).__name__}: {e}"
+                ) from e
+
+            if looks_like_challenge(str(getattr(resp, "text", "") or "")[:4000]):
+                raise SourceError(f"Hianime is Cloudflare-blocked on {host}.")
+            status = getattr(resp, "status_code", 0)
+            if status in (429, 500, 502, 503, 504) and attempt < 2:
+                continue
+            if status != 200:
+                raise SourceError(f"Hianime: HTTP {status} on {host}")
+            return resp.text
+        raise SourceError(f"Hianime: request failed on {host}")
 
     def _fetch(self, path: str, headers: dict = None) -> str:
         """GET a site-relative path, walking the mirror chain on failure."""

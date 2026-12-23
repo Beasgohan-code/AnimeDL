@@ -28,6 +28,8 @@ from pathlib import Path
 from queue import Queue
 from typing import Iterable, Optional
 
+from animedl.core.progress import parse_progress_line
+
 try:
     from curl_cffi import requests as c_requests
 except ImportError:  # pragma: no cover - hard dependency of the bot
@@ -323,46 +325,8 @@ def get_binary_path() -> Optional[Path]:
 
 
 def _parse_progress_line(line: str) -> Optional[dict]:
-    """Pull percent / speed / progress out of one N_m3u8DL-RE output line.
-
-    A live line looks like::
-
-        Vid 1920x1080 | 2657 Kbps | 23.974 ------ 1/175 0.57% - 1.70MBps 00:03:22
-
-    i.e. segment counts, not byte totals. Some builds do print ``5.2MB/42MB``,
-    so both shapes are handled and the segment form is labelled as such.
-    """
-    percent = re.search(r"(\d+(?:\.\d+)?)%", line)
-    if not percent:
-        return None
-
-    # the real speed sits *after* the percentage, so look there first
-    tail = re.split(r"\d+(?:\.\d+)?%", line)[-1]
-    speed = (
-        re.search(r"(\d+(?:\.\d+)?\s*[MKG]?i?(?:B/s|bps|b/s|bit/s))", tail, re.I)
-        or re.search(r"(\d+(?:\.\d+)?\s*\S+/(?:s|sec))", tail, re.I)
-        or re.search(r"(\d+(?:\.\d+)?\s*[MKG]?i?(?:B/s|bps|b/s|bit/s))", line, re.I)
-        or re.search(r"(\d+(?:\.\d+)?\s*\S+/(?:s|sec))", line, re.I)
-    )
-
-    sizes = re.search(
-        r"(\d+(?:\.\d+)?\s*[KMG]i?B)\s*/\s*(\d+(?:\.\d+)?\s*[KMG]i?B)", line, re.I)
-    if sizes:
-        downloaded, total = sizes.group(1), sizes.group(2)
-    else:
-        segments = re.search(r"(?<![\d.])(\d+)\s*/\s*(\d+)(?![\d.])", line)
-        if segments:
-            downloaded = f"{segments.group(1)} seg"
-            total = f"{segments.group(2)} seg"
-        else:
-            downloaded = total = "0 MB"
-
-    return {
-        "percent": f"{percent.group(1)}%",
-        "speed": speed.group(1) if speed else "0 MB/s",
-        "downloaded": downloaded,
-        "total": total,
-    }
+    """Backward-compatible name for the shared progress parser."""
+    return parse_progress_line(line)
 
 
 def run_n_m3u8dl(url: str, save_name: str, task_dir, *, kind: str = "sub",
@@ -891,19 +855,23 @@ class BaseScraper:
         return overall
 
     def download_all_episodes(self, url, quality="auto") -> bool:
+        produced = False
         for entry in self.list_episodes(url):
-            self.download_episode(entry.get("url", url), quality=quality)
-        return True
+            produced = bool(self.download_episode(
+                entry.get("url", url), quality=quality)) or produced
+        return produced
 
     def download_range(self, url, start, end, quality="auto") -> bool:
+        produced = False
         for entry in self.list_episodes(url):
             try:
                 number = int(entry.get("ep_number") or 0)
             except (TypeError, ValueError):
                 continue
             if start <= number <= end:
-                self.download_episode(entry.get("url", url), quality=quality)
-        return True
+                produced = bool(self.download_episode(
+                    entry.get("url", url), quality=quality)) or produced
+        return produced
 
     # ── internals ────────────────────────────────────────────────────────────
 

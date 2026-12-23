@@ -39,8 +39,69 @@ _session_cache = {"base": None, "session": None, "csrf": None, "at": 0.0}
 _TTL = 1800  # 30 min
 
 
+def _response_header(resp, name: str) -> str:
+    headers = getattr(resp, "headers", {}) or {}
+    for key, value in headers.items():
+        if str(key).lower() == name.lower():
+            return str(value or "")
+    return ""
+
+
+def _csrf_from_response(resp) -> str:
+    """Read CSRF tokens regardless of HTML attribute order or mirror template."""
+    for header in ("X-CSRF-Token", "X-CSRFToken", "CSRF-Token"):
+        value = _response_header(resp, header).strip()
+        if value:
+            return value
+    soup = BeautifulSoup(resp.text or "", "html.parser")
+    for meta in soup.find_all("meta"):
+        key = str(meta.get("name") or meta.get("property") or "").lower()
+        if key in ("csrf-token", "csrf_token", "_csrf"):
+            value = (meta.get("content") or "").strip()
+            if value:
+                return value
+    for field in soup.find_all("input"):
+        key = str(field.get("name") or "").lower()
+        if key in ("_csrf", "csrf-token", "csrf_token"):
+            value = (field.get("value") or "").strip()
+            if value:
+                return value
+    # Last-resort support for minified markup that BeautifulSoup can still
+    # parse but whose attributes are not in the usual name/content order.
+    for pattern in (
+        r"name=[\"\']csrf-token[\"\'][^>]*content=[\"\']([^\"\']+)",
+        r"content=[\"\']([^\"\']+)[\"\'][^>]*name=[\"\']csrf-token",
+        r"name=[\"\']_csrf[\"\'][^>]*value=[\"\']([^\"\']+)",
+    ):
+        match = re.search(pattern, resp.text or "", re.I)
+        if match:
+            return match.group(1)
+    return ""
+
+
+def _response_cookies(resp) -> dict:
+    """Retain the complete cookie set needed by the episode-info API."""
+    cookies = {}
+    jar = getattr(resp, "cookies", None)
+    if jar is not None:
+        try:
+            cookies.update(jar.get_dict())
+        except Exception:  # noqa: BLE001 — curl cookie jars differ
+            try:
+                for cookie in jar:
+                    cookies[cookie.name] = cookie.value
+            except Exception:  # noqa: BLE001
+                pass
+    raw = _response_header(resp, "Set-Cookie")
+    attributes = {"path", "expires", "max-age", "samesite", "secure", "httponly"}
+    for name, value in re.findall(r"([A-Za-z0-9_-]+)=([^;,\s]+)", raw):
+        if name.lower() not in attributes:
+            cookies[name] = value
+    return cookies
+
+
 def _bootstrap(force: bool = False) -> dict:
-    """Walk the mirror chain until one hands out a CSRF token (+sessionId)."""
+    """Walk the mirror chain until one hands out a CSRF token and cookies."""
     now = time.time()
     if not force and _session_cache["csrf"] and now - _session_cache["at"] < _TTL:
         return _session_cache
@@ -52,22 +113,21 @@ def _bootstrap(force: bool = False) -> dict:
                 "User-Agent": DEFAULT_UA,
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             })
-            html = resp.text
-            m = _TOKEN_RE.search(html) or _TOKEN_INPUT_RE.search(html)
-            if not m:
+            token = _csrf_from_response(resp)
+            if not token:
                 last = SourceError(f"AnimeWorld IN: no csrf token on {base}")
                 continue
-            # collect sessionId from raw Set-Cookie headers when present
-            session = None
-            raw_cookies = getattr(resp, "headers", {}).get("Set-Cookie", "") or ""
-            sm = re.search(r"sessionId=([^;\s]+)", raw_cookies)
-            if sm:
-                session = sm.group(1)
-            _session_cache.update(base=base, session=session,
-                                  csrf=m.group(1), at=now)
+            cookies = _response_cookies(resp)
+            _session_cache.update(
+                base=base,
+                session=cookies.get("sessionId"),
+                csrf=token,
+                cookie="; ".join(f"{key}={value}" for key, value in cookies.items()),
+                at=now,
+            )
             return _session_cache
-        except SourceError as e:
-            last = e
+        except Exception as e:  # noqa: BLE001 — every mirror gets a chance
+            last = e if isinstance(e, SourceError) else SourceError(str(e))
     raise last or SourceError("AnimeWorld IN: no live mirror")
 
 
@@ -79,22 +139,40 @@ class AnimeWorldIndiaSource(BaseProvider):
     id = "animeworldind"
     name = "AnimeWorld IN"
 
-    def _get(self, url: str, referer: str = None, api: bool = False):
+    def _get(self, url: str, referer: str = None, api: bool = False,
+             _retry: bool = True):
         sess = _bootstrap()
-        headers = {
-            "User-Agent": DEFAULT_UA,
-            "Referer": referer or f"{_live_base()}/",
-        }
-        if api:
-            headers.update({
-                "Accept": "application/json, text/javascript, */*; q=0.01",
-                "X-Requested-With": "XMLHttpRequest",
-                "Origin": _live_base(),
-                "CSRF-Token": sess["csrf"],
-                **({"Cookie": f"sessionId={sess['session']}"} if sess["session"] else {}),
-            })
-        return tls_get(url if url.startswith("http") else _live_base() + url,
-                       headers=headers, timeout=(6, 25))
+
+        def request(session):
+            # A forced refresh can select a different mirror; never retain the
+            # old base in a relative API URL.
+            target = url if url.startswith("http") else _live_base() + url
+            headers = {
+                "User-Agent": DEFAULT_UA,
+                "Referer": referer or f"{_live_base()}/",
+            }
+            if api:
+                cookie = session.get("cookie") or (
+                    f"sessionId={session['session']}" if session.get("session") else "")
+                headers.update({
+                    "Accept": "application/json, text/javascript, */*; q=0.01",
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Origin": _live_base(),
+                    "CSRF-Token": session["csrf"],
+                    "X-CSRF-Token": session["csrf"],
+                    **({"Cookie": cookie} if cookie else {}),
+                })
+            return tls_get(target, headers=headers, timeout=(6, 25))
+
+        try:
+            return request(sess)
+        except SourceError as exc:
+            # A cached token can expire between the bootstrap and an API call.
+            # Refresh once, but do not hide a persistent Cloudflare/HTTP block.
+            if not (api and _retry and re.search(r"\b(?:401|403)\b", str(exc))):
+                raise
+            fresh = _bootstrap(force=True)
+            return request(fresh)
 
     # ---------------------------------------------------------------- search
     def search(self, query: str) -> list:

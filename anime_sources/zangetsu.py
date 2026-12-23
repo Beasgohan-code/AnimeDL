@@ -18,11 +18,13 @@
 # ============================================================================
 
 import html as html_mod
+import logging
 import os
 import re
 from urllib.parse import quote_plus
 
 import requests
+from bs4 import BeautifulSoup
 
 from anime_sources.base import (
     http_session, tls_get,
@@ -35,7 +37,7 @@ BASE = os.getenv("ZANGETSU_BASE", "https://zangetsu.cc").rstrip("/")
 EMBED_CDN = "https://cdn.4animo.xyz"
 FLIXERA = "https://flixera.co"
 
-_TOKEN_RE = re.compile(r'window\.AJAX_TOKEN\s*=\s*"([^"]+)"')
+_TOKEN_RE = re.compile(r'window\.AJAX_TOKEN\s*=\s*["\']([^"\']+)["\']')
 
 _session_cache = {"token": None, "cookie": None, "at": 0.0}
 _TTL = 1800  # 30 min
@@ -45,6 +47,32 @@ def _fetch(url: str, headers: dict = None):
     """Chrome-TLS fetch — zangetsu.cc is Cloudflare-fronted and 403s/challenges
     plain datacenter python-requests (this exact gap kept it at 0 results)."""
     return tls_get(url, headers=headers, timeout=(6, 20))
+
+
+def _cookie_header(resp) -> str:
+    """Build a Cookie header from both requests and curl_cffi responses."""
+    cookies = {}
+    jar = getattr(resp, "cookies", None)
+    if jar is not None:
+        try:
+            cookies.update(jar.get_dict())
+        except Exception:  # noqa: BLE001 — curl cookie jars differ
+            try:
+                for cookie in jar:
+                    cookies[cookie.name] = cookie.value
+            except Exception:  # noqa: BLE001
+                pass
+    raw = ""
+    headers = getattr(resp, "headers", {}) or {}
+    for key, value in headers.items():
+        if str(key).lower() == "set-cookie":
+            raw = str(value or "")
+            break
+    attributes = {"path", "expires", "max-age", "samesite", "secure", "httponly"}
+    for name, value in re.findall(r"([A-Za-z0-9_-]+)=([^;,\s]+)", raw):
+        if name.lower() not in attributes:
+            cookies[name] = value
+    return "; ".join(f"{key}={value}" for key, value in cookies.items())
 
 
 def _bootstrap(force: bool = False):
@@ -64,11 +92,7 @@ def _bootstrap(force: bool = False):
     if not m:
         raise SourceError("Zangetsu: bootstrap found no AJAX token")
 
-    cookie = "; ".join(
-        f"{c.split('=', 1)[0].strip()}={c.split('=', 1)[1].split(';')[0].strip()}"
-        for c in resp.headers.get("Set-Cookie", "").split(", ")
-        if "=" in c
-    )
+    cookie = _cookie_header(resp)
     _session_cache.update(token=m.group(1), cookie=cookie, at=_t.time())
     return _session_cache
 
@@ -79,35 +103,42 @@ class ZangetsuSource(BaseProvider):
 
     # ------------------------------------------------------------------ ajax
     def _ajax(self, path: str, referer: str = "/home") -> dict:
-        sess = _bootstrap()
-        resp = _fetch(
-            f"{BASE}{path}",
-            headers={
-                "User-Agent": DEFAULT_UA,
-                "Accept": "application/json",
-                "Referer": f"{BASE}{referer}",
-                "X-Requested-With": "XMLHttpRequest",
-                "X-Page-Token": sess["token"],
-                **({"Cookie": sess["cookie"]} if sess["cookie"] else {}),
-            },
-        )
-        if resp.status_code in (401, 403):
-            # token/cookie expired → re-bootstrap once
-            sess = _bootstrap(force=True)
-            resp = _fetch(
+        def request(session):
+            return _fetch(
                 f"{BASE}{path}",
                 headers={
                     "User-Agent": DEFAULT_UA,
                     "Accept": "application/json",
                     "Referer": f"{BASE}{referer}",
                     "X-Requested-With": "XMLHttpRequest",
-                    "X-Page-Token": sess["token"],
-                    **({"Cookie": sess["cookie"]} if sess["cookie"] else {}),
+                    "X-Page-Token": session["token"],
+                    **({"Cookie": session["cookie"]} if session["cookie"] else {}),
                 },
             )
+
+        sess = _bootstrap()
+        try:
+            resp = request(sess)
+            if resp.status_code in (401, 403):
+                raise SourceError(f"Zangetsu: HTTP {resp.status_code}")
+        except SourceError as exc:
+            # tls_get intentionally raises for 401/403 before returning a
+            # response.  Catch that guard as well as ordinary responses so an
+            # expired AJAX token actually gets one fresh bootstrap.
+            if not re.search(r"\b(?:401|403)\b", str(exc)):
+                raise
+            sess = _bootstrap(force=True)
+            resp = request(sess)
         if resp.status_code != 200:
             raise SourceError(f"Zangetsu: HTTP {resp.status_code}")
-        return resp.json()
+        try:
+            data = resp.json()
+        except Exception as exc:  # noqa: BLE001
+            body = " ".join((resp.text or "").split())[:160]
+            raise SourceError(f"Zangetsu: non-JSON AJAX response: {body}") from exc
+        if not isinstance(data, (dict, list)):
+            raise SourceError("Zangetsu: invalid AJAX response")
+        return data
 
     # ---------------------------------------------------------------- search
     def search(self, query: str) -> list:
@@ -147,20 +178,55 @@ class ZangetsuSource(BaseProvider):
     def _fetch_episodes(self, anime_id: str) -> list:
         numeric = anime_id.rsplit("-", 1)[-1]
         data = self._ajax(f"/ajax/episodes?animeId={numeric}")
-        eps = data if isinstance(data, list) else data.get("episodes") or data.get("html") and []
-        if not eps:
+
+        def from_html(markup):
+            rows = []
+            soup = BeautifulSoup(markup or "", "html.parser")
+            for anchor in soup.find_all("a"):
+                num = (anchor.get("data-num") or anchor.get("data-number")
+                       or anchor.get("data-episode") or "")
+                ep_id = (anchor.get("data-id") or anchor.get("data-embed-id") or "")
+                if not num:
+                    match = re.search(r"(\d+(?:\.\d+)?)", anchor.get_text(" ", strip=True))
+                    num = match.group(1) if match else ""
+                if not ep_id:
+                    match = re.search(r"[?&](?:id|episodeId)=([^&]+)",
+                                      anchor.get("href") or "")
+                    ep_id = match.group(1) if match else ""
+                if num and ep_id:
+                    rows.append({"number": num, "id": ep_id,
+                                 "title": anchor.get_text(" ", strip=True)})
+            return rows
+
+        if isinstance(data, list):
+            eps = data
+        elif isinstance(data, dict):
+            eps = data.get("episodes")
+            if eps is None and data.get("html"):
+                eps = from_html(str(data["html"]))
+        else:
+            raise SourceError("Zangetsu: invalid episode response")
+        if isinstance(eps, str):
+            eps = from_html(eps)
+        if eps is None:
             return []
+        if not isinstance(eps, list):
+            raise SourceError("Zangetsu: invalid episode list")
+
         out = []
         for ep in eps:
+            if not isinstance(ep, dict):
+                continue
             num = ep.get("number") or ep.get("id") or ""
             ep_id = str(ep.get("id") or ep.get("embed_id") or "")
             ani_id = str(ep.get("ani") or "")
-            if not ep_id:
+            if not num or not ep_id:
                 continue
+            titles = ep.get("titles") if isinstance(ep.get("titles"), dict) else {}
             out.append(Episode(
                 number=str(num),
                 url=f"zangetsu://{anime_id}::{ep_id}::{ani_id or '-'}",
-                title=(ep.get("titles") or {}).get("en") or ep.get("title") or f"Episode {num}",
+                title=titles.get("en") or ep.get("title") or f"Episode {num}",
                 data_id=ep_id,
             ))
         try:
@@ -191,14 +257,20 @@ class ZangetsuSource(BaseProvider):
         sub = 1 if mode == "sub" else 0
         dub = 0 if mode == "sub" else 1
         payload = self._ajax(f"/ajax/server?episodeId={ep_id}&sub={sub}&dub={dub}")
+        if not isinstance(payload, dict):
+            raise SourceError("Zangetsu: invalid server response")
         servers = (payload.get("dub") if mode == "dub" else payload.get("sub")) \
             or payload.get("sub") or payload.get("dub") or []
+        if not isinstance(servers, list):
+            raise SourceError("Zangetsu: invalid server list")
         if not servers:
             raise SourceError("Zangetsu: no servers for this episode")
 
         title = slug.replace("-", " ").title()
         last_err = None
         for entry in servers:
+            if not isinstance(entry, dict):
+                continue
             name = str(entry.get("serverName") or "")
             embed = self._build_embed(name, ep_id, mode, ani_id)
             try:
@@ -206,12 +278,15 @@ class ZangetsuSource(BaseProvider):
             except Exception as e:
                 last_err = e
                 continue
-            if data and data.get("file"):
-                subs = [t.get("file") for t in (data.get("tracks") or [])
+            if isinstance(data, dict) and data.get("file"):
+                tracks = data.get("tracks") or []
+                if not isinstance(tracks, list):
+                    tracks = []
+                subs = [t.get("file") for t in tracks
                         if isinstance(t, dict) and str(t.get("kind")) == "captions" and t.get("file")]
                 return ResolvedEpisode(
                     title=title,
-                    ep_num=str(entry.get("index") or ""),
+                    ep_num=str(entry.get("index") or entry.get("number") or "1"),
                     season="1",
                     streams=[Stream(url=data["file"], quality="auto",
                                     audio=mode,

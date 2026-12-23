@@ -34,6 +34,7 @@ BASE = "https://animepahe.com"
 API = f"{BASE}/api"
 # Legacy mirrors still answer the same JSON API; .si/.ru serve when .com fails.
 API_MIRRORS = [API, "https://animepahe.si/api", "https://animepahe.ru/api"]
+SITE_MIRRORS = [api[:-4] if api.endswith("/api") else api for api in API_MIRRORS]
 
 _KWIK_RE = re.compile(r'\("([^"]+)",(\d+),"([^"]+)",(\d+),(\d+)')
 _ACTION_RE = re.compile(
@@ -80,22 +81,32 @@ class AnimePaheSource(BaseProvider):
 
     # ---------------------------------------------------------------- search
     def search(self, query: str) -> list:
-        data = {}
-        first_err = None
+        data = None
+        errors = []
         for api in API_MIRRORS:  # .com first; .si/.ru mirror the same API
             try:
-                data = self._get(api, params={"m": "search", "q": quote_plus(query)}).json()
-            except Exception as e:
-                first_err = first_err or e
-                continue
-            if (data.get("data") or []):
-                break
-        if not (data.get("data") or []) and first_err is not None:
-            # every mirror failed → show the real blocker, not a bare 0
+                candidate = self._get(
+                    api, params={"m": "search", "q": quote_plus(query)}).json()
+                if not isinstance(candidate, dict):
+                    raise SourceError("AnimePahe: invalid search response")
+                data = candidate
+                # A valid empty response is a successful lookup, not a reason
+                # to resurrect an earlier mirror's 403 error.
+                if data.get("data"):
+                    break
+            except Exception as e:  # noqa: BLE001 — try the next mirror
+                errors.append(e)
+        if data is None:
+            first_err = errors[0] if errors else SourceError("AnimePahe: search failed")
             raise first_err if isinstance(first_err, SourceError) \
                 else SourceError(f"{first_err}")
+        items = data.get("data") or []
+        if not isinstance(items, list):
+            raise SourceError("AnimePahe: invalid search result list")
         results = []
-        for anime in data.get("data", []) or []:
+        for anime in items:
+            if not isinstance(anime, dict):
+                continue
             results.append(SearchResult(
                 id=anime.get("session", ""),
                 title=anime.get("title", "Unknown"),
@@ -108,9 +119,21 @@ class AnimePaheSource(BaseProvider):
 
     # -------------------------------------------------------------- episodes
     def _release_page(self, session_id: str, page: int = 1) -> dict:
-        return self._get(API, params={
-            "m": "release", "id": session_id, "sort": "episode_asc", "page": page,
-        }).json()
+        errors = []
+        for api in API_MIRRORS:
+            try:
+                data = self._get(api, params={
+                    "m": "release", "id": session_id,
+                    "sort": "episode_asc", "page": page,
+                }).json()
+                if not isinstance(data, dict):
+                    raise SourceError("AnimePahe: invalid release response")
+                return data
+            except Exception as e:  # noqa: BLE001 — mirror chain
+                errors.append(e)
+        first_err = errors[0] if errors else SourceError("AnimePahe: release failed")
+        raise first_err if isinstance(first_err, SourceError) \
+            else SourceError(f"{first_err}")
 
     def episodes(self, anime_id: str) -> list:
         from anime_sources.base import cached_episodes
@@ -150,13 +173,35 @@ class AnimePaheSource(BaseProvider):
         return ""
 
     # ---------------------------------------------------------------- resolve
+    def _play_page(self, anime_session: str, ep_session: str) -> str:
+        """Fetch a play page from a mirror that actually responds."""
+        errors = []
+        last_page = None
+        for base in SITE_MIRRORS:
+            try:
+                page = self._get(
+                    f"{base}/play/{anime_session}/{ep_session}",
+                    referer=base,
+                ).text
+                last_page = page
+                if any(marker in page for marker in
+                       ("pickDownload", "downloadMenu", "btn-download")):
+                    return page
+            except Exception as e:  # noqa: BLE001 — try the next mirror
+                errors.append(e)
+        if last_page is not None:
+            return last_page
+        first_err = errors[0] if errors else SourceError("AnimePahe: play page failed")
+        raise first_err if isinstance(first_err, SourceError) \
+            else SourceError(f"{first_err}")
+
     def resolve(self, url: str, mode: str = "sub") -> ResolvedEpisode:
         m = re.match(r"animepahe://([^/]+)/([^/?#]+)", url or "")
         if not m:
             raise SourceError("AnimePahe: could not parse episode reference")
         anime_session, ep_session = m.group(1), m.group(2)
 
-        page = self._get(f"{BASE}/play/{anime_session}/{ep_session}").text
+        page = self._play_page(anime_session, ep_session)
         m_title = re.search(r"<title>\s*(.+?)\s*-?\s*Episode", page)
         m_ep = re.search(r"Episode\s*([0-9.]+)", page)
         title = unquote(m_title.group(1)) if m_title else "AnimePahe"

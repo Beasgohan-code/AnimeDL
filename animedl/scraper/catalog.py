@@ -37,6 +37,22 @@ SEARCH_TIMEOUT = 8.0
 SEARCH_DEADLINE = 12.0
 
 
+class SearchBatch(list):
+    """List-compatible search rows with an optional provider error."""
+
+    def __init__(self, values=(), error: str | None = None, errors=()):
+        super().__init__(values)
+        self.errors = list(errors or ([] if error is None else [error]))
+        self.error = error or (self.errors[-1] if self.errors else None)
+
+
+def _search_error(exc: Exception) -> str:
+    """A bounded diagnostic without dumping credentials or full URLs."""
+    text = re.sub(r"https?://\S+", "<url>", str(exc) or type(exc).__name__)
+    text = " ".join(text.split())
+    return f"{type(exc).__name__}: {text}"[:180]
+
+
 def _provider_source_keys() -> list[str]:
     """Sources whose search/episode/download flow lives in ``anime_sources``.
 
@@ -257,7 +273,22 @@ async def search_site(key: str, query: str, allow_adult: bool | None = None) -> 
             from anime_sources import search_provider
             from anime_sources.base import SOURCE_NAMES
 
-            rows = await asyncio.to_thread(search_provider, key, query)
+            # Keep compatibility with older provider adapters and test doubles
+            # that only accept the original two positional arguments.
+            import inspect
+            try:
+                parameters = inspect.signature(search_provider).parameters.values()
+                strict = any(
+                    p.name == "raise_errors" or p.kind == inspect.Parameter.VAR_KEYWORD
+                    for p in parameters
+                )
+            except (TypeError, ValueError):
+                strict = True
+            if strict:
+                rows = await asyncio.to_thread(
+                    search_provider, key, query, raise_errors=True)
+            else:
+                rows = await asyncio.to_thread(search_provider, key, query)
             rows = [
                 {**raw, "source": SOURCE_NAMES.get(key, key), "provider": key,
                  "catalog": False}
@@ -285,7 +316,7 @@ async def search_site(key: str, query: str, allow_adult: bool | None = None) -> 
         log.debug("search %s failed: %r", key, exc)
         if key in anime_sites.SITES:
             anime_sites.mark_bad(key)
-        return []
+        return SearchBatch([], error=_search_error(exc))
     out, seen = [], set()
     for raw in rows or []:
         row = _result(raw, key)
@@ -418,6 +449,7 @@ async def search_all(query: str, keys: list[str] | None = None,
 
     loop = asyncio.get_running_loop()
     out, seen = [], set()
+    source_errors = []
     done = 0
     callback_tasks = set()
 
@@ -459,8 +491,8 @@ async def search_all(query: str, keys: list[str] | None = None,
             return await asyncio.wait_for(
                 search_site(key, query, allow_adult=enabled), max(0.05, timeout)
             )
-        except Exception:
-            return []
+        except Exception as exc:
+            return SearchBatch([], error=_search_error(exc))
 
     async def run_batch(batch: list[str], batch_end: float):
         nonlocal done
@@ -488,9 +520,14 @@ async def search_all(query: str, keys: list[str] | None = None,
                 for task in finished:
                     key = pending.pop(task)
                     try:
-                        rows = task.result() or []
-                    except Exception:
-                        rows = []
+                        rows = task.result()
+                        if rows is None:
+                            rows = []
+                    except Exception as exc:
+                        rows = SearchBatch([], error=_search_error(exc))
+                    error = getattr(rows, "error", None)
+                    if error:
+                        source_errors.append(f"{key}: {error}")
                     rows = [
                         row for row in rows
                         if isinstance(row, dict) and row.get("title") and row.get("id")
@@ -498,7 +535,10 @@ async def search_all(query: str, keys: list[str] | None = None,
                     if on_found is not None:
                         rows = rank_search_results(query, rows)
                     done += 1
-                    outcome = f"{len(rows)} found" if rows else "no results"
+                    outcome = (
+                        f"error: {error}" if error
+                        else f"{len(rows)} found" if rows else "no results"
+                    )
                     await notify(on_source, key, outcome, done, len(active))
                     await notify(progress, done, len(active))
                     fresh = []
@@ -534,7 +574,7 @@ async def search_all(query: str, keys: list[str] | None = None,
         await asyncio.gather(*list(callback_tasks), return_exceptions=True)
     if on_found is None:
         out = rank_search_results(query, out)
-    return out[:150]
+    return SearchBatch(out[:150], errors=source_errors)
 
 
 async def series(sid: str, allow_adult: bool | None = None) -> dict[str, Any] | None:

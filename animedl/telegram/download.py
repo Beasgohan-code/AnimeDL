@@ -2,7 +2,6 @@ import logging
 import html
 from wzgram.enums import ParseMode
 from wzgram import Client
-import re
 from queue import Queue, Empty
 from threading import Thread
 import asyncio
@@ -16,6 +15,39 @@ from config import LOG_CHANNEL
 import uikit
 
 logger = logging.getLogger(__name__)
+
+
+class UploadResults(list):
+    """List of uploaded messages with an optional non-fatal error detail."""
+
+    def __init__(self, values=()):
+        super().__init__(values)
+        self.error = None
+
+
+class EpisodeBatchResults(list):
+    """List-compatible batch results with per-episode failure details."""
+
+    def __init__(self, values=(), errors=()):
+        super().__init__(values)
+        self.errors = list(errors)
+
+
+def batch_error_summary(errors, limit: int = 180) -> str:
+    """Return a bounded, plain-text reason for a failed batch item."""
+    if not errors:
+        return ""
+    item = errors[-1]
+    if isinstance(item, dict):
+        label = item.get("episode") or item.get("title") or "episode"
+        quality = item.get("quality")
+        detail = item.get("error") or "unknown error"
+        prefix = f"{label}" + (f" [{quality}]" if quality else "")
+    else:
+        prefix, detail = "episode", str(item)
+    text = f"{prefix}: {detail}"
+    text = " ".join(text.split())
+    return text[:limit] + ("…" if len(text) > limit else "")
 
 
 async def schedule_deletion(client: Client, chat_id: int, message_id: int, delay: int, notify_msg_id: int = None):
@@ -40,6 +72,47 @@ def _make_progress_bar(percent: float, length: int = 16) -> str:
     return f"<code>{uikit.bar(percent, length)}</code> <b>{percent:.1f}%</b>"
 
 
+def _transfer_progress(title, percent, speed, downloaded, total, *, upload=False) -> str:
+    """Build one safe progress fragment for the shared download-card wrapper.
+
+    Keeping this as a fragment (rather than a complete card) lets the existing
+    Richgram/HTML delivery path add its heading and footer exactly once.
+    """
+    from animedl.core.progress import format_eta
+
+    def display(value, fallback="Unknown"):
+        value = str(value or "").strip()
+        return fallback if not value or value == "-" else value
+
+    eta = format_eta(speed, downloaded, total) or "Calculating…"
+
+    # Keep an explicitly configured legacy template working for existing
+    # installations.  The built-in/default path below uses the rich card.
+    custom_template = os.getenv("PROGRESS_BAR")
+    if custom_template:
+        try:
+            return custom_template.format(
+                bar=_make_progress_bar(percent),
+                title=uikit.esc(title or "Anime episode"),
+                speed=uikit.esc(display(speed)),
+                current=uikit.esc(display(downloaded)),
+                total=uikit.esc(display(total)),
+                eta=uikit.esc(eta),
+            )
+        except (KeyError, ValueError):
+            pass
+
+    label = "📤 Uploading" if upload else "📥 Downloading"
+    return uikit.progress_panel(
+        f"<b>{label}</b><br>{uikit.code(title or 'Anime episode')}",
+        percent,
+        display(speed),
+        eta,
+        display(downloaded),
+        display(total),
+    )
+
+
 async def _show_download_status(client, target, text: str, *, edit: bool = True,
                                 title: str = "📥 Download"):
     """Deliver a status through Richgram, with the existing HTML fallback."""
@@ -51,7 +124,8 @@ async def _show_download_status(client, target, text: str, *, edit: bool = True,
 
 async def run_episode_batch(client, message, episodes, quality, target_chat,
                             progress_msg=None, concurrency=2, name_override=None,
-                            allow_adult=None, request_user_id=None):
+                            allow_adult=None, request_user_id=None,
+                            preferred_source=None):
     """Download several episodes with bounded parallelism, preserving order.
 
     Two episode pipelines stay hot so the upload of one episode overlaps the
@@ -64,6 +138,7 @@ async def run_episode_batch(client, message, episodes, quality, target_chat,
     ok_n = [0]
     fail_n = [0]
     total = len(episodes)
+    errors = []
 
     async def _one(ep):
         async with sem:
@@ -76,17 +151,38 @@ async def run_episode_batch(client, message, episodes, quality, target_chat,
                     download_kwargs["allow_adult"] = allow_adult
                 if request_user_id is not None:
                     download_kwargs["request_user_id"] = request_user_id
+                if preferred_source and preferred_source != "all":
+                    download_kwargs["preferred_source"] = preferred_source
+                    number = ep.get("number") or ep.get("ep_number")
+                    if number is not None:
+                        download_kwargs["ep_num_override"] = str(number)
                 msgs, _new_status = await _handle_download(
                     client, message, ep['url'], progress_msg, **download_kwargs
                 )
+                detail = getattr(msgs, "error", None)
+                if detail:
+                    errors.append({
+                        "episode": ep.get("title") or ep.get("url") or "episode",
+                        "quality": quality, "error": detail,
+                    })
                 if msgs:
                     ok_n[0] += 1
                 else:
                     fail_n[0] += 1
+                    if not detail:
+                        errors.append({
+                            "episode": ep.get("title") or ep.get("url") or "episode",
+                            "quality": quality,
+                            "error": "no file was downloaded or uploaded",
+                        })
             except Exception as e:
                 logger.warning(f"Batch episode failed ({ep.get('title', '?')}): {e}")
                 msgs = None
                 fail_n[0] += 1
+                errors.append({
+                    "episode": ep.get("title") or ep.get("url") or "episode",
+                    "quality": quality, "error": str(e) or type(e).__name__,
+                })
             done[0] += 1
             if progress_msg is not None:
                 try:
@@ -106,10 +202,10 @@ async def run_episode_batch(client, message, episodes, quality, target_chat,
             return msgs or []
 
     results = await asyncio.gather(*[_one(ep) for ep in episodes])
-    return results, ok_n[0], fail_n[0]
+    return EpisodeBatchResults(results, errors), ok_n[0], fail_n[0]
 
 
-async def _handle_download(client: Client, message, url, status_msg, is_playlist=False, quality="auto", chat_id=None, name_override=None, season_override=None, ep_num_override=None, allow_adult=None, request_user_id=None):
+async def _handle_download(client: Client, message, url, status_msg, is_playlist=False, quality="auto", chat_id=None, name_override=None, season_override=None, ep_num_override=None, allow_adult=None, request_user_id=None, preferred_source=None):
     # Enforce the private catalog gate before starting a worker thread.  The
     # route repeats the check at extraction time; this early check also covers
     # series URLs used by batch/range callers and avoids any source lookup for
@@ -211,10 +307,12 @@ async def _handle_download(client: Client, message, url, status_msg, is_playlist
             progress_chat_id, name_override, season_override, ep_num_override,
             user_chat_id, user_progress_msg, allow_adult,
             user_status_msg=user_status_msg, request_user_id=request_user_id,
+            **({"preferred_source": preferred_source}
+               if preferred_source and preferred_source != "all" else {}),
         )
 
 
-async def __handle_download_internal(client: Client, message, url, status_msg, is_playlist, quality, chat_id, progress_chat_id, name_override, season_override, ep_num_override, user_chat_id, user_progress_msg, allow_adult=None, user_status_msg=None, request_user_id=None):
+async def __handle_download_internal(client: Client, message, url, status_msg, is_playlist, quality, chat_id, progress_chat_id, name_override, season_override, ep_num_override, user_chat_id, user_progress_msg, allow_adult=None, user_status_msg=None, request_user_id=None, preferred_source=None):
     progress_q = Queue()
     upload_q = Queue()
     downloader = AnimeTVDownloader(progress_queue=progress_q,
@@ -223,12 +321,23 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
     def download_target():
         try:
             if is_playlist and quality != "all":
-                downloader.download_all_episodes(url, quality=quality)
+                if preferred_source and preferred_source != "all":
+                    result = downloader.download_all_episodes(
+                        url, quality=quality, preferred_source=preferred_source,
+                    )
+                else:
+                    result = downloader.download_all_episodes(url, quality=quality)
             else:
-                downloader.download_episode(
-                    url, quality=quality, name_override=name_override,
-                    season_override=season_override, ep_num_override=ep_num_override,
-                )
+                download_kwargs = {
+                    "quality": quality, "name_override": name_override,
+                    "season_override": season_override,
+                    "ep_num_override": ep_num_override,
+                }
+                if preferred_source and preferred_source != "all":
+                    download_kwargs["preferred_source"] = preferred_source
+                result = downloader.download_episode(url, **download_kwargs)
+            if result is False:
+                progress_q.put({"error": "Downloader did not produce a file"})
         except Exception as exc:
             # Worker-thread exceptions otherwise disappear and produce a
             # misleading generic failure.  Feed them to the async monitor.
@@ -237,7 +346,7 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
     thread = Thread(target=download_target)
     thread.start()
 
-    uploaded_messages = []
+    uploaded_messages = UploadResults()
     active_uploads = [0]
     error = [None]
     if user_status_msg is None:
@@ -439,8 +548,11 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                     await check_and_schedule_autodel(user_chat_id)
 
         except Exception as e:
-
-            upload_q.put({'upload_error': str(e)})
+            detail = f"Upload failed: {e}" if str(e) else f"Upload failed: {type(e).__name__}"
+            uploaded_messages.error = detail
+            if not error[0]:
+                error[0] = detail
+            upload_q.put({'upload_error': detail})
             try:
                 target = status_msg if hasattr(status_msg, "chat") else (
                     progress_chat_id or user_chat_id or chat_id
@@ -507,15 +619,6 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                             except:
                                 pct = 0
 
-                            from config import PROGRESS_BAR
-                            bar_str = PROGRESS_BAR.format(
-                                bar=_make_progress_bar(pct),
-                                title=current_episode_title,
-                                speed=primary['speed'],
-                                current=primary['downloaded'],
-                                total=primary['total']
-                            )
-
                             # Publish live progress to the web console
                             try:
                                 import console_api
@@ -529,27 +632,14 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                             except Exception:
                                 pass
 
-                            # ETA from parsed speed + remaining bytes
-                            eta_str = ""
-                            try:
-                                _mult = {"B": 1, "KB": 1024, "MB": 1024**2, "GB": 1024**3, "TB": 1024**4}
-                                _ms = re.match(r"([\d.]+)\s*([KMGT]?B)/s", str(primary.get("speed") or ""))
-                                _mt = re.match(r"([\d.]+)\s*([KMGT]?B)$", str(primary.get("total") or ""))
-                                _md = re.match(r"([\d.]+)\s*([KMGT]?B)$", str(primary.get("downloaded") or ""))
-                                if _ms and _mt and _md:
-                                    _spd = float(_ms.group(1)) * _mult[_ms.group(2)]
-                                    _rem = (float(_mt.group(1)) - float(_md.group(1))) * _mult[_mt.group(2)]
-                                    if _spd > 0 and _rem > 0:
-                                        _s = int(_rem / _spd)
-                                        eta_str = (f"\n⏳ ᴇꜱᴛ. ʟᴇғᴛ: {_s//3600}ʜ {( _s%3600)//60}ᴍ" if _s >= 3600
-                                                   else f"\n⏳ ᴇꜱᴛ. ʟᴇғᴛ: {_s//60}ᴍ {_s%60:02d}ꜱ")
-                            except Exception:
-                                eta_str = ""
-
-                            # Update LOG_CHANNEL to use exactly the same visual progress
-                            text = (
-                                f"<blockquote>📥 <b><i>ᴅᴏᴡɴʟᴏᴀᴅɪɴɢ...</i></b>\n"
-                                f"{bar_str}{eta_str}</blockquote>"
+                            # Use the same bounded fragment for the requester
+                            # and LOG_CHANNEL; no nested legacy template/card.
+                            text = _transfer_progress(
+                                current_episode_title,
+                                pct,
+                                primary.get("speed"),
+                                primary.get("downloaded"),
+                                primary.get("total"),
                             )
                 except Empty:
                     break
@@ -569,18 +659,9 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                         text = f"<blockquote>📤 **ᴜᴘʟᴏᴀᴅᴇᴅ {len(uploaded_messages)} ᴇᴘɪꜱᴏᴅᴇ(ꜱ)**\nᴡᴀɪᴛɪɴɢ ғᴏʀ ɴᴇxᴛ...</blockquote>"
                     elif 'uploading' in info:
                         up = info['uploading']
-                        from config import PROGRESS_BAR
-                        bar_str = PROGRESS_BAR.format(
-                            bar=_make_progress_bar(up['percent']),
-                            title=up['title'],
-                            speed=up['speed'],
-                            current=up.get('current', '?'),
-                            total=up.get('total', '?')
-                        )
-
-                        text = (
-                            f"<blockquote>📤 <b><i>ᴜᴘʟᴏᴀᴅɪɴɢ...</i></b>\n"
-                            f"{bar_str}</blockquote>"
+                        text = _transfer_progress(
+                            up.get('title'), up.get('percent'), up.get('speed'),
+                            up.get('current'), up.get('total'), upload=True,
                         )
                     elif 'upload_error' in info:
                         text = f"<blockquote>⚠️ ᴜᴘʟᴏᴀᴅ ᴇʀʀᴏʀ: {info['upload_error']}</blockquote>"
@@ -622,6 +703,12 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
         thread.join()
 
     await monitor()
+
+    if error[0] and not uploaded_messages.error:
+        uploaded_messages.error = error[0]
+    if not uploaded_messages and not error[0]:
+        error[0] = "No file was downloaded or uploaded."
+        uploaded_messages.error = error[0]
 
     # ── Final status updates ──
 

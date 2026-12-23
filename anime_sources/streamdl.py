@@ -21,6 +21,8 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
+from animedl.core.progress import parse_progress_line
+
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
 
@@ -110,8 +112,23 @@ def _size(path, default: int = 0) -> int:
         return default
 
 
+def _ffmpeg_header_args(header_args) -> list:
+    """Convert downloader ``-H`` arguments to one ffmpeg headers option.
+
+    ffmpeg treats a repeated ``-headers`` option as one value; combining the
+    lines ensures Referer and User-Agent are both sent on the fallback request.
+    """
+    lines = [
+        header_args[index + 1] + "\r\n"
+        for index in range(0, len(header_args) - 1, 2)
+        if header_args[index] == "-H"
+    ]
+    return ["-headers", "".join(lines)] if lines else []
+
+
 def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: str,
-                    title: str, progress_queue, dl_type: str = "sub") -> str:
+                    title: str, progress_queue, dl_type: str = "sub",
+                    quality: str = "auto") -> str:
     """Download one stream (m3u8/mp4) and return the final file path."""
     task_dir.mkdir(parents=True, exist_ok=True)
 
@@ -146,7 +163,9 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
     all_headers = {"User-Agent": UA, **(headers or {})}
     for k, v in all_headers.items():
         if v:
-            header_args += ["-H", f"{k}: {v}"] if is_re else ["-headers", f"{k}: {v}\r\n"]
+            header_args += ["-H", f"{k}: {v}"]
+    ff_header_args = _ffmpeg_header_args(header_args)
+    wanted_quality = str(quality) if quality not in (None, "") else "auto"
 
     if is_re:
         # Speed: the binary defaults to 2 download threads — raise to 16,
@@ -160,9 +179,12 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
                *header_args,
                "--thread-count", "16",
                "--download-retry-count", "5",
-               "--auto-select",
                "-mt",
                "--no-log"]
+        if wanted_quality.isdigit():
+            cmd += ["-sv", f"res='{wanted_quality}':for=best"]
+        else:
+            cmd.append("--auto-select")
         if _binary_version(binary) >= (0, 6):
             cmd.append("--disable-update-check")
         # The binary shells out to ffmpeg for the final merge and exits
@@ -181,60 +203,72 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
             ffmpeg_bin = find_ffmpeg() or "ffmpeg"
         except Exception:  # noqa: BLE001
             ffmpeg_bin = "ffmpeg"
-        cmd = [ffmpeg_bin, "-y", *header_args, "-i", stream_url,
+        cmd = [ffmpeg_bin, "-y", *ff_header_args, "-i", stream_url,
                "-c", "copy", str(task_dir / f"{save_name}.mkv")]
 
     progress_queue.put({"status": f"📥 Downloading: {title}"})
+    started = time.time()
+
+    def _run_download_command(command):
+        """Run one child and mirror its output into the shared progress queue."""
+        proc = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            errors="ignore", env=env, cwd=str(task_dir)
+        )
+
+        # Stall watchdog: a hung stream (dead CDN, stuck handshake) used to sit
+        # forever holding one of the few global download slots. No output for
+        # five minutes kills the child so the normal fallback can run.
+        _dl_proc = proc
+        last_line = [time.time()]
+        STALE_AFTER = 300
+
+        def _stall_watchdog():
+            while _dl_proc.poll() is None:
+                if time.time() - last_line[0] > STALE_AFTER:
+                    try:
+                        _dl_proc.kill()
+                    except OSError:
+                        pass
+                    return
+                time.sleep(10)
+
+        threading.Thread(target=_stall_watchdog, daemon=True).start()
+        output_tail = []
+        for line in proc.stdout or []:
+            line = line.strip()
+            last_line[0] = time.time()
+            output_tail.append(line)
+            if len(output_tail) > 15:
+                output_tail.pop(0)
+            parsed = parse_progress_line(line)
+            if parsed:
+                progress_queue.put({
+                    **parsed,
+                    "type": dl_type,
+                    "title": title,
+                })
+        return proc.wait(), output_tail
 
     # Some binary builds ignore --save-dir and write relative to the CWD —
     # run the child INSIDE task_dir so the output always lands there.
-    started = time.time()
-    proc = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        errors="ignore", env=env, cwd=str(task_dir)
-    )
+    code, _out_tail = _run_download_command(cmd)
 
-    # Stall watchdog: a hung stream (dead CDN, stuck handshake) used to sit
-    # forever holding one of the few global download slots, so every new
-    # tap queued invisibly behind zombies. No output for 5 min -> kill it;
-    # the non-zero exit then routes to the retry/fallback path.
-    # NOTE: bind the Popen to a name the ffmpeg-retry below never reassigns —
-    # the closure must keep watching the REAL child, not a CompletedProcess.
-    _dl_proc = proc
-    last_line = [time.time()]
-    STALE_AFTER = 300
+    if (code != 0 and is_re and wanted_quality.isdigit()
+            and any("no stream found" in line.lower() for line in _out_tail)):
+        # A resolved variant URL is already a media playlist.  The selector is
+        # valid for a master playlist, but N_m3u8DL-RE rejects it on a direct
+        # playlist with "No stream found".  Retry that case with auto-select
+        # instead of sending an otherwise working episode to the ffmpeg path.
+        retry_cmd = list(cmd)
+        selector = retry_cmd.index("-sv")
+        del retry_cmd[selector:selector + 2]
+        if "--auto-select" not in retry_cmd:
+            retry_cmd.append("--auto-select")
+        retry_code, retry_tail = _run_download_command(retry_cmd)
+        _out_tail = _out_tail + retry_tail
+        code = retry_code
 
-    def _stall_watchdog():
-        while _dl_proc.poll() is None:
-            if time.time() - last_line[0] > STALE_AFTER:
-                try:
-                    _dl_proc.kill()
-                except OSError:
-                    pass
-                return
-            time.sleep(10)
-
-    threading.Thread(target=_stall_watchdog, daemon=True).start()
-
-    _out_tail = []
-    for line in proc.stdout or []:
-        line = line.strip()
-        last_line[0] = time.time()
-        _out_tail.append(line)
-        if len(_out_tail) > 15:
-            _out_tail.pop(0)
-        m = re.search(r"(\d+(?:\.\d+)?)%", line)
-        if m:
-            m_size = re.search(r"([\d.]+)\s*([KMG]?B)\s*/\s*([\d.]+)\s*([KMG]?B)", line)
-            progress_queue.put({
-                "percent": f"{m.group(1)}%",
-                "speed": (re.search(r"([\d.]+\s*[KMG]?B/s)", line) or [None, "-"])[1],
-                "downloaded": f"{m_size.group(1)}{m_size.group(2)}" if m_size else "-",
-                "total": f"{m_size.group(3)}{m_size.group(4)}" if m_size else "-",
-                "type": dl_type, "title": title,
-            })
-
-    code = proc.wait()
     if code != 0 and is_re:
         # retry once with ffmpeg if N_m3u8DL-RE failed
         _re_tail = list(_out_tail)   # keep the binary's own last words
@@ -243,13 +277,8 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
             ff_retry = find_ffmpeg() or "ffmpeg"
         except Exception:  # noqa: BLE001
             ff_retry = "ffmpeg"
-        # header_args use the RE syntax (-H "K: V"); ffmpeg wants
-        # -headers "K: V\r\n" — passing -H makes ffmpeg exit instantly with
-        # "Unrecognized option 'H'" and the retry never had a chance.
-        ff_header_args = []
-        for i in range(0, len(header_args) - 1, 2):
-            if header_args[i] == "-H":
-                ff_header_args += ["-headers", header_args[i + 1] + "\r\n"]
+        # The retry must use ffmpeg's header syntax, not the downloader's -H.
+        # _ffmpeg_header_args also combines multiple headers into one value.
         try:
             proc = subprocess.run(
                 [ff_retry, "-y", *ff_header_args, "-i", stream_url, "-c", "copy",
