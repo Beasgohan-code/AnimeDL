@@ -687,10 +687,13 @@
     const visibleEpisodes = episodes.slice(episodeStart, episodeStart + state.animeEpisodePageSize);
     const episodeRows = visibleEpisodes.map((episode, offset) => {
       const index = episodeStart + offset;
-      const number = episode.num || episode.number || episode.ep_number || index + 1;
-      return `<div class="anime-episode-row"><span>${esc(number)}</span><b>${esc(episode.title || `Episode ${number}`)}</b></div>`;
+      const item = episode || {};
+      const number = item.num || item.number || item.ep_number || index + 1;
+      return `<div class="anime-episode-row"><span>${esc(number)}</span><b>${esc(item.title || `Episode ${number}`)}</b></div>`;
     }).join("");
-    const totalEpisodes = Number(data.episode_count || episodes.length || 0);
+    const reportedEpisodes = Number(data.episode_count || episodes.length || 0);
+    const totalEpisodes = Number.isFinite(reportedEpisodes) && reportedEpisodes >= 0
+      ? reportedEpisodes : episodes.length;
     const episodeNavigation = episodePageCount > 1 ? `<div class="anime-pagination anime-episode-pagination"><button type="button" class="btn sm ghost" data-anime-episode-page="${state.animeEpisodePage - 1}" ${state.animeEpisodePage === 0 ? "disabled" : ""}>← Previous episodes</button><span>Episodes ${episodeStart + 1}–${episodeStart + visibleEpisodes.length} of ${episodes.length}</span><button type="button" class="btn sm ghost" data-anime-episode-page="${state.animeEpisodePage + 1}" ${state.animeEpisodePage + 1 >= episodePageCount ? "disabled" : ""}>Next episodes →</button></div>` : "";
     return `<article class="card rich-card anime-detail-card">
       <div class="anime-detail-hero ${image ? "has-image" : ""}">
