@@ -275,6 +275,13 @@ async def handle_url(client: Client, message):
         # then show the established quality picker before any worker starts.
         user_id = message.from_user.id
         number_match = re.search(r"(?:ep=|episode-|/watch/)(\d+)", url, re.IGNORECASE)
+        if not number_match:
+            # AllAnime's provider-local URL ends in the actual episode number;
+            # do not replace it with the generic fallback "1".
+            number_match = re.match(
+                r"allanime://[^/]+/(\d+(?:\.\d+)?)(?:[/?#]|$)",
+                url, re.IGNORECASE,
+            )
         number = number_match.group(1) if number_match else "1"
         user_episodes[user_id] = {
             "title": f"Episode {number}",

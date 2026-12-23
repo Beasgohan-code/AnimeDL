@@ -209,6 +209,32 @@ async def _true():
     return True
 
 
+def test_direct_allanime_link_keeps_episode_number(monkeypatch):
+    from animedl.core.state import current_urls, user_episodes
+    from animedl.telegram.plugins import search
+    from animedl.telegram.plugins.callbacks import download as download_callbacks
+
+    user_id = 7305
+    monkeypatch.setattr(search.db, "is_admin", lambda _uid: _true())
+    monkeypatch.setattr(search, "adult_allowed", lambda _uid: _false())
+
+    async def fake_quality(_client, _message):
+        return None
+
+    monkeypatch.setattr(download_callbacks, "show_quality_selection", fake_quality)
+    message = SimpleNamespace(
+        text="allanime://show/7", from_user=SimpleNamespace(id=user_id),
+        chat=SimpleNamespace(id=100), id=101,
+    )
+    try:
+        run(search.handle_url(object(), message))
+        assert user_episodes[user_id]["episodes"][0]["number"] == "7"
+        assert user_episodes[user_id]["episodes"][0]["ep_number"] == "7"
+    finally:
+        user_episodes.pop(user_id, None)
+        current_urls.pop(user_id, None)
+
+
 def test_batch_forwards_preferred_source_and_episode_number(monkeypatch):
     from animedl.telegram import download
 
