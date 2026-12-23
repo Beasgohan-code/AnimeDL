@@ -80,6 +80,21 @@ the first keep-alive cycle, and then pings every 300 seconds by default. The exi
 `KEEP_ALIVE_URL` full-URL override and `KEEP_ALIVE_ENABLED` switch are still
 supported. See `.env.example` for all tuning options.
 
+### Telegram session reliability
+
+The shared client keeps its existing `animedl_session` session in
+`SESSIONS_PATH` (default `/tmp/animedl/sessions`). The Docker Compose setup
+mounts a named volume at `/tmp/animedl`; on Render or another PaaS, configure a
+persistent disk/volume for that directory if you want the authorization to
+survive instance replacement. Do not delete the session file during a restart.
+The initial MTProto handshake is bounded by `TELEGRAM_START_ATTEMPTS` (default
+`5`), after which the process supervisor can retry with backoff.
+
+Wzgram may report a large `time offset` when the host clock is wrong. AnimeDL
+cannot change the container host's clock; synchronize it with NTP. Repeated
+handshake timeouts together with a growing offset usually indicate a host
+clock/network problem rather than a bad bot token.
+
 The health/self-ping pattern is adapted from
 [Beasgohan-code/Fiona](https://github.com/Beasgohan-code/Fiona) (Nyxa). Only
 that deployment pattern is used here; Fiona's music bot is not included.

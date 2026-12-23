@@ -458,7 +458,11 @@ class Watchdog:
             logger.debug("stall cancel failed: %s", e)
 
     def _check_connection(self) -> str:
-        connected = bool(getattr(self.app, "is_connected", True))
+        # Client.is_connected can remain true after a failed background MTProto
+        # restart.  Check the session event as well, otherwise the watchdog
+        # reports a dead session as healthy forever.
+        from telegram_client import telegram_connected
+        connected = telegram_connected(self.app)
         if connected:
             self._disconnected_since = None
             return "connected"

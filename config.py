@@ -301,6 +301,10 @@ DEFAULT_UPLOAD_MODE = os.getenv("DEFAULT_UPLOAD_MODE", "media")  # media | docum
 BANDWIDTH_LIMIT = os.getenv("BANDWIDTH_LIMIT", "")  # e.g. "10M"
 
 # ─── Telegram client tuning (WZGram) ───
+# Bound the initial MTProto handshake. Wzgram's Connect.connect() otherwise
+# calls Session.start() without a limit, so a dead endpoint can retry forever.
+# The process supervisor still handles a later failure with backoff.
+TELEGRAM_START_ATTEMPTS = _env_int("TELEGRAM_START_ATTEMPTS", 5, minimum=1, maximum=20)
 # Worker tasks used by the shared client. WZGram's dispatcher is cheaper per
 # update than upstream Pyrogram, so a high count is fine on small dynos; lower
 # it if you see memory pressure in the console's watchdog card.

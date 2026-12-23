@@ -25,7 +25,11 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
 )
+# Wzgram 3.x exposes its implementation under the ``pyrogram`` logger name
+# even when imported as ``wzgram``.  Set both names so reconnect INFO spam is
+# suppressed while warnings and errors remain visible to the operator.
 logging.getLogger("wzgram").setLevel(logging.WARNING)
+logging.getLogger("pyrogram").setLevel(logging.WARNING)
 logger = logging.getLogger("animedl")
 
 import config  # noqa: E402

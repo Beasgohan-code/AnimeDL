@@ -21,10 +21,11 @@ def _verify_framework_integrity() -> None:
 
 _verify_framework_integrity()
 
-from wzgram import Client
 from wzgram.enums import ParseMode
 
 import config
+from telegram_client import AnimeDLClient
+from telegram_storage import SerializedSQLiteStorage
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,11 @@ client_kwargs = dict(
     api_hash=config.API_HASH,
     bot_token=config.BOT_TOKEN,
     workdir=str(config.SESSIONS_PATH),
+    # Wzgram's update batches write peers/usernames/state concurrently.  Keep
+    # the existing session file, but serialize its SQLite connection so one
+    # batch cannot corrupt another batch's aiosqlite operation.
+    storage_engine=SerializedSQLiteStorage("animedl_session", config.SESSIONS_PATH),
+    start_attempts=int(getattr(config, "TELEGRAM_START_ATTEMPTS", 5) or 5),
     workers=int(getattr(config, "CLIENT_WORKERS", 100) or 100),
     parse_mode=ParseMode.HTML,
     max_concurrent_transmissions=int(
@@ -53,13 +59,23 @@ for key, value in (
         client_kwargs.setdefault(key, value)
 
 try:
-    app = Client(**client_kwargs)
+    app = AnimeDLClient(**client_kwargs)
 except TypeError as exc:  # pragma: no cover - unknown kwarg on older forks
     logger.warning("Client() rejected an optional kwarg (%s) — retrying minimal",
                    exc)
-    for optional in ("max_listeners", "auto_no_updates", "link_preview_options"):
+    for optional in (
+        "max_listeners", "auto_no_updates", "link_preview_options", "storage_engine",
+    ):
         client_kwargs.pop(optional, None)
-    app = Client(**client_kwargs)
+    app = AnimeDLClient(**client_kwargs)
+    if not isinstance(app.storage, SerializedSQLiteStorage):
+        # Older Wzgram releases do not accept storage_engine.  Replace the
+        # default backend immediately rather than silently losing the fix.
+        app.storage = SerializedSQLiteStorage(
+            app.name, app.workdir,
+            session_string=getattr(app, "session_string", None),
+            in_memory=getattr(app, "in_memory", None),
+        )
 
 def _detect_framework() -> str:
     return "Wzgram"
