@@ -250,14 +250,21 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
         for i in range(0, len(header_args) - 1, 2):
             if header_args[i] == "-H":
                 ff_header_args += ["-headers", header_args[i + 1] + "\r\n"]
-        proc = subprocess.run(
-            [ff_retry, "-y", *ff_header_args, "-i", stream_url, "-c", "copy",
-             str(task_dir / f"{save_name}.mkv")],
-            capture_output=True, text=True, env=env, cwd=str(task_dir),
-        )
-        code = proc.returncode
-        _cerr = [ln for ln in (proc.stderr or "").strip().splitlines()
-                 if ln.strip() and not ln.strip().startswith("lib")]
+        try:
+            proc = subprocess.run(
+                [ff_retry, "-y", *ff_header_args, "-i", stream_url, "-c", "copy",
+                 str(task_dir / f"{save_name}.mkv")],
+                capture_output=True, text=True, env=env, cwd=str(task_dir),
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            # A missing fallback executable must not hide the original binary's
+            # diagnostics (or turn a useful download error into FileNotFoundError).
+            code = 127
+            _cerr = [f"[ffmpeg-retry] {type(exc).__name__}: {exc}"]
+        else:
+            code = proc.returncode
+            _cerr = [ln for ln in (proc.stderr or "").strip().splitlines()
+                     if ln.strip() and not ln.strip().startswith("lib")]
         _out_tail = _re_tail + ["[ffmpeg-retry]"] + _cerr[-6:]
 
     def _fail(msg: str) -> RuntimeError:
