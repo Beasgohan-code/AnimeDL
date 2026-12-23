@@ -84,6 +84,28 @@ The health/self-ping pattern is adapted from
 [Beasgohan-code/Fiona](https://github.com/Beasgohan-code/Fiona) (Nyxa). Only
 that deployment pattern is used here; Fiona's music bot is not included.
 
+### Optional standalone keep-alive runner
+
+`main.py` already starts AnimeDL's in-process keep-alive loop. The top-level
+`keep_alive.py` is an optional **separate ping process** for setups that want a
+sidecar; it does not bind a port, start another web server, or start Telegram.
+It is not started automatically by AnimeDL.
+
+```bash
+# Check the configured target once (useful for a deployment check):
+KEEP_ALIVE_PING_URL=https://your-app.example.com/live python3 keep_alive.py --once
+
+# Run continuously:
+python3 keep_alive.py
+```
+
+With no explicit ping URL, Render's `RENDER_EXTERNAL_URL` is converted to
+`/live`; without a public URL it pings local `/health` using `PORT` or
+`KEEP_ALIVE_PORT`. Set `KEEP_ALIVE_ENABLED=false` or
+`KEEP_ALIVE_SELF_PING=false` to disable the standalone runner. Do not run it
+alongside `main.py` unless duplicate pings are intentional; the normal Render
+setup only needs the existing in-process loop.
+
 ## Useful commands
 
 | Command | Purpose |
