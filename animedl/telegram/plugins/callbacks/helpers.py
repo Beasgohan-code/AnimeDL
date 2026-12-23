@@ -3,6 +3,7 @@ from wzgram.enums import ChatMemberStatus
 from wzgram.errors import UserNotParticipant
 from animedl.core.database import db
 from config import *
+import config
 import logging
 from datetime import datetime, timedelta
 from animedl import ui
@@ -12,6 +13,9 @@ from richgram import rich_thinking
 logger = logging.getLogger(__name__)
 
 async def check_fsub(client, user_id):
+    if not config.FSUB_ENABLED:
+        return True
+
     async def is_sub(client, user_id, channel_id):
         try:
             member = await client.get_chat_member(channel_id, user_id)

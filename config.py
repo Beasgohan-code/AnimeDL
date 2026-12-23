@@ -146,6 +146,9 @@ if DUMP_ID and len(str(abs(DUMP_ID))) == 10 and not str(DUMP_ID).startswith("-10
 # support channel/username link, e.g. https://t.me/YourChannel
 SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "").strip()
 BOT_USERNAME = os.getenv("BOT_USERNAME", "").strip()
+# Username shown in force-subscription error messages. Keep this separate from
+# SUPPORT_CONTACT, which is used as a URL by support buttons.
+DEVELOPER_CONTACT = os.getenv("DEVELOPER_CONTACT", "@Godgohan").strip()
 
 
 def support_url() -> str:
@@ -195,6 +198,9 @@ SET_INTERVAL = _env_int("SET_INTERVAL", 60, minimum=30)
 # Contact link shown by admin tooling (defaults to the bot owner's profile).
 ADMIN_URL = os.getenv("ADMIN_URL", "")
 
+# Force-subscription enforcement is opt-in. Disabled by default so an invalid
+# or stale channel cannot block search, downloads, or callback handlers.
+FSUB_ENABLED = _env_bool("FSUB_ENABLED", False)
 # Force-subscription prompt image + link expiry (seconds).
 FSUB_PIC = os.getenv("FSUB_PIC", "https://files.catbox.moe/bli70r.jpg")
 FSUB_LINK_EXPIRY = _env_int("FSUB_LINK_EXPIRY", 600)
