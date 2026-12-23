@@ -28,6 +28,7 @@ import socket
 import sys
 import threading
 import time
+from urllib.parse import parse_qs
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,6 +36,7 @@ from pathlib import Path
 from aiohttp import web
 
 import config
+from animedl.core.result_details import merge_result, normalize_result
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +55,9 @@ _source_probe_cache: dict = {}                 # latest result for every source 
 _inventory_cache: dict = {"at": 0.0, "items": []}
 _link_cache: dict = {"items": []}
 _source_lock = threading.RLock()
+_ANIME_REQUEST_LIMIT = 16 * 1024
+_ANIME_SEARCH_DEADLINE = 8.0
+_ANIME_DETAILS_TIMEOUT = 18.0
 _progress: dict = {}          # live transfer progress pushed by the engines
 _log_cache: dict = {"at": 0.0, "path": None, "size": 0, "lines": []}
 
@@ -869,6 +874,181 @@ def snapshot() -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Anime search/details (shared with the Telegram rich-card flow)
+# ---------------------------------------------------------------------------
+async def _anime_payload(request) -> dict:
+    """Read a small JSON/form/query payload without unbounded request bodies."""
+    if request.method == "GET":
+        return dict(request.query)
+    if getattr(request, "content_length", None) and request.content_length > _ANIME_REQUEST_LIMIT:
+        raise ValueError("Anime request is too large")
+    # Read through the stream with a hard byte cap.  Calling request.text() or
+    # request.post() first would buffer an arbitrarily large chunked body.
+    raw = await request.content.read(_ANIME_REQUEST_LIMIT + 1)
+    if len(raw) > _ANIME_REQUEST_LIMIT:
+        raise ValueError("Anime request is too large")
+    if request.content_type == "application/x-www-form-urlencoded":
+        values = parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True)
+        return {key: items[-1] if items else "" for key, items in values.items()}
+    try:
+        payload = json.loads(raw.decode("utf-8") or "{}")
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Send a JSON body") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("Send a JSON object")
+    return payload
+
+
+def _anime_source_keys(source: str):
+    if not source or source.casefold() == "all":
+        return None
+    from animedl.scraper import catalog
+
+    valid = {str(row.get("key") or "") for row in catalog.source_rows(include_adult=True)}
+    if source not in valid:
+        raise ValueError("Unknown anime source")
+    return [source]
+
+
+def _public_anime_results(rows) -> list[dict]:
+    output = []
+    for row in rows or []:
+        item = normalize_result(row, include_episodes=False)
+        # The console is intentionally a safe, read-only client.  Adult results
+        # are filtered even if a provider returns one despite the permission.
+        if item.get("adult"):
+            continue
+        output.append(item)
+    return output
+
+
+async def _fetch_anime_details(row: dict) -> dict:
+    from animedl.scraper import catalog
+
+    anime_id = str(row.get("id") or "")
+    if not anime_id:
+        return {}
+    if row.get("catalog"):
+        return await catalog.series(anime_id, allow_adult=False) or {}
+
+    provider = str(row.get("provider") or "")
+    if not provider and ":" in anime_id:
+        provider = anime_id.split(":", 1)[0]
+    if provider and ":" in anime_id:
+        from anime_sources import list_provider_episodes
+
+        _provider_id, provider_anime_id = anime_id.split(":", 1)
+        entries = await asyncio.get_running_loop().run_in_executor(
+            None, list_provider_episodes, provider, provider_anime_id
+        )
+        return {"episodes": entries or [], "title": row.get("title")}
+
+    # Legacy rows may still resolve through the catalog facade.  Failure is
+    # handled by the caller, which returns the original search metadata.
+    return await catalog.series(anime_id, allow_adult=False) or {}
+
+
+async def h_anime_search(request):
+    if not _check_auth(request):
+        return _deny()
+    try:
+        payload = await _anime_payload(request)
+        query = str(payload.get("q") or payload.get("query") or "").strip()
+        if not query:
+            return web.json_response({"ok": False, "error": "Enter an anime title"}, status=400)
+        if len(query) > 120:
+            return web.json_response({"ok": False, "error": "Anime title is too long"}, status=400)
+        source = str(payload.get("source") or "all").strip()
+        keys = _anime_source_keys(source)
+    except ValueError as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+    except Exception as exc:
+        logger.debug("console anime search setup failed: %s", exc)
+        return web.json_response({"ok": False, "error": "Anime sources are temporarily unavailable"}, status=502)
+
+    from animedl.scraper import catalog
+
+    try:
+        rows = await asyncio.wait_for(
+            catalog.search_all(
+                query, keys=keys, deadline=_ANIME_SEARCH_DEADLINE,
+                allow_adult=False,
+            ),
+            timeout=20,
+        )
+    except Exception as exc:
+        logger.debug("console anime search failed: %s", exc)
+        return web.json_response(
+            {"ok": False, "error": "Anime search is temporarily unavailable"}, status=502
+        )
+    items = _public_anime_results(rows)
+    return web.json_response(
+        {"ok": True, "query": query, "results": items, "count": len(items)},
+        dumps=_json_dumps,
+    )
+
+
+async def h_anime_details(request):
+    if not _check_auth(request):
+        return _deny()
+    try:
+        payload = await _anime_payload(request)
+    except ValueError as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    raw = payload.get("result")
+    if isinstance(raw, dict):
+        row = raw
+    else:
+        # GET/script callers can send the same fields at the top level.
+        row = {
+            key: payload[key] for key in (
+                "id", "title", "source", "site", "provider", "type", "url",
+                "canonical", "cover", "image", "description", "status", "year",
+                "rating", "genres", "keywords", "episodes", "episode_count",
+                "adult", "catalog",
+            ) if key in payload
+        }
+    row = normalize_result(row)
+    if not row.get("id"):
+        return web.json_response({"ok": False, "error": "Result id is required"}, status=400)
+    from animedl.scraper import catalog
+
+    adult = bool(
+        row.get("adult")
+        or catalog.is_adult_id(str(row.get("id") or ""))
+        or catalog.is_adult_url(str(row.get("url") or ""))
+        or catalog.is_adult_url(str(row.get("canonical") or ""))
+    )
+    provider = str(row.get("provider") or "")
+    if not provider and ":" in str(row.get("id") or ""):
+        provider = str(row.get("id")).split(":", 1)[0]
+    if provider:
+        try:
+            from anime_sources import get_provider
+            adult = adult or bool(getattr(get_provider(provider), "adult", False))
+        except Exception:
+            # Unknown providers are handled by the normal enrichment fallback.
+            pass
+    if adult:
+        return web.json_response({"ok": False, "error": "18+ result is not available"}, status=403)
+
+    try:
+        info = await asyncio.wait_for(
+            _fetch_anime_details(row), timeout=_ANIME_DETAILS_TIMEOUT
+        )
+    except Exception as exc:
+        logger.debug("console anime details enrichment failed: %s", exc)
+        info = {}
+    details = merge_result(row, info)
+    if details.get("adult"):
+        return web.json_response({"ok": False, "error": "18+ result is not available"}, status=403)
+    return web.json_response(
+        {"ok": True, "result": details, "details": details}, dumps=_json_dumps
+    )
+
+
+# ---------------------------------------------------------------------------
 # Handlers
 # ---------------------------------------------------------------------------
 async def h_status(request):
@@ -1261,6 +1441,10 @@ def register_routes(app: web.Application, *, include_console: bool = True,
     add("GET", "/api/v1/link-preview", h_link_preview)
     add("POST", "/api/v1/link-preview", h_link_preview)
     add("GET", "/api/v1/links", h_links)
+    add("GET", "/api/v1/anime/search", h_anime_search)
+    add("POST", "/api/v1/anime/search", h_anime_search)
+    add("GET", "/api/v1/anime/details", h_anime_details)
+    add("POST", "/api/v1/anime/details", h_anime_details)
     add("GET", "/ws", h_ws)
 
     # Legacy aliases (old dashboard / external scripts)

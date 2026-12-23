@@ -67,7 +67,7 @@ function get(path) {
   };
 
   // navigate every view and make sure nothing throws / stays blank
-  const views = ["overview","queue","activity","system","sources","links","commands","logs","settings"];
+  const views = ["overview","queue","activity","system","anime","sources","links","commands","logs","settings"];
   for (const v of views) {
     window.location.hash = "#/" + v;
     window.dispatchEvent(new window.HashChangeEvent("hashchange"));
@@ -94,6 +94,45 @@ function get(path) {
   checks["link metadata card"] = /Metadata & details/.test(text("#linkPreviewResult")) &&
     /Frieren/.test(text("#linkPreviewResult"));
   checks["related link details"] = !!d.querySelector("#linkPreviewResult .rich-details");
+
+  // Exercise the new search -> exact result -> full details flow against the
+  // deterministic demo API.  Query "e" matches all three demo titles; selecting
+  // index 1 must not render the first result's metadata.
+  window.location.hash = "#/anime";
+  window.dispatchEvent(new window.HashChangeEvent("hashchange"));
+  await new Promise(r => setTimeout(r, 120));
+  d.querySelector("#animeQuery").value = "e";
+  d.querySelector("#animeSearchForm").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await new Promise(r => setTimeout(r, 450));
+  checks["anime search results"] = d.querySelectorAll("#animeSearchResults [data-anime-index]").length === 3;
+  const secondResult = d.querySelector('#animeSearchResults [data-anime-index="1"]');
+  if (secondResult) secondResult.click();
+  await new Promise(r => setTimeout(r, 450));
+  checks["selected anime full details"] = /One Piece/.test(text("#animeDetails")) &&
+    /Straw Hat/.test(text("#animeDetails")) && !/Frieren: Beyond/.test(text("#animeDetails"));
+  checks["anime metadata and episodes"] = !!d.querySelector("#animeDetails .rich-details") &&
+    /Episodes/.test(text("#animeDetails"));
+  const animeBack = d.querySelector("[data-anime-back]");
+  if (animeBack) animeBack.click();
+  await new Promise(r => setTimeout(r, 120));
+  checks["anime details back preserves results"] = d.querySelectorAll("#animeSearchResults [data-anime-index]").length === 3;
+
+  // A 28-episode result must paginate rather than silently stopping at row 20.
+  d.querySelector("#animeQuery").value = "Frieren";
+  d.querySelector("#animeSearchForm").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+  await new Promise(r => setTimeout(r, 450));
+  const frierenResult = d.querySelector('#animeSearchResults [data-anime-index="0"]');
+  if (frierenResult) frierenResult.click();
+  await new Promise(r => setTimeout(r, 450));
+  const nextEpisodes = d.querySelector('[data-anime-episode-page="1"]');
+  checks["episode list has pagination"] = !!nextEpisodes;
+  if (nextEpisodes) nextEpisodes.click();
+  checks["later episodes are reachable"] = /Episode 21/.test(text("#animeDetails")) &&
+    /Episodes 21–28/.test(text("#animeDetails"));
+
+  const styles = (await get("/styles.css")).body;
+  checks["responsive anime layout"] = /\.anime-result-grid/.test(styles) &&
+    /@media \(max-width: 600px\)/.test(styles) && /overflow-wrap: anywhere/.test(styles);
 
   // --- accessibility floor (keyboard + screen reader basics) ---
   const skip = d.querySelector(".skip-link");

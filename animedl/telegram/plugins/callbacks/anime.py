@@ -8,11 +8,15 @@ from wzgram.types import InlineKeyboardMarkup
 from animedl.button import Button as InlineKeyboardButton
 from animedl import ui
 from animedl.telegram.rich_cards import (
-    download_status_card, result_keyboard, search_card, show_card,
+    download_status_card, result_details_keyboard, result_details_pages,
+    result_keyboard, search_card, show_card,
 )
-from richgram import rich_thinking
+from richgram import rich_caption, rich_thinking
 
-from animedl.core.state import user_episodes, user_search_results, user_range_data, user_watch_next, user_ani_search
+from animedl.core.state import (
+    user_episodes, user_search_results, user_search_pages, user_range_data,
+    user_watch_next, user_ani_search,
+)
 from animedl.core.database import db
 from animedl.core.images import get_random_image
 from config import *
@@ -42,6 +46,105 @@ def _esc(value) -> str:
     return _h.escape(str(value or "").strip(), quote=False)[:80]
 
 
+async def _load_result_details(row: dict, can_adult: bool) -> dict:
+    """Best-effort enrichment for the details card, never a required download."""
+    from animedl.scraper import catalog
+
+    anime_id = str(row.get("id") or "")
+    if not anime_id:
+        return {}
+    if row.get("catalog"):
+        return await catalog.series(anime_id, allow_adult=can_adult) or {}
+
+    provider = str(row.get("provider") or "")
+    if not provider and ":" in anime_id:
+        provider = anime_id.split(":", 1)[0]
+    if provider and ":" in anime_id:
+        from anime_sources import list_provider_episodes
+
+        _provider_id, provider_anime_id = anime_id.split(":", 1)
+        entries = await asyncio.get_running_loop().run_in_executor(
+            None, list_provider_episodes, provider, provider_anime_id
+        )
+        return {"episodes": entries or [], "title": row.get("title")}
+
+    # Legacy rows do not always carry a provider marker.  Try the catalog
+    # facade, but the details card still works with the original row if this
+    # optional enrichment fails.
+    return await catalog.series(anime_id, allow_adult=can_adult) or {}
+
+
+async def show_result_details(client: Client, callback_query, data: str):
+    """Open full details for exactly the result referenced by the callback."""
+    user_id = callback_query.from_user.id
+    results = user_search_results.get(user_id) or []
+    prefix = "anime_details_ix_"
+    parts = data[len(prefix):].split("_") if data.startswith(prefix) else []
+    try:
+        if len(parts) not in (1, 2):
+            raise ValueError
+        index = int(parts[0])
+        page = int(parts[1]) if len(parts) == 2 else 0
+        if index < 0 or page < 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        index, page = -1, 0
+    if not 0 <= index < len(results) or not isinstance(results[index], dict):
+        await callback_query.answer("❌ This result list expired. Search again.", show_alert=True)
+        return
+
+    row = results[index]
+    from animedl.scraper import catalog
+    is_adult = bool(
+        row.get("adult")
+        or catalog.is_adult_id(str(row.get("id") or ""))
+        or catalog.is_adult_url(str(row.get("url") or ""))
+        or catalog.is_adult_url(str(row.get("canonical") or ""))
+    )
+    can_adult = await adult_allowed(user_id)
+    if is_adult and not can_adult:
+        await callback_query.answer(
+            "🔞 18+ sources require Premium and /usettings opt-in.", show_alert=True
+        )
+        return
+
+    from animedl.core.state import user_result_details
+
+    cache_key = f"{user_id}:{index}"
+    cached = user_result_details.get(cache_key)
+    if cached and cached.get("row_id") == str(row.get("id")) and cached.get("row") == row:
+        detail_row, info, enrichment_failed = cached["row"], cached["info"], False
+    else:
+        try:
+            await callback_query.answer("Loading full details…")
+        except Exception:
+            pass
+        try:
+            info = await asyncio.wait_for(_load_result_details(row, can_adult), timeout=15)
+            enrichment_failed = False
+        except Exception:
+            # Search results remain useful during provider outages.  Show every
+            # field the search returned instead of leaving a dead/loading card.
+            info, enrichment_failed = {}, True
+        detail_row = row
+        if not enrichment_failed:
+            user_result_details[cache_key] = {
+                "row_id": str(row.get("id")), "row": row, "info": info,
+            }
+
+    notice = (
+        "Extra source metadata is temporarily unavailable; "
+        "showing all details returned by search."
+        if enrichment_failed else None
+    )
+    pages = result_details_pages(detail_row, info, notice=notice)
+    page = min(page, len(pages) - 1)
+    return await show_card(
+        client, callback_query, pages[page],
+        result_details_keyboard(index, detail_row, page, len(pages)),
+    )
+
+
 @Client.on_callback_query(filters.regex("^anime_"))
 async def on_anime_select(client: Client, callback_query):
     if not await check_fsub(client, callback_query.from_user.id):
@@ -49,6 +152,9 @@ async def on_anime_select(client: Client, callback_query):
         return await send_fsub_prompt(client, callback_query.message)
 
     data = callback_query.data
+
+    if data.startswith("anime_details_ix_"):
+        return await show_result_details(client, callback_query, data)
 
     # Resolve the tapped result. New keyboards carry `anime_ix_<index>` because
     # a long provider id ("animetsu:<slug>-2024-season-2") does not fit
@@ -307,41 +413,31 @@ async def on_back_to_search(client: Client, callback_query):
 
     from animedl.core.state import user_search_queries
     query = user_search_queries.get(user_id) or ""
+    page = user_search_pages.get(user_id, 0) or 0
     try:
         updated = await show_card(
-            client, callback_query, search_card(query, results), result_keyboard(results)
+            client, callback_query, search_card(query, results, page),
+            result_keyboard(results, page, query=query),
         )
     except Exception:
         updated = None
     if updated is not None:
         return
 
-    # Classic fallback for clients that cannot deliver rich cards.
-    buttons = []
-    for index, res in enumerate(results):
-        # Index, not the provider id — see on_anime_select. A long provider id
-        # does not fit Telegram's 64-byte callback_data limit and truncating it
-        # made the tap resolve to an anime that does not exist.
-        label = f"{_esc(res['title'])} ({_esc(res['type'])})"
-        buttons.append([InlineKeyboardButton(label, callback_data=f"anime_ix_{index}")])
-
-    buttons.append([InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ", callback_data="adl_cancel")])
-
-    keyboard = InlineKeyboardMarkup(buttons)
+    # Classic caption fallback uses the same bounded layout and global indexes
+    # as the rich card.  It never enumerates an unbounded result list.
+    keyboard = result_keyboard(results, page, query=query, caption_safe=True)
+    fallback_text = rich_caption(search_card(query, results, page, caption_safe=True))
     try:
         await callback_query.edit_message_caption(
-            caption="<blockquote>📺 <b>ꜱᴇᴀʀᴄʜ ʀᴇꜱᴜʟᴛꜱ:</b>\nꜱᴇʟᴇᴄᴛ ᴀɴ ᴀɴɪᴍᴇ:</blockquote>",
-            reply_markup=keyboard,
-            parse_mode=ParseMode.HTML
+            caption=fallback_text, reply_markup=keyboard, parse_mode=ParseMode.HTML
         )
     except MessageNotModified:
         pass
     except Exception:
         try:
             await callback_query.edit_message_text(
-                "<blockquote>📺 <b>ꜱᴇᴀʀᴄʜ ʀᴇꜱᴜʟᴛꜱ:</b>\nꜱᴇʟᴇᴄᴛ ᴀɴ ᴀɴɪᴍᴇ:</blockquote>",
-                reply_markup=keyboard,
-                parse_mode=ParseMode.HTML
+                fallback_text, reply_markup=keyboard, parse_mode=ParseMode.HTML
             )
         except MessageNotModified:
             pass
@@ -680,27 +776,24 @@ async def on_favorites_cb(client: Client, callback_query):
         return await callback_query.answer("❤ ʏᴏᴜʀ ғᴀᴠᴏʀɪᴛᴇꜱ ʟɪꜱᴛ ɪꜱ ᴇᴍᴘᴛʏ.", show_alert=True)
 
     from animedl.scraper import catalog
-    buttons = []
     favorite_results = []
-    for index, fav in enumerate(favorites):
+    for fav in favorites:
         favorite_results.append({
             "id": fav["id"], "title": fav.get("title") or fav["id"],
+            "source": fav.get("source") or fav.get("site") or "Favorites",
+            "url": fav.get("url") or "", "cover": fav.get("cover") or "",
             "type": "ANIME", "catalog": bool(fav.get("catalog")),
             "adult": bool(fav.get("adult") or catalog.is_adult_id(str(fav["id"]))),
         })
-        # Indexed callbacks keep both legacy and catalog favorites below the
-        # Telegram limit; the selector restores the appropriate route.
-        buttons.append([InlineKeyboardButton(fav['title'][:80], callback_data=f"anime_ix_{index}")])
     user_search_results[user_id] = favorite_results
     from animedl.core.state import user_search_queries
     user_search_queries[user_id] = "Favorites"
+    user_search_pages[user_id] = 0
 
-    buttons.append([InlineKeyboardButton("⬅️ ʙᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ", callback_data="adl_close")])
-
-    await callback_query.edit_message_caption(
-        caption="<blockquote>❤ <b>ʏᴏᴜʀ ғᴀᴠᴏʀɪᴛᴇ ᴀɴɪᴍᴇꜱ:</b></blockquote>",
-        reply_markup=InlineKeyboardMarkup(buttons),
-        parse_mode=ParseMode.HTML
+    await show_card(
+        client, callback_query,
+        search_card("Favorites", favorite_results, notice="❤️ Your saved anime"),
+        result_keyboard(favorite_results, query="Favorites", notice="❤️ Your saved anime"),
     )
 
 @Client.on_callback_query(filters.regex("^ep_"))
@@ -989,9 +1082,10 @@ async def on_ani_search(client: Client, callback_query):
     user_search_results[user_id] = results
     from animedl.core.state import user_search_queries
     user_search_queries[user_id] = name
+    user_search_pages[user_id] = 0
     await show_card(
         client, status_msg, search_card(name, results),
-        result_keyboard(results), edit=True,
+        result_keyboard(results, query=name), edit=True,
     )
 
     # ── Speed: warm episode listings for the top results in the background,

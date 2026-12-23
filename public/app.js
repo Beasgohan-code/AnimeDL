@@ -32,9 +32,9 @@
     "i-dl": "📥", "i-up": "📤", "i-heart": "💓", "i-clock": "🕘", "i-queue": "🗂️",
     "i-scroll": "📜", "i-cpu": "🖥️", "i-mem": "🧠", "i-disk": "💽", "i-shield": "🛡️",
     "i-fork": "🌿", "i-layers": "🛰️", "i-plug": "🔌", "i-key": "🔑", "i-term": "⌨️",
-    "i-clip": "📋", "i-sliders": "🎛️", "i-sun": "☀️", "i-star": "✨",
+    "i-clip": "📋", "i-sliders": "🎛️", "i-sun": "☀️", "i-star": "✨", "i-search": "🔍",
   };
-  const NAV_EMOJI = { overview: "🏠", queue: "🗂️", activity: "📜", system: "🖥️", sources: "🛰️", links: "🔗", commands: "⌨️", logs: "📋", settings: "🎛️" };
+  const NAV_EMOJI = { overview: "🏠", queue: "🗂️", activity: "📜", system: "🖥️", anime: "🔍", sources: "🛰️", links: "🔗", commands: "⌨️", logs: "📋", settings: "🎛️" };
 
   function decorateRichUI() {
     // A single decoration pass keeps the original dependency-free shell while
@@ -111,6 +111,17 @@
     logLevel: "all",
     sourceQuery: "",
     sourceFilter: "all",
+    animeQuery: "",
+    animeResults: [],
+    animePage: 0,
+    animePageSize: 12,
+    animeDetails: null,
+    animeEpisodePage: 0,
+    animeEpisodePageSize: 20,
+    animeSearchSeq: 0,
+    animeDetailsSeq: 0,
+    animeLoading: false,
+    animeError: "",
     activePreview: null,
     logs: [],
     ws: null,
@@ -145,6 +156,12 @@
     links: () => API.call("/api/v1/links"),
     previewLink: (url) => API.call("/api/v1/links/preview", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }),
+    }),
+    animeSearch: (query) => API.call("/api/v1/anime/search", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ q: query }),
+    }),
+    animeDetails: (result) => API.call("/api/v1/anime/details", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ result }),
     }),
   };
 
@@ -298,6 +315,7 @@
     queue: ["Queue", "Pending work and delivered files"],
     activity: ["Activity", "Everything the bot has done"],
     system: ["System", "Host vitals, keep-alive and watchdog"],
+    anime: ["Anime search", "Search results and full series details"],
     sources: ["Sources", "Complete source health and provider engines"],
     links: ["Links", "Safe previews, metadata and link details"],
     commands: ["Commands", "Full Telegram command reference"],
@@ -319,8 +337,9 @@
     if (route === "logs") loadLogs();
     if (route === "links") loadLinkHistory();
     // Render the destination immediately — never leave a tab blank until the
-    // next poll tick.
+    // next poll tick. Anime search also works while the status API is offline.
     if (state.data) render();
+    else if (route === "anime") renderAnime();
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
@@ -631,6 +650,167 @@
       ["Failed tasks", `<span class="${d.stats?.failed_tasks ? "warn-t" : "ok-t"}">${esc(d.stats?.failed_tasks ?? 0)}</span>`],
       ["Queue depth", esc(d.queue?.pending ?? 0)],
     ]);
+  }
+
+  /* -------------------------------------------------------------- anime search */
+  function animeMetadata(detail) {
+    return detail?.details || detail?.result || detail || {};
+  }
+
+  function renderAnimeDetails(detail) {
+    if (detail?.loading) {
+      return `<article class="card rich-card anime-detail-card"><div class="empty">
+        <span class="empty-emoji loading-emoji" aria-hidden="true">✨</span>
+        <b>Opening full details…</b><span>${esc(detail.title || "Selected anime")}</span></div></article>`;
+    }
+    const data = animeMetadata(detail);
+    const title = data.title || detail.title || "Untitled anime";
+    const image = safeWebUrl(data.cover || data.image);
+    const canonical = safeWebUrl(data.canonical || data.url);
+    const description = data.description || "";
+    const genres = Array.isArray(data.genres) ? data.genres.join(", ") : (data.genres || "");
+    const episodes = Array.isArray(data.episodes) ? data.episodes : [];
+    const rows = [
+      ["Source", esc(data.source || data.site || "AnimeDL")],
+      ["Type", esc(data.type || "ANIME")],
+      ["Year", esc(data.year)],
+      ["Rating", esc(data.rating)],
+      ["Status", esc(data.status)],
+      ["Episodes", esc(data.episode_count)],
+      ["Genres", esc(genres)],
+      ["Provider", esc(data.provider)],
+      ["Result ID", `<code>${esc(data.id)}</code>`],
+    ].filter((row) => row[1] !== undefined && row[1] !== null && row[1] !== "");
+    const episodePageCount = Math.max(1, Math.ceil(episodes.length / state.animeEpisodePageSize));
+    state.animeEpisodePage = Math.max(0, Math.min(state.animeEpisodePage, episodePageCount - 1));
+    const episodeStart = state.animeEpisodePage * state.animeEpisodePageSize;
+    const visibleEpisodes = episodes.slice(episodeStart, episodeStart + state.animeEpisodePageSize);
+    const episodeRows = visibleEpisodes.map((episode, offset) => {
+      const index = episodeStart + offset;
+      const number = episode.num || episode.number || episode.ep_number || index + 1;
+      return `<div class="anime-episode-row"><span>${esc(number)}</span><b>${esc(episode.title || `Episode ${number}`)}</b></div>`;
+    }).join("");
+    const totalEpisodes = Number(data.episode_count || episodes.length || 0);
+    const episodeNavigation = episodePageCount > 1 ? `<div class="anime-pagination anime-episode-pagination"><button type="button" class="btn sm ghost" data-anime-episode-page="${state.animeEpisodePage - 1}" ${state.animeEpisodePage === 0 ? "disabled" : ""}>← Previous episodes</button><span>Episodes ${episodeStart + 1}–${episodeStart + visibleEpisodes.length} of ${episodes.length}</span><button type="button" class="btn sm ghost" data-anime-episode-page="${state.animeEpisodePage + 1}" ${state.animeEpisodePage + 1 >= episodePageCount ? "disabled" : ""}>Next episodes →</button></div>` : "";
+    return `<article class="card rich-card anime-detail-card">
+      <div class="anime-detail-hero ${image ? "has-image" : ""}">
+        ${image ? `<img class="anime-cover" src="${esc(image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<div class="anime-cover-fallback" aria-hidden="true">🎬</div>`}
+        <div class="anime-detail-heading">
+          <div class="link-eyebrow"><span aria-hidden="true">ℹ️</span> Full result details</div>
+          <h3>${esc(title)}</h3>
+          <div class="link-actions">
+            <button type="button" class="btn sm ghost" data-anime-back>← Back to results</button>
+            ${canonical ? `<a class="btn sm primary" href="${esc(canonical)}" target="_blank" rel="noopener noreferrer">Open source ↗</a>` : ""}
+          </div>
+        </div>
+      </div>
+      ${description ? `<details class="rich-details" open><summary><span aria-hidden="true">📖</span> Synopsis</summary><p class="anime-synopsis">${esc(description)}</p></details>` : ""}
+      <details class="rich-details" open><summary><span aria-hidden="true">📋</span> Metadata <span class="chip">${rows.length} fields</span></summary><div class="kv">${kvRowsInner(rows)}</div></details>
+      ${episodes.length ? `<details class="rich-details"><summary><span aria-hidden="true">📺</span> Episodes <span class="chip">${esc(totalEpisodes)}</span></summary><div class="anime-episode-list">${episodeRows}</div>${episodeNavigation}${totalEpisodes > episodes.length ? `<p class="card-hint">Showing ${episodes.length} episode(s) supplied by this source. Open the source for the complete list.</p>` : ""}</details>` : ""}
+      ${detail.error ? `<div class="anime-warning" role="status">${esc(detail.error)}</div>` : ""}
+    </article>`;
+  }
+
+  function renderAnimeResults() {
+    const host = $("#animeSearchResults");
+    const detailsHost = $("#animeDetails");
+    if (state.animeDetails) {
+      host.innerHTML = "";
+      detailsHost.innerHTML = renderAnimeDetails(state.animeDetails);
+      return;
+    }
+    detailsHost.innerHTML = "";
+    if (state.animeLoading) {
+      host.innerHTML = `<div class="empty"><span class="empty-emoji loading-emoji" aria-hidden="true">🔍</span><b>Searching sources…</b><span>${esc(state.animeQuery)}</span></div>`;
+      return;
+    }
+    if (!state.animeQuery) {
+      host.innerHTML = `<div class="empty"><span class="empty-emoji" aria-hidden="true">🎬</span><b>Find your next anime</b><span>Search above, then tap one result for its full details.</span></div>`;
+      return;
+    }
+    if (!state.animeResults.length) {
+      host.innerHTML = `<div class="empty"><span class="empty-emoji" aria-hidden="true">🔎</span><b>No matching anime</b><span>${esc(state.animeError || "Try another title or check the source settings in Telegram.")}</span></div>`;
+      return;
+    }
+    const pageCount = Math.max(1, Math.ceil(state.animeResults.length / state.animePageSize));
+    state.animePage = Math.max(0, Math.min(state.animePage, pageCount - 1));
+    const start = state.animePage * state.animePageSize;
+    const visible = state.animeResults.slice(start, start + state.animePageSize);
+    host.innerHTML = `<div class="anime-results-head"><div><b>${esc(state.animeQuery)}</b><span>${state.animeResults.length} result(s) · page ${state.animePage + 1}/${pageCount}</span></div><span class="chip acc">Tap for full details</span></div>
+      <div class="anime-result-grid">${visible.map((result, offset) => {
+        const index = start + offset;
+        const title = result.title || result.id || "Untitled";
+        const source = result.source || result.site || result.provider || "AnimeDL";
+        return `<button type="button" class="anime-result" data-anime-index="${index}">
+          <span class="anime-result-number">${index + 1}</span>
+          <span class="anime-result-body"><b>${esc(title)}</b><small>${esc(source)} · ${esc(result.type || "ANIME")}</small></span>
+          <span class="anime-result-action">Details →</span>
+        </button>`;
+      }).join("")}</div>
+      ${pageCount > 1 ? `<div class="anime-pagination"><button type="button" class="btn sm ghost" data-anime-page="${state.animePage - 1}" ${state.animePage === 0 ? "disabled" : ""}>← Previous</button><span>Page ${state.animePage + 1} of ${pageCount}</span><button type="button" class="btn sm ghost" data-anime-page="${state.animePage + 1}" ${state.animePage + 1 >= pageCount ? "disabled" : ""}>Next →</button></div>` : ""}`;
+  }
+
+  function renderAnime() {
+    const status = $("#animeSearchStatus");
+    if (status) {
+      if (state.animeLoading) status.textContent = `Searching for “${state.animeQuery}”…`;
+      else if (state.animeDetails) status.textContent = "Full details for the selected result.";
+      else if (state.animeQuery) status.textContent = `${state.animeResults.length} result(s) for “${state.animeQuery}”.`;
+      else status.textContent = "Search across the configured anime sources.";
+    }
+    renderAnimeResults();
+  }
+
+  async function searchAnime(query) {
+    query = String(query || "").trim();
+    if (!query) { toast("Enter an anime title", "info"); return; }
+    const requestId = ++state.animeSearchSeq;
+    ++state.animeDetailsSeq;  // invalidate any details request from the old search
+    state.animeQuery = query;
+    state.animeResults = [];
+    state.animePage = 0;
+    state.animeDetails = null;
+    state.animeError = "";
+    state.animeLoading = true;
+    renderAnime();
+    const button = $("#btnAnimeSearch");
+    if (button) { button.disabled = true; button.setAttribute("aria-busy", "true"); }
+    try {
+      const response = await API.animeSearch(query);
+      if (requestId !== state.animeSearchSeq) return;
+      state.animeResults = Array.isArray(response.results) ? response.results : [];
+      if (!state.animeResults.length) state.animeError = "No results were returned by the configured sources.";
+    } catch (error) {
+      if (requestId === state.animeSearchSeq) state.animeError = error.message || String(error);
+    } finally {
+      if (requestId === state.animeSearchSeq) {
+        state.animeLoading = false;
+        if (button) { button.disabled = false; button.removeAttribute("aria-busy"); }
+        renderAnime();
+      }
+    }
+  }
+
+  async function openAnimeDetails(index) {
+    const row = state.animeResults[index];
+    if (!row) return;
+    const requestId = ++state.animeDetailsSeq;
+    state.animeEpisodePage = 0;
+    state.animeDetails = { ...row, loading: true };
+    renderAnime();
+    try {
+      const response = await API.animeDetails(row);
+      const details = response.details || response.result || row;
+      // Do not overwrite a newer selection or an older request for the same id.
+      if (requestId === state.animeDetailsSeq && state.animeDetails && state.animeDetails.id === row.id) {
+        state.animeDetails = { ...row, ...details };
+      }
+    } catch (error) {
+      if (requestId === state.animeDetailsSeq && state.animeDetails && state.animeDetails.id === row.id) {
+        state.animeDetails = { ...row, error: `Extra metadata unavailable: ${error.message || error}` };
+      }
+    }
+    if (requestId === state.animeDetailsSeq) renderAnime();
   }
 
   /* ----------------------------------------------------------------- sources */
@@ -1002,6 +1182,7 @@
     if (state.route === "queue") renderQueueView(d);
     if (state.route === "activity") renderFeed($("#feedFull"), d.activity);
     if (state.route === "system") renderSystem(d);
+    if (state.route === "anime") renderAnime();
     if (state.route === "sources") renderSources(d);
     if (state.route === "links") renderLinks(d);
     if (state.route === "commands") renderCommands(d);
@@ -1315,11 +1496,41 @@
       event.preventDefault();
       previewLink($("#linkUrl").value);
     });
+    $("#animeSearchForm")?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      searchAnime($("#animeQuery").value);
+    });
     $("#btnLinkRefresh")?.addEventListener("click", loadLinkHistory);
 
     // Preview and probe buttons are rendered inside lists, so use one delegated
     // listener instead of rebinding them on every five-second snapshot.
     document.addEventListener("click", (event) => {
+      const animeEpisodePage = event.target.closest("[data-anime-episode-page]");
+      if (animeEpisodePage && !animeEpisodePage.disabled) {
+        state.animeEpisodePage = Number(animeEpisodePage.dataset.animeEpisodePage);
+        renderAnime();
+        return;
+      }
+      const animePage = event.target.closest("[data-anime-page]");
+      if (animePage && !animePage.disabled) {
+        state.animePage = Number(animePage.dataset.animePage);
+        state.animeDetails = null;
+        renderAnime();
+        return;
+      }
+      const animeResult = event.target.closest("[data-anime-index]");
+      if (animeResult) {
+        openAnimeDetails(Number(animeResult.dataset.animeIndex));
+        return;
+      }
+      const animeBack = event.target.closest("[data-anime-back]");
+      if (animeBack) {
+        ++state.animeDetailsSeq;
+        state.animeDetails = null;
+        state.animeEpisodePage = 0;
+        renderAnime();
+        return;
+      }
       const previewButton = event.target.closest("[data-preview-url]");
       if (previewButton) {
         const url = previewButton.dataset.previewUrl;
@@ -1415,7 +1626,7 @@
     const rows = (n) => Array.from({ length: n }, (_, i) =>
       `<div class="skel-row"><div class="skel skel-w${40 + ((i * 17) % 45)}"></div>` +
       `<div class="skel skel-sm"></div></div>`).join("");
-    ["#view-overview", "#view-system", "#view-sources", "#view-links", "#view-commands"].forEach((sel) => {
+    ["#view-overview", "#view-system", "#view-anime", "#view-sources", "#view-links", "#view-commands"].forEach((sel) => {
       const node = $(sel);
       if (node && !node.querySelector(".skel")) {
         node.insertAdjacentHTML("afterbegin",

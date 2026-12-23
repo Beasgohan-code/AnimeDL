@@ -4,7 +4,7 @@ from animedl import ui
 from animedl.telegram.rich_cards import (
     download_status_card, esc, result_keyboard, search_card, show_card,
 )
-from richgram import rich_thinking
+from richgram import rich_caption, rich_thinking
 import asyncio
 import re
 import time
@@ -14,6 +14,7 @@ from animedl.scraper.search import search_anime
 from animedl.scraper.animedltv import AnimeTVDownloader
 from animedl.core.state import (
     current_urls, user_episodes, user_search_results, user_search_queries,
+    user_search_pages,
 )
 from animedl.scraper import catalog
 from animedl.telegram.download import _handle_download
@@ -25,6 +26,11 @@ def _esc_query(value: str) -> str:
     """HTML-escape + length-limit a user query for display in a caption."""
     import html as _h
     return _h.escape((value or "").strip())[:80]
+
+
+def _classic_result_label(res: dict) -> str:
+    """Safe label for classic clients which cannot render rich cards."""
+    return f"{_esc_query(res['title'])} ({esc(res.get('type') or 'ANIME')})"
 
 
 async def _search_live(client, message, status_msg, query, keys, adult):
@@ -44,6 +50,7 @@ async def _search_live(client, message, status_msg, query, keys, adult):
     last_edit = [0.0]
     user_search_queries[user_id] = query
     user_search_results[user_id] = []
+    user_search_pages[user_id] = 0
 
     async def publish(final=False, force=False):
         nonlocal status_msg
@@ -55,12 +62,9 @@ async def _search_live(client, message, status_msg, query, keys, adult):
             visible = results[:50]
             total_label = meta["total"] or "…"
             if visible:
-                card = search_card(query, visible)
-                if not final:
-                    card = ui.note(
-                        f"Live search · {meta['done']}/{total_label} sources checked"
-                    ) + card
-                markup = result_keyboard(visible)
+                notice = None if final else f"Live search · {meta['done']}/{total_label} sources checked"
+                card = search_card(query, visible, notice=notice)
+                markup = result_keyboard(visible, query=query, notice=notice)
             else:
                 card = (
                     ui.head("🔍 Searching anime", level=3)
@@ -221,21 +225,20 @@ async def handle_url(client: Client, message):
 
         # Result buttons retain global indexes: existing anime_ix_* callbacks
         # resolve them against this per-user, bounded result list.
-        keyboard = result_keyboard(results)
+        keyboard = result_keyboard(results, query=url)
         updated = await show_card(
             client, status_msg, search_card(url, results), keyboard, edit=True
         )
         if updated is None:
-            # Richgram is preferred, but classic Telegram must retain the same
-            # global indexes and safely escaped result titles.
-            buttons = []
-            for index, res in enumerate(results):
-                label = f"{_esc_query(res['title'])} ({esc(res['type'])})"
-                buttons.append([ui.btn(label, f"anime_ix_{index}")])
-            buttons.append([ui.btn("Close", "adl_cancel", icon="❌", color="danger")])
+            # Use the exact same bounded page and global indexes as the rich
+            # renderer.  Enumerating every result here could exceed both the
+            # Telegram keyboard-button cap and the message text limit.
+            keyboard = result_keyboard(
+                results, query=url, caption_safe=True, labeler=_classic_result_label
+            )
             await status_msg.edit_text(
-                text=ui.note(f"Search results for <code>{_esc_query(url)}</code>"),
-                parse_mode=ParseMode.HTML, reply_markup=ui.kb(buttons),
+                text=rich_caption(search_card(url, results, caption_safe=True)),
+                parse_mode=ParseMode.HTML, reply_markup=keyboard,
             )
         return
 

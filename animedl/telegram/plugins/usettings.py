@@ -3,7 +3,7 @@ import html
 import logging
 
 from wzgram import Client, filters
-from wzgram.enums import ButtonStyle, ParseMode
+from wzgram.enums import ButtonStyle
 from wzgram.types import InlineKeyboardMarkup
 
 from animedl.button import Button as InlineKeyboardButton
@@ -62,6 +62,48 @@ def _settings_text(prefs: dict) -> str:
     )
 
 
+def _settings_card(prefs: dict) -> str:
+    """Rich settings panel; ``_settings_text`` remains for classic callers."""
+    import uikit
+
+    until = html.escape(str(prefs.get("until") or "")[:10])
+    if prefs["premium"]:
+        rows = [
+            ("Premium", uikit.code(f"Active until {until or 'date unavailable'}")),
+            ("18+ sources", uikit.code("ON" if prefs["nsfw"] else "OFF")),
+        ]
+        hint = "Tap the 18+ button to change your preference."
+    else:
+        rows = [
+            ("Premium", uikit.code("Not active — /premium for info")),
+            ("18+ sources", uikit.code("Premium only")),
+        ]
+        hint = "Premium unlocks 18+ sources. Ask the bot owner to activate it."
+    return uikit.panel(
+        "⚙️ Your settings",
+        uikit.kv(rows) + uikit.note(html.escape(hint)),
+        level=3,
+    )
+
+
+def _premium_card(prefs: dict, user_id: int) -> str:
+    import uikit
+
+    if prefs["premium"]:
+        until = html.escape(str(prefs.get("until") or "")[:10])
+        rows = [("Valid until", uikit.code(until or "date unavailable")),
+                ("Unlocks", uikit.code("18+ anime/hentai sources"))]
+    else:
+        rows = [("Status", uikit.code("Not active")),
+                ("Your ID", uikit.code(user_id)),
+                ("Unlocks", uikit.code("18+ anime/hentai sources"))]
+    return uikit.panel(
+        "💎 AnimeDL Premium",
+        uikit.kv(rows) + uikit.note("Ask the bot owner if you need help with Premium."),
+        level=3,
+    )
+
+
 def _premium_text(prefs: dict, user_id: int) -> str:
     if prefs["premium"]:
         until = html.escape(str(prefs.get("until") or "")[:10])
@@ -84,22 +126,20 @@ def _premium_text(prefs: dict, user_id: int) -> str:
 @check_ban
 async def usettings_cmd(client: Client, message):
     prefs = await _load_prefs(message.from_user.id)
-    await message.reply(
-        _settings_text(prefs), reply_markup=_settings_markup(prefs),
-        parse_mode=ParseMode.HTML,
-    )
+    from animedl.telegram.rich_cards import show_card
+    await show_card(client, message, _settings_card(prefs), _settings_markup(prefs))
 
 
 @Client.on_message(filters.private & filters.command("premium"))
 @check_ban
 async def premium_cmd(client: Client, message):
     prefs = await _load_prefs(message.from_user.id)
-    await message.reply(
-        _premium_text(prefs, message.from_user.id),
-        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(
+    from animedl.telegram.rich_cards import show_card
+    await show_card(
+        client, message, _premium_card(prefs, message.from_user.id),
+        InlineKeyboardMarkup([[InlineKeyboardButton(
             "❌ Close", callback_data="us_close", style=ButtonStyle.DANGER,
         )]]),
-        parse_mode=ParseMode.HTML,
     )
 
 
@@ -117,10 +157,8 @@ async def on_us_nsfw(client: Client, cq):
     prefs = await _load_prefs(cq.from_user.id)
     await cq.answer("🔞 18+ sources: " + ("ON" if new_value else "OFF"))
     try:
-        await cq.message.edit_text(
-            _settings_text(prefs), reply_markup=_settings_markup(prefs),
-            parse_mode=ParseMode.HTML,
-        )
+        from animedl.telegram.rich_cards import show_card
+        await show_card(client, cq, _settings_card(prefs), _settings_markup(prefs))
     except Exception:
         pass
 

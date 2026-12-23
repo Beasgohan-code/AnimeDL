@@ -245,27 +245,26 @@ async def handle_favorites(client: Client, message):
         )
 
     from animedl.scraper import catalog
-    buttons = []
     favorite_results = []
-    for index, fav in enumerate(favorites):
-        favorite_results.append({"id": fav["id"], "title": fav.get("title") or fav["id"],
-                                 "type": "ANIME", "catalog": bool(fav.get("catalog")),
-                                 "adult": bool(fav.get("adult") or catalog.is_adult_id(str(fav["id"])))})
-        buttons.append([InlineKeyboardButton(fav['title'][:80], callback_data=f"anime_ix_{index}")])
+    for fav in favorites:
+        favorite_results.append({
+            "id": fav["id"], "title": fav.get("title") or fav["id"],
+            "source": fav.get("source") or fav.get("site") or "Favorites",
+            "url": fav.get("url") or "", "cover": fav.get("cover") or "",
+            "type": "ANIME", "catalog": bool(fav.get("catalog")),
+            "adult": bool(fav.get("adult") or catalog.is_adult_id(str(fav["id"]))),
+        })
     user_search_results[user_id] = favorite_results
-    from animedl.core.state import user_search_queries
+    from animedl.core.state import user_search_queries, user_search_pages
     user_search_queries[user_id] = "Favorites"
+    user_search_pages[user_id] = 0
 
-    buttons.append([InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ", callback_data="adl_close")])
-
-    from animedl.telegram.rich_cards import show_card
-    card = uikit.panel(
-        "❤️ Your favorite anime",
-        uikit.note(f"{len(favorite_results)} saved title(s) — choose one to view episodes.")
-        + rich_thinking(),
-        level=3,
+    from animedl.telegram.rich_cards import result_keyboard, search_card, show_card
+    await show_card(
+        client, message,
+        search_card("Favorites", favorite_results, notice="❤️ Your saved anime"),
+        result_keyboard(favorite_results, query="Favorites", notice="❤️ Your saved anime"),
     )
-    await show_card(client, message, card, InlineKeyboardMarkup(buttons))
 
 @Client.on_message(filters.private & filters.command("help"))
 @check_ban

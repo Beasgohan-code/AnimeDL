@@ -91,6 +91,9 @@
 
     <div class="nav-label">Engine</div>
     <nav class="nav" aria-label="Engine">
+      <a class="nav-item" href="#/anime" data-view="anime" aria-label="Anime search" title="Anime search">
+        <svg aria-hidden="true"><use href="#i-search"/></svg><span>Anime search</span>
+      </a>
       <a class="nav-item" href="#/sources" data-view="sources" aria-label="Sources" title="Sources">
         <svg aria-hidden="true"><use href="#i-layers"/></svg><span>Sources</span>
       </a>
@@ -293,6 +296,26 @@
             <div class="kv" id="tpBody"></div>
           </article>
         </div>
+      </section>
+
+      <!-- ══════════════ ANIME SEARCH ══════════════ -->
+      <section class="view" id="view-anime" hidden>
+        <article class="card rich-card anime-composer">
+          <div class="card-head">
+            <div class="card-title"><span class="title-emoji" aria-hidden="true">🔍</span><svg aria-hidden="true"><use href="#i-search"/></svg> Anime search</div>
+            <span class="chip acc">Rich details</span>
+          </div>
+          <p class="rich-lead">Search every configured source. Tap any result to open its complete metadata and episode preview.</p>
+          <form class="anime-form" id="animeSearchForm">
+            <label class="sr-only" for="animeQuery">Anime title</label>
+            <input type="text" id="animeQuery" placeholder="e.g. Frieren: Beyond Journey’s End" maxlength="120" autocomplete="off" required>
+            <button type="submit" class="btn primary" id="btnAnimeSearch"><svg aria-hidden="true"><use href="#i-search"/></svg> Search anime</button>
+          </form>
+          <div class="link-form-note"><span aria-hidden="true">✨</span> Results stay read-only here; use Telegram to choose episodes and download.</div>
+          <div id="animeSearchStatus" class="link-status" role="status" aria-live="polite"></div>
+        </article>
+        <div id="animeSearchResults" class="anime-results"></div>
+        <div id="animeDetails"></div>
       </section>
 
       <!-- ══════════════ SOURCES ══════════════ -->

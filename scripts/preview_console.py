@@ -99,6 +99,42 @@ def link_preview(url: str = "https://example.com/anime/frieren") -> dict:
     }
 
 
+DEMO_ANIME = [
+    {
+        "id": "demo:frieren", "title": "Frieren: Beyond Journey's End",
+        "source": "Hianime", "type": "ANIME", "year": "2023", "rating": "9.1",
+        "status": "Completed", "episode_count": 28,
+        "genres": ["Adventure", "Drama", "Fantasy"],
+        "url": "https://example.com/anime/frieren",
+        "cover": "https://images.example/frieren.jpg",
+        "description": "An elven mage journeys with her companions after the hero's party disbands. A quiet, thoughtful adventure about time, memory and the people we leave behind.",
+        "episodes": [
+            {"num": str(i), "title": f"Episode {i}", "url": f"https://example.com/anime/frieren/{i}"}
+            for i in range(1, 29)
+        ],
+    },
+    {
+        "id": "demo:one-piece", "title": "One Piece", "source": "AllAnime",
+        "type": "ANIME", "year": "1999", "rating": "8.8", "status": "Ongoing",
+        "episode_count": 3, "genres": ["Action", "Adventure"],
+        "url": "https://example.com/anime/one-piece",
+        "description": "Monkey D. Luffy and his Straw Hat crew sail the Grand Line in search of the legendary One Piece.",
+        "episodes": [
+            {"num": str(i), "title": f"Adventure {i}", "url": f"https://example.com/anime/one-piece/{i}"}
+            for i in range(1, 4)
+        ],
+    },
+    {
+        "id": "demo:solitary", "title": "Solitary Griller", "source": "AnimePahe",
+        "type": "ANIME", "year": "2024", "rating": "7.9", "status": "Completed",
+        "episode_count": 1, "genres": ["Comedy", "Fantasy"],
+        "url": "https://example.com/anime/solitary-griller",
+        "description": "A shy young man discovers that his cooking can summon a powerful grilled meat spirit.",
+        "episodes": [{"num": "1", "title": "The Grilling Begins", "url": "https://example.com/anime/solitary-griller/1"}],
+    },
+]
+
+
 ACTIVITY = [
     ("Frieren S01E12 downloaded — 1080p Dual Audio", "ok"),
     ("Uploaded “Frieren - 12.mkv” to Telegram (1.2 GB)", "ok"),
@@ -267,6 +303,40 @@ async def h_links(_request):
     return web.json_response({"ok": True, "links": [link_preview()], "previews": [link_preview()]})
 
 
+async def h_anime_search(request):
+    if request.method == "GET":
+        query = request.query.get("q", "")
+    else:
+        try:
+            payload = await request.json()
+            query = payload.get("q", "")
+        except Exception:
+            return web.json_response({"ok": False, "error": "Invalid JSON"}, status=400)
+    query = str(query or "").strip()
+    if not query:
+        return web.json_response({"ok": False, "error": "Enter an anime title"}, status=400)
+    needle = query.casefold()
+    rows = [row for row in DEMO_ANIME if needle in row["title"].casefold()]
+    # Match the production search response: details are fetched on selection.
+    compact = [{key: value for key, value in row.items() if key != "episodes"} for row in rows]
+    return web.json_response({"ok": True, "query": query, "results": compact, "count": len(compact)})
+
+
+async def h_anime_details(request):
+    if request.method == "GET":
+        result_id = request.query.get("id", "")
+    else:
+        try:
+            payload = await request.json()
+            result_id = (payload.get("result") or {}).get("id", "")
+        except Exception:
+            return web.json_response({"ok": False, "error": "Invalid JSON"}, status=400)
+    row = next((item for item in DEMO_ANIME if item["id"] == result_id), None)
+    if row is None:
+        return web.json_response({"ok": False, "error": "Result not found"}, status=404)
+    return web.json_response({"ok": True, "result": row, "details": row})
+
+
 async def h_link_preview(request):
     if request.method == "GET":
         url = request.query.get("url", "")
@@ -305,6 +375,10 @@ def main() -> int:
     app.router.add_get("/api/v1/links/preview", h_link_preview)
     app.router.add_post("/api/v1/links/preview", h_link_preview)
     app.router.add_get("/api/v1/links", h_links)
+    app.router.add_get("/api/v1/anime/search", h_anime_search)
+    app.router.add_post("/api/v1/anime/search", h_anime_search)
+    app.router.add_get("/api/v1/anime/details", h_anime_details)
+    app.router.add_post("/api/v1/anime/details", h_anime_details)
     app.router.add_get("/health", h_ping)
     app.router.add_static("/assets", PUBLIC)
     # Bare filenames too, so the console works whether index.html is served

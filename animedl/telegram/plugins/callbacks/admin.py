@@ -58,6 +58,21 @@ def _admin_url() -> str:
     return (ADMIN_URL or "").strip() or config.support_url()
 
 
+async def _edit_admin(client, callback_query, text, reply_markup=None, parse_mode=None, title="🛡️ Admin", **_kwargs):
+    """Deliver an existing admin body through the shared rich UI pipeline.
+
+    Admin callbacks and their permission checks stay unchanged.  Wrapping the
+    established body in the common panel gives prompts, lists and stats the same
+    rich delivery/fallback behavior as the rest of the bot.
+    """
+    import uikit
+    from animedl.telegram.rich_cards import show_card
+
+    return await show_card(
+        client, callback_query, uikit.panel(title, text, level=3), reply_markup
+    )
+
+
 admin = filters.create(check_admin)
 
 # ─────────────────────────────────────────────
@@ -127,15 +142,20 @@ async def cb_admin_panel(client: Client, callback_query):
         [InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ",            callback_data="adl_close"),
          InlineKeyboardButton("⬅️ ʙᴀᴄᴋ",  callback_data="start")]
     ])
-    await callback_query.edit_message_text(
-        Dead.ADMIN_PANEL.format(
-            uptime=uptime,
-            ping=ping,
-            total_users=total_users
-        ),
-        reply_markup=buttons,
-        parse_mode=ParseMode.HTML
+    import uikit
+    body = (
+        uikit.note("Welcome to the admin dashboard. Choose a moderation or statistics action below.")
+        + uikit.kv([
+            ("Uptime", uikit.code(uptime)),
+            ("Ping", uikit.code(f"{ping:.3f} ms")),
+            ("Users", uikit.code(total_users)),
+        ])
+        + uikit.details(
+            "How to use",
+            uikit.note("Ban/unban by user ID · broadcast to users · manage force-sub channels · view stats."),
+        )
     )
+    await _edit_admin(client, callback_query, body, reply_markup=buttons, title="⚙️ Admin panel")
 
 # ─────────────────────────────────────────────
 #  Stats callback
@@ -150,16 +170,22 @@ async def cb_stats(client: Client, callback_query):
     uptime      = time.strftime("%Hʜ %Mᴍ %Sꜱ", time.gmtime(time.time() - BOT_START_TIME))
     ping        = (end_t - start_t) * 1000
 
-    await callback_query.edit_message_text(
-        Dead.ADMIN_STATS.format(
-            uptime=uptime,
-            ping=ping,
-            total_users=total_users
-        ),
+    import uikit
+    body = (
+        uikit.note("Current bot performance metrics")
+        + uikit.kv([
+            ("Uptime", uikit.code(uptime)),
+            ("Ping", uikit.code(f"{ping:.3f} ms")),
+            ("Version", uikit.code(config.VERSION)),
+            ("Users", uikit.code(total_users)),
+        ])
+    )
+    await _edit_admin(
+        client, callback_query, body,
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("⬅️ ʙᴀᴄᴋ", callback_data="admin_panel")]
         ]),
-        parse_mode=ParseMode.HTML
+        title="📊 Bot status",
     )
 
 # ─────────────────────────────────────────────
@@ -169,24 +195,24 @@ async def cb_stats(client: Client, callback_query):
 @Client.on_callback_query(filters.regex("^admin_ban_prompt$") & admin)
 async def cb_ban_prompt(client: Client, callback_query):
     admin_states[callback_query.from_user.id] = "ban"
-    await callback_query.edit_message_text(
-        Dead.ADMIN_BAN_PROMPT,
+    await _edit_admin(
+        client, callback_query, Dead.ADMIN_BAN_PROMPT,
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("⬅️ ʙᴀᴄᴋ", callback_data="admin_panel")]
         ]),
-        parse_mode=ParseMode.HTML
+        title="🚫 Ban user",
     )
 
 
 @Client.on_callback_query(filters.regex("^admin_unban_prompt$") & admin)
 async def cb_unban_prompt(client: Client, callback_query):
     admin_states[callback_query.from_user.id] = "unban"
-    await callback_query.edit_message_text(
-        Dead.ADMIN_UNBAN_PROMPT,
+    await _edit_admin(
+        client, callback_query, Dead.ADMIN_UNBAN_PROMPT,
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("⬅️ ʙᴀᴄᴋ", callback_data="admin_panel")]
         ]),
-        parse_mode=ParseMode.HTML
+        title="✅ Unban user",
     )
 
 
@@ -486,24 +512,24 @@ async def cb_banned_list(client: Client, callback_query):
 @Client.on_callback_query(filters.regex("^admin_addchnl_prompt$") & admin)
 async def cb_addchnl_prompt(client: Client, callback_query):
     admin_states[callback_query.from_user.id] = "addchnl"
-    await callback_query.edit_message_text(
-        Dead.ADMIN_ADDCHNL_PROMPT,
+    await _edit_admin(
+        client, callback_query, Dead.ADMIN_ADDCHNL_PROMPT,
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("⬅️ ʙᴀᴄᴋ", callback_data="admin_panel")]
         ]),
-        parse_mode=ParseMode.HTML
+        title="➕ Add force-sub channel",
     )
 
 
 @Client.on_callback_query(filters.regex("^admin_delchnl_prompt$") & admin)
 async def cb_delchnl_prompt(client: Client, callback_query):
     admin_states[callback_query.from_user.id] = "delchnl"
-    await callback_query.edit_message_text(
-        Dead.ADMIN_DELCHNL_PROMPT,
+    await _edit_admin(
+        client, callback_query, Dead.ADMIN_DELCHNL_PROMPT,
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("⬅️ ʙᴀᴄᴋ", callback_data="admin_panel")]
         ]),
-        parse_mode=ParseMode.HTML
+        title="➖ Delete force-sub channel",
     )
 
 
@@ -523,13 +549,13 @@ async def cb_listchnl(client: Client, callback_query):
             result += f"<b>✦</b> <code>{ch_id}</code> — ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ\n"
     result += "</blockquote>"
 
-    await callback_query.edit_message_text(
-        result,
+    await _edit_admin(
+        client, callback_query, result,
         link_preview_options=LinkPreviewOptions(is_disabled=True),
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("⬅️ ʙᴀᴄᴋ", callback_data="admin_panel")]
         ]),
-        parse_mode=ParseMode.HTML
+        title="📋 Moderation list",
     )
 
 
@@ -540,12 +566,12 @@ async def cb_listchnl(client: Client, callback_query):
 @Client.on_callback_query(filters.regex("^admin_broadcast$") & admin)
 async def cb_broadcast_prompt(client: Client, callback_query):
     admin_states[callback_query.from_user.id] = "broadcast"
-    await callback_query.edit_message_text(
-        Dead.ADMIN_BROADCAST_PROMPT,
+    await _edit_admin(
+        client, callback_query, Dead.ADMIN_BROADCAST_PROMPT,
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("⬅️ ʙᴀᴄᴋ", callback_data="admin_panel")]
         ]),
-        parse_mode=ParseMode.HTML
+        title="📢 Broadcast",
     )
 
 
