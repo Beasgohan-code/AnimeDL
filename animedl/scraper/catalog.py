@@ -379,14 +379,15 @@ async def search_all(query: str, keys: list[str] | None = None,
     all_available = provider_keys + [
         key for key, site in anime_sites.SITES.items()
         if (enabled or not site.adult) and key not in provider_keys + legacy_keys
-    ] + legacy_keys
-    all_available = list(dict.fromkeys(all_available))
-    # Legacy callbacks use the currently selected source.  Keep those entries
-    # available for an explicit source selection, but don't mix ambiguous
-    # legacy rows into an all-source result list.
-    available = all_available if keys else [
-        key for key in all_available if key not in legacy_keys
+    ] + [
+        key for key in legacy_keys
+        if enabled or not getattr(anime_sites.SITES.get(key), "adult", False)
     ]
+    all_available = list(dict.fromkeys(all_available))
+    # The default search is a true all-installed-source race, including the
+    # legacy adapters.  Explicit keys still provide the focused single-source
+    # flow used by direct episode links and owner diagnostics.
+    available = all_available
     # Preserve the caller's order for explicit selections and remove duplicates.
     wanted = list(dict.fromkeys(keys or available))
     wanted = [key for key in wanted if key in available]

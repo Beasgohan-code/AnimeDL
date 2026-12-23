@@ -61,6 +61,28 @@ def test_catalog_streams_source_progress_and_new_results(monkeypatch):
     assert ("progress", 2, 2) in events
 
 
+def test_default_search_includes_every_installed_source(monkeypatch):
+    from animedl.scraper import catalog
+
+    monkeypatch.setattr(catalog, "_provider_source_keys", lambda: ["provider"])
+    monkeypatch.setattr(catalog, "_legacy_source_keys", lambda: ["legacy"])
+    monkeypatch.setattr(catalog.anime_sites, "SITES", {
+        "legacy": SimpleNamespace(adult=False),
+        "other": SimpleNamespace(adult=False),
+    })
+    monkeypatch.setattr(catalog, "SEARCH_LANES", 3)
+    monkeypatch.setattr(catalog, "SEARCH_TIMEOUT", 0.05)
+    calls = []
+
+    async def fake_search(key, query, allow_adult=None):
+        calls.append(key)
+        return []
+
+    monkeypatch.setattr(catalog, "search_site", fake_search)
+    run(catalog.search_all("query", keys=None, deadline=0.2))
+    assert set(calls) == {"provider", "legacy", "other"}
+
+
 def test_slow_progress_callback_does_not_discard_completed_sources(monkeypatch):
     from animedl.scraper import catalog
 
