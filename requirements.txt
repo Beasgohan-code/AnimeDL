@@ -4,9 +4,10 @@
 # ============================================================================
 
 # ── Core framework ──
-# Wzgram 3.1.7+ — direct Telegram client with warpcrypto and rich Bot API helpers.
+# Wzgram 3.1.8 is the validated rich-message API used by this deployment.
+# Pin it so Render does not silently upgrade to an incompatible client release.
 # Application code imports `wzgram`, not a compatibility package.
-wzgram>=3.1.7
+wzgram==3.1.8
 warpcrypto>=2.1.0
 # Richgram is vendored in ./richgram (see LICENSES/richgram-LICENSE).
 # Wzgram uses warpcrypto for its MTProto core.
