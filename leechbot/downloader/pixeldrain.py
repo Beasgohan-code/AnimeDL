@@ -160,7 +160,7 @@ async def _download_list(list_id: str, num: int):
             # Update status BEFORE downloading each file
             if total_files > 1:
                 Messages.status_head = (
-                    f"<b>📥 Pixeldrain List</b> <code>{i}/{total_files}</code>\n\n"
+                    f"<b>📥 Downloading List</b> <code>{i}/{total_files}</code>\n\n"
                     f"<b>🏷️ Name:</b> <code>{file_name}</code>\n"
                 )
 

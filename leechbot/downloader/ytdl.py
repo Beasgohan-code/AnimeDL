@@ -11,6 +11,7 @@ Supports format selection (best, 720p, 480p, audio-only).
 """
 
 import logging
+import html
 import yt_dlp
 from asyncio import sleep
 from threading import Thread
@@ -58,9 +59,23 @@ FORMAT_PRESETS = {
 
 
 def get_format_string(preset: str = None) -> str:
-    """Resolve a format preset name to a yt-dlp format string."""
+    """Resolve a format preset name to a yt-dlp format string.
+
+    When no preset is passed, the user's choice must win. The settings menu
+    writes `BOT.Setting.ytdl_format`, while this function used to read
+    `BOT.Options.ytdl_format` — a field nothing ever assigned. Every download
+    therefore used the default `bestvideo+bestaudio/best` no matter which
+    quality the user tapped. Options is still honoured first when it has been
+    set explicitly (it is the per-task override), then Setting.
+    """
     if preset is None:
-        preset = BOT.Options.ytdl_format
+        preset = (
+            getattr(BOT.Options, "ytdl_format", "")
+            or getattr(BOT.Setting, "ytdl_format", "")
+            or "bestvideo+bestaudio/best"
+        )
+    if not preset:
+        preset = "bestvideo+bestaudio/best"
 
     # If it's a known preset name, use it; otherwise treat as raw format string
     return FORMAT_PRESETS.get(preset.lower(), preset)
@@ -350,6 +365,7 @@ async def list_formats(link: str) -> str:
     Returns:
         str: formatted list of available formats
     """
+    import uikit
     try:
         opts = {
             "quiet": True,
@@ -364,7 +380,8 @@ async def list_formats(link: str) -> str:
             if not formats:
                 return "<b>⚠️ No formats found</b>"
 
-            text = f"<b>🎬 Available Formats for:</b>\n<code>{info.get('title', 'Unknown')}</code>\n\n"
+            title = html.escape(str(info.get('title', 'Unknown')), quote=False)
+            text = f"<b>🎬 Available Formats for:</b>\n<code>{title}</code>\n\n"
 
             seen = set()
             for f in formats:
@@ -382,13 +399,14 @@ async def list_formats(link: str) -> str:
                 size_str = sizeUnit(filesize) if filesize else "N/A"
                 height_str = f"{height}p" if height else "audio"
 
-                text += f"• `{fmt_id}` — {height_str} ({ext}) — {size_str}\n"
+                text += f"• `{html.escape(str(fmt_id), quote=False)}` — {height_str} ({html.escape(str(ext), quote=False)}) — {size_str}\n"
 
                 if len(text) > 3500:
                     text += "\n... (truncated)"
                     break
 
-            return text
+            return uikit.neutralize_engines(text)
 
     except Exception as e:
-        return f"<b>❌ Error:</b> <code>{e}</code>"
+        message = uikit.neutralize_engines(str(e))
+        return f"<b>❌ Error:</b> <code>{html.escape(message, quote=False)}</code>"

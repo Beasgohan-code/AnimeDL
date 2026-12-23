@@ -49,7 +49,7 @@ async def _fetch_download_urls(link: str) -> dict:
     try:
         resolutions = data["response"][0]["resolutions"]
     except (KeyError, IndexError, TypeError) as e:
-        raise RuntimeError(f"Unexpected Terabox API format: {e}")
+        raise RuntimeError(f"Unexpected Terabox API format: {e}") from e
 
     return resolutions
 
@@ -113,7 +113,7 @@ async def terabox_download(link: str, index: int):
         direct_url = await _resolve_direct_url(resolutions)
 
         # Step 3: Hand off to aria2c for actual download
-        logger.info(f"Terabox: downloading via aria2c")
+        logger.info("Terabox: downloading via aria2c")
         await aria2_Download(direct_url, index)
 
     except aiohttp.ClientError as e:

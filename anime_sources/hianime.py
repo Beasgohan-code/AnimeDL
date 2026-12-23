@@ -137,6 +137,48 @@ class HianimeSource(BaseProvider):
         return eps
 
     # ---------------------------------------------------------------- resolve
+    @staticmethod
+    def _listing_episode(listing: str, ep_num: str, legacy: bool = False):
+        """Return ``(data_id, episode_number)`` for either URL convention.
+
+        Hianime's own links use ``?ep=<episode number>``; the legacy
+        AniwatchTV lister puts the AJAX ``data-id`` in that parameter instead.
+        Try the host-appropriate form first, then use the other form as a
+        fallback without confusing the two namespaces.
+        """
+        chunks = listing.split("ep-item")[1:]
+
+        def data_id(chunk):
+            match = re.search(r'data-id="([0-9]+)"', chunk)
+            return match.group(1) if match else None
+
+        def number(chunk):
+            match = re.search(r'data-number="([^"]*)"', chunk)
+            return match.group(1) if match else None
+
+        resolved_number = ep_num
+        found = None
+        if legacy:
+            for chunk in chunks:
+                if data_id(chunk) == ep_num:
+                    found = data_id(chunk)
+                    resolved_number = number(chunk) or ep_num
+                    break
+        if not found:
+            for chunk in chunks:
+                if number(chunk) == ep_num:
+                    found = data_id(chunk)
+                    if found:
+                        resolved_number = ep_num
+                        break
+        if not found:
+            for chunk in chunks:
+                if data_id(chunk) == ep_num:
+                    found = data_id(chunk)
+                    resolved_number = number(chunk) or ep_num
+                    break
+        return found, resolved_number
+
     def resolve(self, url: str, mode: str = "sub") -> ResolvedEpisode:
         m_num = re.search(r"[?&]ep=([^&]+)", url)
         m_slug = re.search(r"/watch/([^/?]+)", url)
@@ -146,15 +188,12 @@ class HianimeSource(BaseProvider):
         slug, ep_num = m_slug.group(1), m_num.group(1)
         numeric_id = slug.rsplit("-", 1)[-1]
 
-        # episode list → data-id for this episode number
+        # episode list → data-id for this episode number (or the legacy
+        # AniwatchTV data-id URL convention).
         listing = self._fetch(f"/api/theme/episode/list/{numeric_id}").replace("\\", "")
-        ep_data_id = None
-        for chunk in listing.split("ep-item")[1:]:
-            if re.search(rf'data-number="{re.escape(ep_num)}"', chunk):
-                m = re.search(r'data-id="([0-9]+)"', chunk)
-                if m:
-                    ep_data_id = m.group(1)
-                    break
+        ep_data_id, resolved_ep_num = self._listing_episode(
+            listing, ep_num, legacy="aniwatchtv" in url
+        )
         if not ep_data_id:
             raise SourceError("Hianime: episode not found in listing")
 
@@ -233,7 +272,7 @@ class HianimeSource(BaseProvider):
             if not data_fb or not data_fb.get("file"):
                 raise SourceError(
                     f"Hianime: ZokoAnime failed ({zoko_err}) and MegaPlay fallback had no stream"
-                )
+                ) from zoko_err
             streams.append({"quality": "auto", "url": data_fb["file"]})
             for tr in (data_fb.get("tracks") or []):
                 if isinstance(tr, dict) and str(tr.get("kind")) == "captions" and tr.get("file"):
@@ -247,7 +286,7 @@ class HianimeSource(BaseProvider):
 
         return ResolvedEpisode(
             title=slug.rsplit("-", 1)[0].replace("-", " ").title(),
-            ep_num=ep_num,
+            ep_num=resolved_ep_num,
             streams=sorted(streams, key=_sort_key, reverse=True),
             subtitles=subtitles,
         )

@@ -80,12 +80,12 @@ async def streamtape_download(link: str, num: int):
     logger.info(f"StreamTape: extracting from {link[:60]}")
 
     url, filename = await _extract_download_url(link)
-    logger.info(f"StreamTape: direct URL extracted, downloading via aria2c")
+    logger.info("StreamTape: direct URL extracted, downloading via aria2c")
 
     dest = ospath.join(Paths.down_path, filename)
 
     from leechbot.utility.variables import Messages
-    Messages.status_head = f"<b>📥 StreamTape</b> <code>{num}</code>\n\n<code>{filename}</code>\n"
+    Messages.status_head = f"<b>📥 Downloading</b> <code>{num}</code>\n\n<code>{filename}</code>\n"
 
     # Use aria2c for reliable download (resumable, multi-connection)
     cmd = [
@@ -110,7 +110,7 @@ async def streamtape_download(link: str, num: int):
 
     if proc.returncode != 0:
         stderr = await proc.stderr.read()
-        raise Exception(f"aria2c failed with code {proc.returncode}: {stderr.decode()[:200]}")
+        raise Exception(f"Download failed with code {proc.returncode}: {stderr.decode()[:200]}")
 
     logger.info(f"StreamTape: downloaded {filename}")
 

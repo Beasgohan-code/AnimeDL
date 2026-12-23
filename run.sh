@@ -7,6 +7,14 @@
 set -e
 cd "$(dirname "$0")"
 
+# ── Framework integrity (Wzgram) ──────────────────────────────────────────
+# Verify the direct Wzgram import before starting the watchdog-managed bot.
+if ! python3 -c "import wzgram.utils as u; raise SystemExit(0 if hasattr(u,'unbound_handler_args') else 1)" 2>/dev/null; then
+    echo "[AnimeDL] Wzgram is missing or incomplete; installing it…"
+    python3 -m pip install --no-cache-dir --force-reinstall 'wzgram>=3.1.7' || \
+        echo "[AnimeDL] Wzgram install failed — continuing with whatever is present."
+fi
+
 # Ensure the N_m3u8DL-RE binary is present and executable
 if [ ! -f binary/N_m3u8DL-RE ]; then
     echo "[AnimeDL] N_m3u8DL-RE missing — fetching…"

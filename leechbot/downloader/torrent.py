@@ -190,7 +190,7 @@ async def torrent_download(link: str, num: int):
     if link.startswith("magnet:"):
         params["flags"] = lt.torrent_flags.upload_mode
         handle = lt.add_magnet_uri(ses, link, params)
-        logger.info(f"Added magnet link, fetching metadata...")
+        logger.info("Added magnet link, fetching metadata...")
     elif link.endswith(".torrent") and os.path.exists(link):
         info = lt.torrent_info(link)
         params["ti"] = info
@@ -299,7 +299,7 @@ async def torrent_download(link: str, num: int):
             eta,
             sizeUnit(downloaded),
             sizeUnit(total_size),
-            f"Torrent 🧲 | {num_peers}P/{num_seeds}S",
+            f"{state_str} 🧲 | {num_peers}P/{num_seeds}S | ↑{sizeUnit(up_speed)}/s",
         )
 
         # Log progress periodically

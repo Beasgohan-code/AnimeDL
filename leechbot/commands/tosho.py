@@ -19,8 +19,8 @@ from html import unescape
 
 import requests
 from bs4 import BeautifulSoup
-from pyrogram import filters
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from wzgram import filters
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from leechbot import app, OWNER
 from leechbot.utility.variables import BOT
@@ -249,8 +249,8 @@ async def on_tosho_pick(client, callback_query):
             import libtorrent  # noqa: F401
         except ImportError:
             return await callback_query.answer(
-                "Torrent engine not installed on this deployment — "
-                "pick a 🔗 DDL entry instead (no torrent needed).",
+                "Torrent downloads are unavailable on this deployment — "
+                "pick a 🔗 direct download entry instead.",
                 show_alert=True,
             )
     BOT.SOURCE = [source]

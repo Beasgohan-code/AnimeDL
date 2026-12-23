@@ -12,8 +12,8 @@ import os
 import signal
 import sys
 from datetime import datetime
-from pyrogram import filters, types
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from wzgram import filters, types
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from leechbot import app, OWNER, LOG_FILE
 from leechbot.utility.variables import BOT, BotStats, BotTimes, Transfer, Messages, Queue, Paths
 from leechbot.utility.task_manager import task_starter
@@ -53,7 +53,6 @@ async def ping_command(client, message):
     bar = f"{'█' * filled}{'░' * empty}"
 
     server_status = "Online" if latency_ms < 5000 else "Slow"
-
     ping_text = f"""<code>
 ┌───────────────────────────────┐
         🏓  PONG
@@ -91,9 +90,9 @@ async def status_command(client, message):
 
         mode = f"{BOT.Mode.type.capitalize()} {BOT.Mode.mode.capitalize()}"
         if BOT.Mode.ytdl:
-            mode += " (yt-dlp)"
+            mode += " (video)"
         elif BOT.Mode.gallery:
-            mode += " (gallery-dl)"
+            mode += " (gallery)"
 
         active_section = f"""<b>🎯 Active Task</b>
 

@@ -8,7 +8,7 @@ Message handlers for replies, URLs, photos, and text input.
 """
 
 import logging
-from pyrogram import filters, types
+from wzgram import filters, types
 
 from leechbot import app, OWNER
 from leechbot.utility.variables import BOT, Paths, MSG, BotTimes, BotStats
@@ -18,6 +18,24 @@ from leechbot.utility.helper import (
 from shared import anime_admin_pending
 
 logger = logging.getLogger(__name__)
+
+
+# =============================================================================
+# Queue helpers
+# =============================================================================
+# A queued link must keep the mode that was active when the user sent it
+# (/leech, /mirror, ...). Reading BOT.Mode later would pick up whatever the
+# *next* user selected, so the mode is snapshotted into the queue item.
+DEFAULT_MODES = {"leech", "mirror", "dir-leech", "ytdl", "mega", "gdrive", "torrent"}
+
+
+def _queued_mode() -> str:
+    mode = getattr(BOT.Mode, "mode", "") or ""
+    return mode if mode in DEFAULT_MODES else "leech"
+
+
+def _queued_type() -> str:
+    return getattr(BOT.Mode, "type", "") or "normal"
 
 
 # =============================================================================
@@ -32,6 +50,8 @@ def _leech_reply_pending(_, __, m) -> bool:
 @app.on_message(filters.reply & filters.create(_leech_reply_pending))
 async def handle_reply(client, message):
     """Handle reply messages for setting prefix/suffix."""
+    from leechbot.utility.preferences import snapshot as preference_snapshot, persist_global_changes
+    before_preferences = preference_snapshot()
     text = message.text or message.caption
     if not text:
         return  # Ignore non-text replies (photos, stickers, etc.)
@@ -46,13 +66,14 @@ async def handle_reply(client, message):
         BOT.State.suffix = False
         await send_settings(client, message, message.reply_to_message_id, False)
         await message.delete()
+    await persist_global_changes(before_preferences)
 
 
 # =============================================================================
 # Link Handler
 # =============================================================================
 # URLs served by the anime core (search / episode listing) — not leechable links
-ANIME_URL_PATTERNS = ("hianime", "aniwatchtv", "animetsu.", "cantarella")
+ANIME_URL_PATTERNS = ("hianime", "aniwatchtv", "animetsu.", "animedl")
 
 def _leech_link_ok(_, __, m) -> bool:
     """Claim a URL message only if it belongs to the leech module:
@@ -68,7 +89,10 @@ def _leech_link_ok(_, __, m) -> bool:
     st = BOT.State
     if getattr(st, "prefix", False) or getattr(st, "suffix", False):
         return False
-    if getattr(st, "setting_autodelete_delay", False) or getattr(st, "set_ss_watermark", False):
+    if any(getattr(st, flag, False) for flag in (
+        "setting_autodelete_delay", "set_ss_watermark", "metadata_title",
+        "metadata_author", "metadata_caption",
+    )):
         return False
     return True
 
@@ -79,7 +103,7 @@ async def handle_url(client, message):
     Handle URL messages for download processing.
     Parses options like custom name, zip password, and unzip password.
     """
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     # Disk-pressure guard — the watchdog refuses tasks when space is critical
     try:
@@ -109,6 +133,7 @@ async def handle_url(client, message):
             pass
 
     if not BOT.State.task_going and BOT.State.started:
+        BOT.State.request_user_id = getattr(getattr(message, "from_user", None), "id", None) or OWNER
         temp_source = message.text.splitlines()
 
         # Parse options from message
@@ -160,7 +185,10 @@ async def handle_url(client, message):
             try:
                 await BOT.TASK
             finally:
-                BOT.State.task_going = False
+                # A queued task may already have taken over; see the same
+                # guard in callbacks/upload.py.
+                if not BOT.State.started:
+                    BOT.State.task_going = False
             return
 
         keyboard = InlineKeyboardMarkup([
@@ -183,8 +211,26 @@ async def handle_url(client, message):
         await message.reply_text(text=options_text, reply_markup=keyboard)
 
     elif BOT.State.started:
+        # A URL arrived while the bot is waiting for another user's links.
+        # Queue it so it actually runs when the current task finishes — the
+        # queue previously had no writer at all, so /queue could only ever be
+        # empty and the links were silently dropped.
         await message.delete()
-        msg = await message.reply_text("<b>⏳ I'm Already Working! Please Wait...</b>")
+        links = extract_links(message.text or "")
+        if links:
+            from leechbot.utility.variables import Queue
+            Queue.add(
+                links, mode=_queued_mode(), upload_type=_queued_type(),
+                user_id=getattr(getattr(message, "from_user", None), "id", None) or OWNER,
+            )
+            queued = Queue.pending
+            msg = await message.reply_text(
+                f"<b>📋 Queued</b> — {len(links)} link(s) added.\n"
+                f"<blockquote>Position {queued} in the queue. "
+                f"They start automatically when the current task finishes.</blockquote>"
+            )
+        else:
+            msg = await message.reply_text("<b>⏳ I'm Already Working! Please Wait...</b>")
         await message_deleter(message, msg)
 
 
@@ -233,24 +279,89 @@ async def handle_document(client, message):
 # =============================================================================
 # Text Input Handler (Auto-Delete Delay)
 # =============================================================================
-def _leech_text_pending(_, __, m) -> bool:
-    """Only claim free text while a leech settings flow expects input.
-    In the merged bot, plain text otherwise belongs to the anime search."""
-    return bool(
-        getattr(BOT.State, "setting_autodelete_delay", False)
-        or getattr(BOT.State, "set_ss_watermark", False)
-    )
+# Every input prompt this module can arm. A pending prompt must never outlive
+# the moment the user walks away from it.
+PROMPT_FLAGS = (
+    "setting_autodelete_delay", "set_ss_watermark", "prefix", "suffix",
+    "metadata_title", "metadata_author", "metadata_caption",
+)
 
-
-@app.on_message(filters.text & filters.private & ~filters.command([
+# Any of these means "I am not answering that question any more".
+_COMMANDS = [
     "start", "tupload", "gdupload", "drupload", "ytupload", "glupload",
     "settings", "help", "setname", "zipaswd", "unzipaswd",
     "stats", "cancel", "cancel_all", "queue", "format", "formats", "preview",
     "speed", "broadcast", "admin", "cookies", "setcookies",
     "clearcookies", "update",
-]) & filters.create(_leech_text_pending))
+]
+
+
+def clear_prompts() -> list:
+    """Disarm every waiting input prompt; return the names that were armed.
+
+    The prompt flags were one-way: the text handler set them and only a
+    *successful* answer cleared them. A user who changed their mind and sent
+    /help (or any other command) left the prompt armed forever, and the next
+    plain message — an anime search, a link title — was then swallowed as an
+    answer: "Invalid number. Please try again." for the auto-delete delay.
+    """
+    cleared = []
+    for flag in PROMPT_FLAGS:
+        if getattr(BOT.State, flag, False):
+            setattr(BOT.State, flag, False)
+            cleared.append(flag)
+    return cleared
+
+
+def _leech_text_pending(_, __, m) -> bool:
+    """Only claim free text while a leech settings flow expects input.
+    Prefix/suffix use the reply handler above and must not be claimed here."""
+    text_flags = (
+        "setting_autodelete_delay", "set_ss_watermark", "metadata_title",
+        "metadata_author", "metadata_caption",
+    )
+    return any(getattr(BOT.State, flag, False) for flag in text_flags)
+
+
+@app.on_message(filters.command(_COMMANDS) & filters.private & filters.create(
+    lambda _, __, m: bool(clear_prompts())))
+async def _abort_pending_prompt(client, message):
+    """A command always cancels a pending prompt.
+
+    Registered only while a prompt is actually armed, so it never interferes
+    with the command handlers, and it does not reply — the command the user
+    sent answers them. The disarm happens inside the filter, so it applies even
+    though this coroutine carries no work of its own.
+    """
+
+
+@app.on_message(filters.text & filters.private & ~filters.command(_COMMANDS) & filters.create(_leech_text_pending))
 async def handle_text_input(client, message):
     """Handle text inputs for settings flow."""
+    from leechbot.utility.preferences import snapshot as preference_snapshot, persist_global_changes
+    before_preferences = preference_snapshot()
+
+    # Metadata fields use the same bounded, private text-input flow as the
+    # existing settings prompts.  Keeping this here avoids a second handler
+    # competing with anime search for ordinary messages.
+    from media_utils import clean_display_metadata
+    for field in ("title", "author", "caption"):
+        flag = f"metadata_{field}"
+        if not getattr(BOT.State, flag, False):
+            continue
+        raw = (message.text or "").strip()
+        value = "" if raw.lower() in ("cancel", "/cancel") else clean_display_metadata(raw, 500)
+        setattr(BOT.Setting, flag, value)
+        setattr(BOT.Options, flag, value)
+        BOT.Setting.media_options_enabled = True
+        setattr(BOT.State, flag, False)
+        await message.reply_text(
+            f"<b>✅ Metadata {field} saved.</b>\n"
+            + ("<i>Empty values use the automatic filename or no value.</i>" if not value else "")
+        )
+        await message.delete()
+        await persist_global_changes(before_preferences)
+        return
 
     # Auto-delete delay
     if getattr(BOT.State, "setting_autodelete_delay", False):
@@ -280,3 +391,4 @@ async def handle_text_input(client, message):
             BOT.State.set_ss_watermark = False
             await message.reply_text(f"<b>✅ Watermark set to:</b> <code>{text}</code>")
         await message.delete()
+    await persist_global_changes(before_preferences)

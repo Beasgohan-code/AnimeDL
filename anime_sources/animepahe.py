@@ -182,9 +182,9 @@ class AnimePaheSource(BaseProvider):
             raise SourceError("AnimePahe: no download options on the play page")
 
         # highest quality first; build streams from up to 3 working links
-        def _q(l):
+        def _q(opt):
             try:
-                return int(l["quality"])
+                return int(opt["quality"])
             except (ValueError, TypeError):
                 return 0
         links.sort(key=_q, reverse=True)

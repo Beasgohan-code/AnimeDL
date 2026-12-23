@@ -1,235 +1,173 @@
-# AnimeDL ULTRA 📺⬇️⚡
+# AnimeDL 📺⚡
 
-**The ultra all-in-one Telegram bot: advanced anime downloader + universal file leecher, in a single process.**
+Anime-only Telegram source catalog and downloader, with the existing leech and
+operations dashboard retained. **No manhua, manga, or manhwa sources are included.**
 
-AnimeDL merges a full anime search & download engine (search, multi-quality episodes, batch downloads, airing scheduler) with a powerful leech engine that can pull files from dozens of sources — direct links, MediaFire, PixelDrain, Gofile, Terabox, Mega, Streamtape, catbox, galleries, torrents/magnets, YouTube & 1000+ yt-dlp sites — and upload them straight to Telegram or mirror them to Google Drive.
+## Anime catalog
 
----
+- **127 individual scraper modules** in `animedl/scraper/sites/site_*.py`.
+- Four additional non-duplicate upstream video adapters.
+- AllAnime and AnimePahe built-ins, for **133 catalog sources** total.
+- Search, series/episode lookup, stream extraction, and downloads share
+  `animedl/scraper/catalog.py`.
+- The upstream reference contains **36 adult anime/hentai entries**; four added
+  video adapters bring the current adult total to **39**. They are marked 18+.
+  The admin `/adult on` / `/adult off` switch is the global master control;
+  regular users also need Premium and an explicit `/usettings` opt-in.
+- Each source has an independent module and a registry entry. Source health and
+  failures are isolated so one unavailable site does not break the others.
 
-## ✨ Features
+The source registry is loaded by `animedl/scraper/site_registry.py`; the
+upstream video adapters are in `animedl/scraper/upstream/`.
 
-### 🎬 Anime downloader — 8 sources
-| Source | Type | Notes |
-|---|---|---|
-| ⚡ **Hianime** (hianime.at) | built-in | sub + dub, subs extracted; Cloudflare bypass via curl-impersonate TLS (ani-cli v5 port) |
-| 🌌 **AllAnime** (api.allanime.day) | built-in | sub + dub, wixmp/fast4speed links, AES-CTR payload decoding (ani-cli v4 port) |
-| 🍉 **GogoAnime** | built-in | AES-extractor for encrypt-ajax streams (animdl port); domain via `GOGO_BASE` |
-| 🐾 **AnimePahe** (animepahe.si) | built-in | Kwik embed + JS packer unpacker (otaku-watcher port) |
-| 🌐 **Animetsu** | built-in | original core |
-| 📺 **AniWatch** (aniwatchtv.to) | built-in | original core |
-| 🛰️ **Consumet / Aniwatch-API** | optional | self-hosted REST APIs — one-line env config, containers in compose profile |
+## Download and UI stack
 
-### 📖 Manga chapter engine — 35 sources (vendored full bot)
-Powered by a complete vendored chapter-update engine (`mangarepo/`, MIT — see NOTICE):
-`/search <name>` sweeps all 35 sources in parallel (Asura · Comick · Batoto · WeebCentral · MangaPark + more),
-users pick a source → series → chapters, and new chapters auto-post as **PDF/CBZ** with per-user
-watermarks, promo banners, thumbnails and custom captions. Track via `/list` `/check` `/stop` `/info`,
-configure via `/msettings` (quality · interval · watermark · promos · channel link). Owner tools:
-`/dbstats` `/banned` `/deluser` `/usersettings`. Channel auto-post listener included.
+- **Wzgram** is the direct Telegram client (`wzgram` imports).
+- **Richgram** is vendored in `richgram/` and provides rich headings, tables,
+  styled buttons, premium emoji, and classic-HTML fallback.
+- **Aria2c** handles segmented direct downloads with eight connections.
+- **yt-dlp** handles HLS/DASH and embed pages; **FFmpeg** handles HLS remuxing
+  and MP4/MKV output. `/engines` reports what is installed.
+- Existing single-episode, quality, range, batch, favorites, and upload
+  workflows remain connected to the catalog downloader.
 
-Switch sources in `/manage` → **Switch source**. Search results are tagged with
-their source; episode downloads flow through the same N_m3u8DL-RE + upload
-pipeline with per-provider referers.
+## Setup
 
-- **Search & download** — send an anime name or an episode URL, pick quality, get the file
-- **▶️ Stream-link mode** — resolve any episode to a direct m3u8 and watch in VLC/MX Player instantly, no download
-- **📺 `/anime` info cards** — AniList-powered poster + score + genres, with one-tap "search & download"
-- **⏰ `/nextep` countdown** — when does the next episode air? (sub + dub, animeschedule.net — ani-cli port)
-- **🕘 `/history` continue-watching** — one-tap "download next episode" from your watch history
-- **Multi-quality** — 360p / 720p / 1080p via `N_m3u8DL-RE` + ffmpeg
-- **Batch & season downloads** — grab a whole range of episodes in one tap
-- **Airing tracker** — auto-downloads new ongoing episodes on an IST schedule
-- **MongoDB-backed** — users, admins, bans, force-sub, favorites, channel mapping
-
-### 📥 Leech engine
-- **Upload to Telegram** — video / audio / document / photo, auto-split at 2 GB
-- **Mirror to Google Drive** — optional, token-based
-- **Auto-rename templates** — `{season} {episode} {quality} {audio} {title}` placeholders
-- **Thumbnails, zip/unzip with passwords, prefix/suffix, captions styles**
-- **Auto-screenshots** after upload, watermark support
-- **RSS auto-download** — add a feed, get new items automatically
-- **yt-dlp cookies** support (upload `cookies.txt` to the bot)
-- **Torrents & magnets** via libtorrent/aria2 with tracker auto-refresh
-- **Queue, per-task progress bars, cancel, speed caps**
-
-### 🛡️ Reliability: keep-alive + watchdog
-- **Keep-alive** — self-pings `/health` so PaaS dynos (Heroku/Render/Koyeb) never sleep; optional external rendezvous URL (`KEEP_ALIVE_URL`); ping stats surfaced in `/health`
-- **Watchdog** (every minute, each alert throttled 15 min):
-  - 🐌 **Stall detection** — cancels leech tasks with no progress for `WATCHDOG_STALL_MIN` minutes
-  - 🧠 **Memory guard** — gc + scratch cleanup on soft pressure; auto-restart on hard pressure
-  - 💽 **Disk guard** — cleans old download scratch, refuses new tasks under critical pressure
-  - 📡 **Connection guard** — alerts on Telegram disconnects, restarts if stuck offline
-  - ⏰ **Scheduled restart** — `/setrestart 03:30` for a daily hygiene restart (owner)
-  - 💓 **Heartbeat file** — JSON liveness marker (`heartbeat.json`) for external supervisors
-- **Process watchdog** — `run.sh` restarts on crashes with growing backoff, gives up after `MAX_RESTARTS`, resets after 10 stable minutes
-- ❇️ **`/health` command** — rich reliability dashboard: memory/disk bars, watchdog counters, keep-alive stats, leech state
-
-### 🧩 One bot, one process
-Both cores share a single Telegram session. Command menus, callbacks and
-message routing are de-conflicted so `/start`, search, leech and settings all
-live together cleanly.
-
-### 🎨 Rich modern UI (Bot API 10.3)
-Powered by [richgram](https://github.com/Badmunda05/richgram):
-- **Native rich messages** — headings, key/value tables, expandable `<details>`
-  sections and brand footers render natively in updated clients
-- **Styled buttons** — primary / success / danger / link styles on menus
-- **Live progress panels** — Unicode progress bar + speed/ETA/size table +
-  system stats, updated in place during every task
-- **Automatic fallback** — any client or path that can't render rich gets a
-  clean classic-HTML version of the same panel
-
----
-
-## 📋 Commands (highlights)
-
-| Command | What it does |
-| :--- | :--- |
-| `/start` · `/help` | Welcome + full help menu |
-| *(send anime name)* | Search anime |
-| *(send anime/episode URL)* | Open episode / series download |
-| `/ongoing` · `/schedule` | Today's airing schedule |
-| `/anime <name>` | AniList info card → search & download |
-| `/nextep <name>` | Next episode countdown (sub/dub) |
-| `/history` | Continue watching — one-tap next episode |
-| `/nyaasearch <q>` | Search Nyaa torrents → one-tap leech (season packs) |
-| `/tosho <q>` | AnimeTosho DDL search → one-tap leech (no torrents needed) |
-| `/manage` | Anime bot settings (admin) |
-| `/autodel` | Auto-delete timer for posted files (admin) |
-| `t.me-link` · MediaFire · PixelDrain · Gofile · Terabox · Mega · … | Send any supported link → leech menu |
-| `/tupload <link>` | Leech a link to Telegram |
-| `/ytupload <url>` | Download via yt-dlp |
-| `/glupload <url>` | Download an image gallery |
-| `/settings` | Leech settings panel |
-| `/queue` · `/status` · `/cancel` · `/cancel_all` | Queue control |
-| `/sysstats` | CPU / RAM / disk / network |
-| `/autorename` · `/setname` · `/format` · `/speed` | Naming & quality options |
-| `/rss_add` … | RSS auto-download |
-| `/stats` · `/users` · `/admins` · `/broadcast` | Anime-bot admin tools |
-| `/ping` · `/restart` · `/logs` · `/update` | Maintenance |
-
-<details>
-<summary><b>All BotFather commands (copy-paste)</b></summary>
-
-```text
-start - Start the bot
-help - Help and features
-favorites - View favourite anime (Admin)
-ongoing - Today's anime schedule
-autodel - Set auto-delete timer (Admin)
-manage - Anime bot settings (Admin)
-stats - Anime bot statistics (Admin)
-maplist - View anime mappings (Admin)
-setmap - Set anime mapping (Admin)
-unmap - Remove anime mapping (Admin)
-admins - View bot administrators (Admin)
-users - View total users (Admin)
-tupload - Leech a link to Telegram
-gdupload - Mirror to Google Drive
-drupload - Upload a local directory
-ytupload - Download with yt-dlp
-glupload - Download image galleries
-formats - List formats for a URL
-preview - Preview a gallery (dry run)
-settings - Leech settings menu
-setname - Set custom filename
-autorename - Auto-rename template
-alias - Create command alias
-aliases - List command aliases
-unalias - Remove command alias
-format - Set yt-dlp quality
-speed - Set bandwidth limit
-queue - View download queue
-cancel - Cancel current leech task
-cancel_all - Cancel & clear queue
-sysstats - System statistics
-status - Active leech task + queue
-screenshot - Screenshot tool
-rss_add - Add RSS auto-download feed
-rss_list - List RSS feeds
-rss_remove - Remove RSS feed
-rss_check - Check RSS feeds now
-ping - Check bot latency
-restart - Restart the bot (Admin)
-broadcast - Broadcast a message (Admin)
-```
-</details>
-
----
-
-## ⚙️ Configuration
-
-Copy `.env.example` → `.env` and fill in:
-
-| Variable | Required | Description |
-| :--- | :---: | :--- |
-| `API_ID` / `API_HASH` | ✅ | From [my.telegram.org](https://my.telegram.org) |
-| `BOT_TOKEN` | ✅ | From [@BotFather](https://t.me/BotFather) |
-| `OWNER_ID` | ✅ | Your numeric Telegram user ID |
-| `MONGO_URL` | ✅ | MongoDB connection string |
-| `DUMP_ID` | ➖ | Chat for leech uploads (falls back to request chat) |
-| `SUPPORT_CONTACT` | ➖ | Support link shown in the UI |
-| `TARGET_CHAT_ID` / `MAIN_CHANNEL` / `LOG_CHANNEL` | ➖ | Anime posting channels |
-| `FORMAT` / `CAPTION` | ➖ | Filename & caption templates |
-| `ALLOWED_USERS` | ➖ | Extra leech users (default: owner only) |
-| `GOGO_BASE` | ➖ | GogoAnime domain override (rotates often) |
-| `KEEP_ALIVE_*` | ➖ | Self-ping keep-alive (interval, external URL, on/off) |
-| `WATCHDOG_*` | ➖ | Stall/memory/disk/connection watchdog thresholds |
-| `MAX_RESTARTS` | ➖ | Process-level crash restart limit (run.sh watchdog) |
-| `ANIMEDL_CONSUMET_URL` | ➖ | Self-hosted Consumet API → adds the source |
-| `ANIMEDL_ANIWATCH_URL` | ➖ | Self-hosted Aniwatch API → adds the source |
-| `DEFAULT_UPLOAD_MODE` | ➖ | `media` or `document` |
-
-All variables are documented inline in `.env.example`.
-
----
-
-## 🚀 Deployment
-
-### Docker (recommended)
 ```bash
-cp .env.example .env    # edit values
-docker compose up -d
+python3 -m pip install -r requirements.txt
+# Install system tools for the selected engines:
+#   apt install ffmpeg aria2
+cp .env.example .env
+# Set API_ID, API_HASH, BOT_TOKEN, OWNER_ID and MONGO_URL in .env
+python3 main.py
+# Or use the watchdog launcher:
+./run.sh
 ```
 
-### VPS / Linux
+Docker builds install `ffmpeg` and `aria2` from `Dockerfile`.
+
+## Docker and Render
+
+### Test the container locally
+
 ```bash
-sudo apt install -y python3-pip ffmpeg aria2 p7zip-full unrar-free unzip
-pip install -r requirements.txt
-bash run.sh
+docker build -t animedl .
+docker run --rm --env-file .env -p 8080:8080 animedl
+# In another terminal:
+curl -f http://127.0.0.1:8080/live
+curl -f http://127.0.0.1:8080/health
 ```
 
-Once running:
-- `GET /health` on port **8080** — health/uptime JSON
-- `GET /dashboard` on port **8081** — leech dashboard (token printed in logs)
+The container listens on `0.0.0.0:${PORT:-8080}`. Set `KEEP_ALIVE_PORT` to
+override that port, or `KEEP_ALIVE_HOST` to change the bind address.
 
-### Heroku
-Deploy as-is — `Procfile`, `Aptfile` and `runtime.txt` are included.
+### Deploy with the included Render blueprint
 
-### Windows
+1. Push the repository to GitHub and open **Render → New → Blueprint**.
+2. Connect the repository; Render reads the root `render.yaml` and builds the
+   included `Dockerfile`.
+3. Fill the required `API_ID`, `API_HASH`, `BOT_TOKEN`, `OWNER_ID`, and
+   `MONGO_URL` values when Render prompts. Set `WEB_TOKEN` to protect the
+   console/API; never commit these values.
+4. Deploy and check `https://<your-service>.onrender.com/live` and `/health`.
+   The logs should show the keep-alive loop and its public `/live` target.
+
+`render.yaml` uses the **free test plan**. Free instances can still spin down;
+the public self-ping is best-effort and cannot override Render's limits. Choose
+an always-on paid plan for reliable production Telegram polling. Render provides
+`RENDER_EXTERNAL_URL`; AnimeDL converts it to `/live`, waits 25 seconds before
+the first keep-alive cycle, and then pings every 300 seconds by default. The existing
+`KEEP_ALIVE_URL` full-URL override and `KEEP_ALIVE_ENABLED` switch are still
+supported. See `.env.example` for all tuning options.
+
+### Telegram session reliability
+
+The shared client keeps its existing `animedl_session` session in
+`SESSIONS_PATH` (default `/tmp/animedl/sessions`). The Docker Compose setup
+mounts a named volume at `/tmp/animedl`; on Render or another PaaS, configure a
+persistent disk/volume for that directory if you want the authorization to
+survive instance replacement. Do not delete the session file during a restart.
+The initial MTProto handshake is bounded by `TELEGRAM_START_ATTEMPTS` (default
+`5`), after which the process supervisor can retry with backoff.
+
+Wzgram may report a large `time offset` when the host clock is wrong. AnimeDL
+cannot change the container host's clock; synchronize it with NTP. Repeated
+handshake timeouts together with a growing offset usually indicate a host
+clock/network problem rather than a bad bot token.
+
+The health/self-ping pattern is adapted from
+[Beasgohan-code/Fiona](https://github.com/Beasgohan-code/Fiona) (Nyxa). Only
+that deployment pattern is used here; Fiona's music bot is not included.
+
+### Optional standalone keep-alive runner
+
+`main.py` already starts AnimeDL's in-process keep-alive loop. The top-level
+`keep_alive.py` is an optional **separate ping process** for setups that want a
+sidecar; it does not bind a port, start another web server, or start Telegram.
+It is not started automatically by AnimeDL.
+
 ```bash
-pip install -r requirements.txt
-python scripts/fetch_binary.py   # fetch N_m3u8DL-RE.exe
-python main.py
+# Check the configured target once (useful for a deployment check):
+KEEP_ALIVE_PING_URL=https://your-app.example.com/live python3 keep_alive.py --once
+
+# Run continuously:
+python3 keep_alive.py
 ```
 
----
+With no explicit ping URL, Render's `RENDER_EXTERNAL_URL` is converted to
+`/live`; without a public URL it pings local `/health` using `PORT` or
+`KEEP_ALIVE_PORT`. Set `KEEP_ALIVE_ENABLED=false` or
+`KEEP_ALIVE_SELF_PING=false` to disable the standalone runner. Do not run it
+alongside `main.py` unless duplicate pings are intentional; the normal Render
+setup only needs the existing in-process loop.
 
-## ⚠️ Disclaimer
+## Useful commands
 
-This project is for **educational purposes** only. You are responsible for
-complying with the laws and platform terms of your jurisdiction and for the
-content you download and distribute. The authors assume no liability for
-misuse.
+| Command | Purpose |
+|---|---|
+| `/search <title>` | Search the selected catalog source, or all sources |
+| `/sources` | Richgram source browser and 18+ control (admin) |
+| `/adult on` / `/adult off` | Enable or disable adult sources globally (admin) |
+| `/engines` | Check Aria2c, yt-dlp, FFmpeg, and legacy engine availability |
+| `/source_health` | Probe the legacy providers (admin) |
+| `/usettings` | Premium status and per-user 18+ preference |
+| `/favorites` | Open saved anime series |
+| `/manage` | Existing bot settings |
 
----
+Sending an anime title or a supported series/episode URL also works. Catalog
+series and episode routes use private `catalog://` URLs so they cannot be
+confused with public source links.
 
-## 📄 License & attribution
+## Validation
 
-- Anime downloader core: **GPL-3.0** — see [`LICENSE`](LICENSE)
-- Leech engine: based on LeechBot, released under the **MIT License** —
-  see [`LICENSES/LeechBot-LICENSE`](LICENSES/LeechBot-LICENSE)
-- [`N_m3u8DL-RE`](https://github.com/nilaoda/N_m3u8DL-RE) binary is bundled
-  for convenience; all rights remain with its authors.
+```bash
+python3 -m compileall -q animedl anime_sources leechbot main.py shared.py
+```
 
-See [`NOTICE.md`](NOTICE.md) for details.
+The catalog can be inspected without Telegram credentials:
+
+```bash
+python3 -c "from animedl.scraper import catalog; print(len(catalog.source_rows()))"
+```
+
+`ALLOW_ADULT` defaults to `false` when no persisted owner setting exists. Run
+the existing standalone regression scripts directly:
+
+```bash
+for test in tests/test_admin.py tests/test_v4202.py tests/test_ux_guards.py tests/test_e2e_binary.py; do
+  python3 "$test"
+done
+```
+
+A full `pytest` or `unittest` discovery run still requires removing the legacy
+tests' module-level `sys.exit()` calls; the standalone suites avoid that legacy
+collection issue.
+
+Live source availability depends on the upstream sites and the deployment IP;
+registry count is not a guarantee that every site is reachable.
+
+## Attribution and licenses
+
+The original **AniwatchTvdl/Cantarella** GPL notices are retained in `LICENSE`.
+Anime scraper and UI attribution is recorded in `NOTICE.md`; leech, Richgram,
+and other third-party notices remain in `LICENSES/` and `licenses/`.

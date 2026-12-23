@@ -304,7 +304,7 @@ class AllAnimeSource(BaseProvider):
         try:
             resp = http_session().get(
                 API, params={"variables": variables, "extensions": ext},
-                headers={"Referer": "https://allmanga.to",
+                headers={"Referer": "https://allanime.to",
                          "Origin": "https://youtu-chan.com",
                          "User-Agent": UA},
                 timeout=(6, 15))
@@ -523,7 +523,7 @@ class AllAnimeSource(BaseProvider):
         links = re.findall(r'"link":"([^"]*)".*?"resolutionStr":"([^"]*)"', body)
         if not links:
             links = re.findall(r'"hls","url":"([^"]*)".*?"hardsub_lang":"en-US"', body)
-            links = [(l, "auto") for l in links]
+            links = [(url, "auto") for url in links]
         for link, res in links:
             if link.endswith(".m3u8") or ".urlset" in link:
                 streams.append({

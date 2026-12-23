@@ -11,9 +11,10 @@ for clarity, testability, and maintainability.
 """
 
 import logging
+import html
 
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-from pyrogram import filters
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from wzgram import filters
 from leechbot import app
 from leechbot.utility.variables import BOT, MSG, BotTimes, Paths
 from leechbot.utility.handler import cancelTask
@@ -34,6 +35,9 @@ _LEECH_CB_EXACT = {
     "noop", "about", "start_back", "normal", "zip", "unzip", "undzip",
     "settings_menu", "video", "caption", "thumb", "del-thumb", "set-prefix",
     "set-suffix", "mp4", "mkv", "media", "document", "autodelete",
+    "metadata", "metadata-toggle", "metadata-title", "metadata-author",
+    "metadata-caption", "picture-auto", "picture-custom", "picture-off",
+    "open_fmt",
     "toggle_autodelete", "set_autodelete_delay", "photo_mode", "photo-group",
     "photo-single", "do_update", "close", "back", "cancel", "sys_refresh",
     "sys_stats", "sys_close", "screenshot", "toggle_autoss",
@@ -62,6 +66,7 @@ from .settings import (
     _handle_video_settings,
     _handle_caption_settings,
     _handle_thumb_settings,
+    _handle_metadata_settings,
     _handle_delete_thumb,
     _handle_autodelete_menu,
     _handle_photo_mode_menu,
@@ -84,6 +89,8 @@ async def handle_callback(client, callback_query):
     """Route callback queries to the appropriate handler."""
     data = callback_query.data
     logger.debug("Callback: %s", data)
+    from leechbot.utility.preferences import snapshot as preference_snapshot
+    before_preferences = preference_snapshot()
 
     try:
         # --- Help system ---
@@ -121,6 +128,10 @@ async def handle_callback(client, callback_query):
 
         # --- Settings navigation ---
         elif data == "settings_menu":
+            from leechbot.utility.preferences import load_global_preferences
+            await load_global_preferences()
+            # Loading is the initial read, not a new user edit.
+            before_preferences = preference_snapshot()
             await send_settings(client, callback_query.message, callback_query.message.id, False)
             await safe_answer(callback_query)
 
@@ -138,6 +149,40 @@ async def handle_callback(client, callback_query):
 
         elif data == "del-thumb":
             await _handle_delete_thumb(client, callback_query)
+
+        # --- Metadata and file-picture preferences ---
+        elif data == "metadata":
+            await _handle_metadata_settings(client, callback_query)
+
+        elif data == "metadata-toggle":
+            enabled = not bool(BOT.Setting.metadata_enabled)
+            BOT.Setting.metadata_enabled = enabled
+            BOT.Options.metadata_enabled = enabled
+            BOT.Setting.media_options_enabled = True
+            await _handle_metadata_settings(client, callback_query)
+            await safe_answer(callback_query, f"Metadata: {'On' if enabled else 'Off'}")
+
+        elif data in ("metadata-title", "metadata-author", "metadata-caption"):
+            field = data.split("-", 1)[1]
+            setattr(BOT.State, f"metadata_{field}", True)
+            labels = {"title": "Title template", "author": "Author", "caption": "Caption / comment"}
+            current = getattr(BOT.Setting, f"metadata_{field}") or "automatic / empty"
+            await callback_query.message.edit_text(
+                f"<b>🏷️ Set Metadata {labels[field]}</b>\n\n"
+                f"Send the new value as a message. Current: <code>{html.escape(str(current), quote=False)}</code>\n\n"
+                "Templates support <code>{title}</code>, <code>{filename}</code>, "
+                "<code>{name}</code>, <code>{episode}</code> and <code>{author}</code>.\n"
+                "Send <b>cancel</b> to clear this field.",
+            )
+            await safe_answer(callback_query, "Send the new value")
+
+        elif data in ("picture-auto", "picture-custom", "picture-off"):
+            mode = data.split("-", 1)[1].capitalize()
+            BOT.Setting.file_picture_mode = mode
+            BOT.Options.file_picture_mode = mode
+            BOT.Setting.media_options_enabled = True
+            await _handle_thumb_settings(client, callback_query)
+            await safe_answer(callback_query, f"File pictures: {mode}")
 
         # --- Prefix / Suffix ---
         elif data == "set-prefix":
@@ -185,8 +230,10 @@ async def handle_callback(client, callback_query):
         # --- Video format ---
         elif data in ("mp4", "mkv"):
             BOT.Options.video_out = data
+            BOT.Setting.video_out = data
+            BOT.Setting.media_options_enabled = True
             await send_settings(client, callback_query.message, callback_query.message.id, False)
-            await safe_answer(callback_query, f"Format: {data.upper()}")
+            await safe_answer(callback_query, f"Output format: {data.upper()}")
 
         # --- Quality ---
         elif data in ("q-High", "q-Low"):
@@ -213,7 +260,7 @@ async def handle_callback(client, callback_query):
             await safe_answer(callback_query, f"Auto-delete: {'ON' if BOT.Setting.auto_delete else 'OFF'}")
 
         elif data == "set_autodelete_delay":
-            from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+            from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
             await callback_query.message.edit_text(
                 "<b>⏱️ Set Auto-Delete Delay</b>\n\n"
                 "Send a number between 5 and 300.\n"
@@ -311,7 +358,7 @@ async def handle_callback(client, callback_query):
             await safe_answer(callback_query)
 
         elif data == "set_ss_watermark":
-            from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+            from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
             await callback_query.message.edit_text(
                 "<b>💬 Set Watermark Text</b>\n\n"
                 "Send your watermark text now.\n"
@@ -326,6 +373,9 @@ async def handle_callback(client, callback_query):
 
         else:
             await safe_answer(callback_query, "⚠️ Unknown action", show_alert=True)
+
+        from leechbot.utility.preferences import persist_global_changes
+        await persist_global_changes(before_preferences)
 
     except Exception as e:
         logger.error("Callback error [%s]: %s", data, e, exc_info=True)

@@ -35,7 +35,7 @@ import traceback
 from datetime import datetime, timezone
 
 import uikit
-from pyrogram import types
+from wzgram import types
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +146,7 @@ def _exc_summary(exc) -> str | None:
 
 
 def _handler_name(log_text: str) -> str | None:
-    """pyrogram logs 'Unexpected exception raised in MessageHandler:'."""
+    """wzgram logs 'Unexpected exception raised in MessageHandler:'."""
     m = re.search(r"raised in (\w+)", log_text or "")
     return m.group(1) if m else None
 

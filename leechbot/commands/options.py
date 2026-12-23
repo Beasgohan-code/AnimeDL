@@ -9,11 +9,12 @@ All /command handlers for the bot.
 
 import logging
 import os
+import html
 import signal
 import sys
 from datetime import datetime
-from pyrogram import filters, types
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from wzgram import filters, types
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from leechbot import app, OWNER, LOG_FILE
 from leechbot.utility.variables import BOT, BotStats, BotTimes, Transfer, Messages, Queue, Paths
 from leechbot.utility.task_manager import task_starter
@@ -21,7 +22,9 @@ from leechbot.utility.helper import (
     send_settings, message_deleter, format_stats, sysINFO, getTime, sizeUnit,
 )
 from leechbot.utility.handler import cancelTask
-from leechbot.aliases import set_alias, remove_alias, get_aliases
+from leechbot.aliases import (
+    set_alias, remove_alias, get_aliases, AliasPersistenceError,
+)
 import config
 
 logger = logging.getLogger(__name__)
@@ -67,8 +70,10 @@ async def formats_command(client, message):
         text = await list_formats(url)
         await status.edit_text(text, link_preview_options=types.LinkPreviewOptions(is_disabled=True))
     except Exception as e:
+        import uikit
         logger.exception("formats_command failed")
-        await status.edit_text(f"<b>❌ Failed to fetch formats:</b> <code>{e}</code>")
+        message = html.escape(uikit.neutralize_engines(str(e)), quote=False)
+        await status.edit_text(f"<b>❌ Failed to fetch formats:</b> <code>{message}</code>")
     await message_deleter(message, status)
 
 # =============================================================================
@@ -96,8 +101,10 @@ async def preview_command(client, message):
         text = await list_gallery_content(url)
         await status.edit_text(text, link_preview_options=types.LinkPreviewOptions(is_disabled=True))
     except Exception as e:
+        import uikit
         logger.exception("preview_command failed")
-        await status.edit_text(f"<b>❌ Preview failed:</b> <code>{e}</code>")
+        message = html.escape(uikit.neutralize_engines(str(e)), quote=False)
+        await status.edit_text(f"<b>❌ Preview failed:</b> <code>{message}</code>")
     await message_deleter(message, status)
 
 # =============================================================================
@@ -151,7 +158,18 @@ async def alias_command(client, message):
 
     name = message.command[1]
     target = message.command[2]
-    if set_alias(name, target):
+    try:
+        applied = set_alias(name, target)
+    except AliasPersistenceError as exc:
+        # Do not claim success for an alias that will vanish on restart.
+        msg = await message.reply_text(
+            f"<b>❌ Alias not saved</b> — {exc}.\n"
+            "<blockquote>The command will not survive a restart. Check that the "
+            "working directory is writable.</blockquote>"
+        )
+        await message_deleter(message, msg)
+        return
+    if applied:
         msg = await message.reply_text(
             f"<b>✅ Alias set:</b> <code>/{name}</code> → <code>/{target}</code>"
         )
@@ -197,7 +215,17 @@ async def unalias_command(client, message):
         return
 
     name = message.command[1]
-    if remove_alias(name):
+    try:
+        removed = remove_alias(name)
+    except AliasPersistenceError as exc:
+        msg = await message.reply_text(
+            f"<b>❌ Alias not removed</b> — {exc}.\n"
+            "<blockquote>It is still active because the change could not be "
+            "written to disk.</blockquote>"
+        )
+        await message_deleter(message, msg)
+        return
+    if removed:
         msg = await message.reply_text(
             f"<b>✅ Alias removed:</b> <code>/{name}</code>"
         )

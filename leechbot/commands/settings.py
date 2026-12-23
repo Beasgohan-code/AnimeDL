@@ -12,8 +12,8 @@ import os
 import signal
 import sys
 from datetime import datetime
-from pyrogram import filters
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from wzgram import filters
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from leechbot import app, OWNER, LOG_FILE
 from leechbot.utility.variables import BOT, BotStats, BotTimes, Transfer, Messages, Queue, Paths
 from leechbot.utility.task_manager import task_starter
@@ -32,6 +32,8 @@ logger = logging.getLogger(__name__)
 @app.on_message(filters.command("settings") & filters.private)
 async def settings_command(client, message):
     if message.chat.id == OWNER:
+        from leechbot.utility.preferences import load_global_preferences
+        await load_global_preferences()
         await message.delete()
         await send_settings(client, message, message.id, True)
 
@@ -91,7 +93,7 @@ async def speed_command(client, message):
         f"<b>⚡ Bandwidth Limiter</b>\n\n"
         f"<b>Current Limit:</b> <code>{current}</code>\n\n"
         f"Set maximum download speed to avoid saturating your connection.\n"
-        f"This applies to aria2c and YT-DLP downloads.",
+        f"This applies to all supported downloads.",
         reply_markup=keyboard,
     )
 

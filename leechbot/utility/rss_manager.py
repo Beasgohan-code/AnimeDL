@@ -17,6 +17,8 @@ the entries are still recent.
 
 import json
 import logging
+import os
+import re
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -25,10 +27,18 @@ from types import SimpleNamespace
 import aiohttp
 import feedparser
 
-from pyrogram import types
+from wzgram import types
 from leechbot import OWNER, app
 from leechbot.utility.helper import extract_links
 from leechbot.utility.variables import BOT, MSG, BotTimes
+
+
+class PersistenceError(RuntimeError):
+    """A settings change could not be written to disk.
+
+    Raised instead of silently returning success, so callers can tell the user
+    the truth rather than confirming a change that will vanish on restart.
+    """
 
 logger = logging.getLogger(__name__)
 
@@ -80,31 +90,78 @@ def load_feeds() -> list:
     return []
 
 
-def save_feeds(feeds: list):
-    """Persist RSS feed configuration to disk."""
+def save_feeds(feeds: list) -> bool:
+    """Persist RSS feed configuration to disk. Returns whether it was saved.
+
+    This used to log-and-swallow, so /rss_add answered "✅ RSS feed added" for a
+    feed that was never written — and it silently disappeared on the next
+    reload while the user believed monitoring was running.
+    """
     path = _feeds_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(feeds, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)   # atomic: never leave a half-written file
+        return True
     except Exception as e:
         logger.error("Failed to save RSS feeds: %s", e)
+        return False
+
+
+# What _command_to_mode() actually understands. Anything else used to be
+# silently coerced to plain `leech`, so `/rss_add <url> tupoad` (a typo) or the
+# `<chat_id>` argument that the help menu used to advertise produced a feed
+# that ran with the wrong mode and never told anyone.
+FEED_COMMANDS = {
+    "tupload": "download to Telegram",
+    "tgm": "download to Telegram",
+    "tg": "download to Telegram",
+    "dl": "download to Telegram",
+    "gdupload": "mirror to Google Drive",
+    "gd": "mirror to Google Drive",
+    "mirror": "mirror to Google Drive",
+    "ytupload": "download a video link",
+    "yt": "download a video link",
+    "glupload": "download an image gallery",
+    "gal": "download an image gallery",
+    "gallery": "download an image gallery",
+    "drupload": "upload a local directory",
+    "dir": "upload a local directory",
+}
 
 
 def add_feed(url: str, command: str, interval: int = _DEFAULT_INTERVAL) -> int:
-    """Add a new RSS feed. Returns the assigned feed id."""
+    """Add a new RSS feed. Returns the assigned feed id.
+
+    Raises ValueError for an unusable URL or an unknown command, so the caller
+    can say so instead of storing a feed that will misbehave later.
+    """
+    url = (url or "").strip()
+    if not re.match(r"^https?://", url, re.I):
+        raise ValueError("the feed URL must start with http:// or https://")
+    cmd = (command or "").strip().lower().lstrip("/")
+    if cmd not in FEED_COMMANDS:
+        raise ValueError(
+            f"unknown command '{cmd}' — use one of: "
+            + ", ".join(sorted(FEED_COMMANDS))
+        )
     feeds = load_feeds()
     new_id = max((f.get("id", 0) for f in feeds), default=0) + 1
     feeds.append({
         "id": new_id,
         "url": url,
-        "command": command.lower().lstrip("/"),
+        "command": cmd,
         "interval": max(5, int(interval)),
         "seen_guids": [],
         "last_check": None,
         "enabled": True,
     })
-    save_feeds(feeds)
+    if not save_feeds(feeds):
+        raise PersistenceError("the feed file could not be written")
     return new_id
 
 
@@ -114,7 +171,8 @@ def remove_feed(feed_id: int) -> bool:
     for i, f in enumerate(feeds):
         if f.get("id") == feed_id:
             feeds.pop(i)
-            save_feeds(feeds)
+            if not save_feeds(feeds):
+                raise PersistenceError("the feed file could not be written")
             return True
     return False
 
@@ -212,6 +270,15 @@ async def _start_task(url: str, command: str):
 
 def _on_task_done(task):
     """Process next queued RSS item when a task finishes."""
+    # The leech queue drain may already have started the next task from inside
+    # taskScheduler(); do not mark the bot idle in that case.
+    try:
+        from leechbot.utility.variables import Queue
+        if Queue.current and BOT.State.started:
+            logger.debug("queue already took over; leaving task_going alone")
+            return
+    except Exception:
+        pass
     BOT.State.task_going = False
     logger.info("RSS task finished; checking pending queue")
     if _PENDING:

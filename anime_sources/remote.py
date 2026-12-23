@@ -23,6 +23,39 @@ from anime_sources.base import (
 )
 
 
+class RemoteSource:
+    """Stable facade for the two optional self-hosted REST providers.
+
+    The registry historically imported ``RemoteSource(provider_id)`` while the
+    adapters were split into concrete classes.  Keep that public entry point
+    as a small delegating wrapper so enabling either integration cannot break
+    plugin loading.
+    """
+
+    def __init__(self, provider_id: str):
+        if provider_id == "consumet":
+            self._provider = ConsumetSource()
+        elif provider_id == "aniwatchapi":
+            self._provider = AniwatchApiSource()
+        else:
+            raise ValueError(f"Unsupported remote provider: {provider_id}")
+        self.id = provider_id
+        self.name = self._provider.name
+
+    @property
+    def enabled(self):
+        return self._provider.enabled
+
+    def search(self, query: str) -> list:
+        return self._provider.search(query)
+
+    def episodes(self, anime_id: str) -> list:
+        return self._provider.episodes(anime_id)
+
+    def resolve(self, url: str, mode: str = "sub"):
+        return self._provider.resolve(url, mode=mode)
+
+
 class ConsumetSource(BaseProvider):
     """Consumet-compatible API adapter (provider: gogoanime)."""
     id = "consumet"
@@ -37,11 +70,22 @@ class ConsumetSource(BaseProvider):
         return bool(self.base)
 
     def _get(self, path: str, params: dict = None) -> dict:
-        resp = http_session().get(f"{self.base}{path}", params=params,
-                            headers={"User-Agent": DEFAULT_UA}, timeout=(6, 15))
+        if not self.enabled:
+            raise SourceError("Consumet: remote URL is not configured")
+        try:
+            resp = http_session().get(f"{self.base}{path}", params=params,
+                                headers={"User-Agent": DEFAULT_UA}, timeout=(4, 10))
+        except requests.RequestException as exc:
+            raise SourceError(f"Consumet: connection failed: {exc}") from exc
         if resp.status_code != 200:
             raise SourceError(f"Consumet: HTTP {resp.status_code}")
-        return resp.json()
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise SourceError("Consumet: invalid JSON response") from exc
+        if not isinstance(payload, dict):
+            raise SourceError("Consumet: unexpected response shape")
+        return payload
 
     def search(self, query: str) -> list:
         data = self._get(f"/anime/gogoanime/{quote(query)}")
@@ -103,11 +147,21 @@ class AniwatchApiSource(BaseProvider):
         return bool(self.base)
 
     def _get(self, path: str, params: dict = None) -> dict:
-        resp = http_session().get(f"{self.base}{path}", params=params,
-                            headers={"User-Agent": DEFAULT_UA}, timeout=(6, 15))
+        if not self.enabled:
+            raise SourceError("Aniwatch API: remote URL is not configured")
+        try:
+            resp = http_session().get(f"{self.base}{path}", params=params,
+                                headers={"User-Agent": DEFAULT_UA}, timeout=(4, 10))
+        except requests.RequestException as exc:
+            raise SourceError(f"Aniwatch API: connection failed: {exc}") from exc
         if resp.status_code != 200:
             raise SourceError(f"Aniwatch API: HTTP {resp.status_code}")
-        payload = resp.json()
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise SourceError("Aniwatch API: invalid JSON response") from exc
+        if not isinstance(payload, dict):
+            raise SourceError("Aniwatch API: unexpected response shape")
         if payload.get("success") is False:
             raise SourceError("Aniwatch API error")
         return payload

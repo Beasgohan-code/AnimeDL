@@ -12,6 +12,7 @@ real-time progress.
 """
 
 import os
+import hmac
 import logging
 import asyncio
 from datetime import datetime
@@ -126,10 +127,16 @@ def _get_bot_state() -> dict:
         "settings": {
             "stream_upload": BOT.Setting.stream_upload,
             "convert_video": BOT.Setting.convert_video,
+            "video_out": getattr(BOT.Setting, "video_out", getattr(BOT.Options, "video_out", "mp4")),
             "split_video": BOT.Setting.split_video,
             "caption": BOT.Setting.caption,
-            "prefix": bool(BOT.Setting.prefix),
-            "suffix": bool(BOT.Setting.suffix),
+            "file_picture_mode": getattr(BOT.Setting, "file_picture_mode", "Auto"),
+            "metadata_enabled": bool(getattr(BOT.Setting, "metadata_enabled", False)),
+            "metadata_title": getattr(BOT.Setting, "metadata_title", ""),
+            "metadata_author": getattr(BOT.Setting, "metadata_author", ""),
+            "metadata_caption": getattr(BOT.Setting, "metadata_caption", ""),
+            "prefix": getattr(BOT.Setting, "prefix", ""),
+            "suffix": getattr(BOT.Setting, "suffix", ""),
             "thumbnail": BOT.Setting.thumbnail,
             "photo_mode": BOT.Setting.photo_mode,
             "auto_delete": BOT.Setting.auto_delete,
@@ -140,16 +147,46 @@ def _get_bot_state() -> dict:
 
 
 def _check_auth(request) -> bool:
-    """Check if request has valid auth token."""
-    token = request.headers.get("Authorization", "").replace("Bearer ", "")
+    """Check the dashboard token without an early-exit comparison."""
+    if not _auth_token:
+        return True
+    token = request.headers.get("Authorization", "")
+    if token.startswith("Bearer "):
+        token = token[len("Bearer "):].strip()
     if not token:
-        token = request.query.get("token", "")
-    return token == _auth_token
+        token = request.query.get("token", "").strip()
+    return bool(token) and hmac.compare_digest(
+        token.encode("utf-8"), _auth_token.encode("utf-8"),
+    )
 
 
 # =============================================================================
 # REST API Routes
 # =============================================================================
+
+def _guard(fn):
+    """Never let a legacy endpoint 500 the dashboard.
+
+    These handlers touch the bot's mutable state; before the engine is fully
+    imported (or if a module is missing) the imports raise. Answer with a
+    structured "not ready" instead of a traceback + 500.
+    """
+    import functools
+
+    @functools.wraps(fn)
+    async def wrapper(request):
+        try:
+            return await fn(request)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("legacy dashboard endpoint %s failed: %s",
+                           request.path, exc)
+            return web.json_response(
+                {"ok": False, "message": "bot not ready; please try again"},
+                status=503,
+            )
+
+    return wrapper
+
 
 async def handle_status(request):
     """GET /api/status — full bot state."""
@@ -233,16 +270,21 @@ async def handle_ws(request):
     ws = web.WebSocketResponse()
     await ws.prepare(request)
 
-    # Auth check via first message
-    try:
-        auth_msg = await ws.receive(timeout=5)
-        auth_data = auth_msg.json()
-        if auth_data.get("auth") != _auth_token:
-            await ws.close(code=4001, message=b"Unauthorized")
+    # Auth check via first message when protection is enabled.  An open
+    # dashboard must not require a meaningless empty-token handshake.
+    if _auth_token:
+        try:
+            auth_msg = await ws.receive(timeout=5)
+            auth_data = auth_msg.json()
+            supplied = str(auth_data.get("auth") or "")
+            if not hmac.compare_digest(
+                supplied.encode("utf-8"), _auth_token.encode("utf-8"),
+            ):
+                await ws.close(code=4001, message=b"Unauthorized")
+                return ws
+        except Exception:
+            await ws.close(code=4002, message=b"Auth timeout")
             return ws
-    except Exception:
-        await ws.close(code=4002, message=b"Auth timeout")
-        return ws
 
     _ws_clients.add(ws)
     logger.info("WebSocket client connected (%d total)", len(_ws_clients))
@@ -272,6 +314,8 @@ async def handle_ws(request):
 
 async def broadcast_update(data: dict = None):
     """Send update to all connected WebSocket clients."""
+    global _ws_clients
+
     if not _ws_clients:
         return
 
@@ -279,12 +323,13 @@ async def broadcast_update(data: dict = None):
         data = _get_bot_state()
 
     dead = set()
-    for ws in _ws_clients:
+    for ws in list(_ws_clients):
         try:
             await ws.send_json(data)
         except Exception:
             dead.add(ws)
-    _ws_clients -= dead
+    if dead:
+        _ws_clients -= dead
 
 
 _broadcast_task = None
@@ -329,37 +374,35 @@ async def cors_middleware(request, handler):
 
 async def start_web_server(port: int = 8080, token: str = ""):
     """
-    Start the web dashboard server.
+    Start the standalone dashboard server (WEB_PORT).
+
+    The console UI + REST API are owned by ``console_api`` so the primary
+    port (main.py health server) and this port always serve identical
+    responses. The legacy /api/* endpoints below stay mounted for scripts.
 
     Args:
         port: HTTP port to listen on
         token: Auth token for API access
     """
-    global _auth_token
+    global _auth_token, _broadcast_task, _runner
     _auth_token = token
+
+    import console_api
 
     app = web.Application(middlewares=[cors_middleware])
 
-    # Routes
-    app.router.add_get("/api/health", handle_health)
-    app.router.add_get("/api/status", handle_status)
-    app.router.add_get("/api/queue", handle_queue)
-    app.router.add_get("/api/stats", handle_stats)
-    app.router.add_get("/api/settings", handle_settings)
-    app.router.add_post("/api/cancel", handle_cancel)
-    app.router.add_post("/api/queue/clear", handle_queue_clear)
-    app.router.add_get("/ws", handle_ws)
+    # Legacy routes (kept for external integrations)
+    app.router.add_get("/api/queue", _guard(handle_queue))
+    app.router.add_get("/api/stats", _guard(handle_stats))
+    app.router.add_get("/api/settings", _guard(handle_settings))
+    app.router.add_post("/api/cancel", _guard(handle_cancel))
+    app.router.add_post("/api/queue/clear", _guard(handle_queue_clear))
+    # NOTE: /ws and /api/health are mounted by console_api (single source of
+    # truth for the streaming protocol and the health payload).
 
-    # Serve the dashboard HTML
-    html_path = os.path.join(os.path.dirname(__file__), "..", "..", "public", "index.html")
-    if os.path.exists(html_path):
-        app.router.add_static("/static", os.path.dirname(html_path))
-        async def serve_dashboard(request):
-            return web.FileResponse(html_path)
-        app.router.add_get("/dashboard", serve_dashboard)
-        app.router.add_get("/", serve_dashboard)
+    # Console + current API (/api/v1/*, /dashboard, /)
+    console_api.register_routes(app)
 
-    global _broadcast_task, _runner
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", port)
@@ -369,9 +412,11 @@ async def start_web_server(port: int = 8080, token: str = ""):
     # Start auto-broadcast background task (kept so shutdown can cancel it)
     _broadcast_task = asyncio.create_task(_auto_broadcast())
 
-    logger.info("🌐 Web dashboard running on http://0.0.0.0:%d", port)
-    logger.info("📊 Dashboard URL: http://0.0.0.0:%d/dashboard", port)
-    logger.info("🔑 Auth token: %s****", token[:4] if token else "NONE")
+    logger.info("🖥️  Console dashboard: http://0.0.0.0:%d/", port)
+    logger.info("🔌 Dashboard API    : http://0.0.0.0:%d/api/v1/status", port)
+    # Never log credentials, even as a partial token.  Operators can verify
+    # protection from the console's session/auth indicator instead.
+    logger.info("🔐 API authentication: %s", "enabled" if token else "disabled (open)")
 
     return port
 

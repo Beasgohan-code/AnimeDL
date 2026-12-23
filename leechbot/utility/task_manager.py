@@ -11,16 +11,17 @@ import random
 import logging
 from time import time
 from datetime import datetime
-from pyrogram import types
+from wzgram import types
 
 import config
+import asyncio
 from asyncio import sleep
 from os import makedirs, path as ospath
 from leechbot import OWNER, app, DUMP_ID
 from leechbot.downloader.manager import calDownSize, get_d_name, downloadManager
 from leechbot.utility.helper import getSize, applyCustomName, keyboard, sysINFO, is_google_drive, is_ytdl_link, is_mega, is_terabox, is_torrent
 from leechbot.utility.handler import Leech, Unzip_Handler, Zip_Handler, SendLogs, cancelTask
-from leechbot.utility.variables import BOT, MSG, BotTimes, Messages, Paths, Transfer, TaskError, BotStats
+from leechbot.utility.variables import BotStats
 
 logger = logging.getLogger(__name__)
 
@@ -42,16 +43,19 @@ async def task_starter(message, text: str):
     from leechbot.utility.variables import BOT
 
     await message.delete()
-    BOT.State.started = True
 
-    if not BOT.State.task_going:
-        src_request_msg = await message.reply_text(text)
-        return src_request_msg
-    else:
+    if BOT.State.task_going:
+        # Busy: report and leave `started` alone. Setting it here used to arm
+        # the "waiting for your links" state for a user who was never given the
+        # prompt, which wedged the next request.
         msg = await message.reply_text("<b>⏳ I'm Already Working! Please Wait...</b>")
         await sleep(15)
         await msg.delete()
         return None
+
+    BOT.State.request_user_id = getattr(getattr(message, "from_user", None), "id", None) or OWNER
+    BOT.State.started = True
+    return await message.reply_text(text)
 
 
 # =============================================================================
@@ -60,7 +64,165 @@ async def task_starter(message, text: str):
 async def taskScheduler():
     """
     Main task scheduler that orchestrates the entire download/upload workflow.
+
+    Guarantees the bot is released afterwards. SendLogs() is the only place
+    that clears BOT.State.started/task_going and the console progress, and it
+    is a plain sequential call at the end of Do_Leech/Do_Mirror — so ANY
+    exception skipped it and left the bot permanently rejecting new requests
+    with "I'm Already Working", including after a restart of the process that
+    kept the stale status message.
     """
+    from leechbot.utility.variables import BOT as _BOT
+    from leechbot.utility.preferences import load_global_preferences
+
+    # The owner-oriented leech panel has its own global document.  Load it at
+    # execution time so a restart-safe panel choice reaches the pipeline without
+    # borrowing a personal /usettings document from another Telegram user.
+    await load_global_preferences()
+
+    if _BOT.State.started_at is None:
+        _BOT.State.started_at = asyncio.get_running_loop().time()
+
+    try:
+        await _taskScheduler_body()
+    except asyncio.CancelledError:
+        # /cancel: cancelTask() already reported to the user and reset state.
+        logger.info("Task cancelled by user")
+        _schedule_next_queued()
+        raise
+    except Exception as exc:  # noqa: BLE001 — this must never strand the bot
+        await _release_after_failure(exc)
+        # A dead task must not strand the queue either: drain once the bot has
+        # been released. Each drain pops an item, so a run of failures still
+        # terminates instead of looping.
+        await _start_next_queued()
+    else:
+        await _start_next_queued()
+    finally:
+        # The item is no longer in flight, whichever way it ended. `next()`
+        # sets Queue.current and nothing used to clear it, so the UIs reported
+        # a running task for a queue that had already drained.
+        _mark_queue_item_done()
+
+
+def _mark_queue_item_done() -> None:
+    from leechbot.utility.variables import Queue
+
+    try:
+        finish = getattr(Queue, "finish_current", None)
+        if callable(finish):
+            finish()
+        elif not Queue.pending:
+            Queue.clear()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("could not clear the queue's current item: %s", exc)
+
+
+def _schedule_next_queued() -> None:
+    """Fire-and-forget the queue drain (used on the cancellation path, where
+    awaiting would immediately re-raise CancelledError)."""
+    try:
+        asyncio.get_running_loop().create_task(_start_next_queued())
+    except Exception as exc:
+        logger.debug("could not schedule queued task: %s", exc)
+
+
+async def _start_next_queued() -> None:
+    """Start the next queued request now that the bot is free.
+
+    DownloadQueue had readers (/queue, /status, the console) but no writer and
+    no drain, so a queued link could never run: the queue was decoration and
+    the links were silently dropped. The busy path in handlers.py now enqueues,
+    and this is the matching drain.
+    """
+    from leechbot.utility.variables import BOT, MSG, Queue
+
+    if BOT.State.shutting_down:
+        logger.debug("not draining queue: bot is shutting down")
+        return
+
+    item = Queue.next()
+    if not item:
+        return
+
+    links = item.get("links") or []
+    if not links:
+        logger.warning("dropped an empty queue item")
+        return
+
+    BOT.SOURCE = list(links)
+    BOT.Mode.mode = item.get("mode") or "leech"
+    BOT.Mode.type = item.get("type") or "normal"
+    BOT.Mode.gallery = False
+    BOT.State.request_user_id = item.get("user_id") or OWNER
+
+    summary = f"<b>📋 Queued task starting</b>\n\n<blockquote>{len(links)} link(s) • "
+    summary += f"{BOT.Mode.mode.capitalize()} as {BOT.Mode.type}</blockquote>"
+
+    try:
+        MSG.status_msg = await app.send_message(chat_id=OWNER, text=summary)
+    except Exception as exc:  # noqa: BLE001 — client may be stopping
+        logger.warning("could not announce queued task: %s", exc)
+        # Put it back at the head so it is not lost, and drop the `current`
+        # marker that next() just set — otherwise it is both "running" and
+        # "pending" and the UI reports a task that never started.
+        Queue.requeue(item)
+        finish = getattr(Queue, "finish_current", None)
+        if callable(finish):
+            finish()
+        return
+
+    # Both flags, not just `started`: task_going is what /cancel and the
+    # status/console "running" indicators key off. Leaving it False would make
+    # a running queued task look idle and impossible to cancel.
+    BOT.State.started = True
+    BOT.State.task_going = True
+    BOT.State.started_at = asyncio.get_running_loop().time()
+    logger.info("starting queued task (%d links)", len(links))
+    try:
+        import console_api
+        console_api.add_activity(f"📋 Queued task started — {len(links)} link(s)", "ok")
+    except Exception:
+        pass
+
+    asyncio.get_running_loop().create_task(taskScheduler())
+
+
+async def _release_after_failure(exc) -> None:
+    """Reset every "busy" flag and tell the user the task died.
+
+    This is the safety net for crashes that bypass SendLogs(). Without it the
+    bot stayed in started=True AND task_going=True forever, answering every new
+    request with "I'm Already Working".
+    """
+    from leechbot.utility.variables import BOT, MSG, Messages
+
+    BOT.State.started = False
+    BOT.State.task_going = False
+    BOT.State.started_at = None
+    logger.error("Task failed and was released: %s: %s", type(exc).__name__, exc)
+
+    try:
+        import console_api
+        console_api.clear_progress()
+        console_api.add_activity(f"❌ Task failed — {type(exc).__name__}: {exc}", "bad")
+    except Exception:
+        pass
+
+    try:
+        from uikit import error_panel
+        await MSG.status_msg.edit_text(
+            error_panel(
+                "The task stopped before finishing", exc,
+                hint="The bot is free again — send the link once more, or check "
+                     "/health if it keeps failing.",
+            )
+        )
+    except Exception as edit_exc:
+        logger.debug("could not report task failure: %s", edit_exc)
+
+
+async def _taskScheduler_body():
     from leechbot.utility.variables import BOT, MSG, BotTimes, Messages, Paths, Transfer, TaskError
 
     # Bail if bot is shutting down — see __main__.py:startup() and
@@ -89,6 +251,7 @@ async def taskScheduler():
     Paths.down_path = str(config.DOWNLOADS_PATH)
     Transfer.sent_file = []
     Transfer.sent_file_names = []
+    Transfer.failed_uploads = []
     Transfer.down_bytes = [0, 0]
     Transfer.up_bytes = [0, 0]
     Transfer.total_down_size = 0

@@ -31,6 +31,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import psutil
 
@@ -105,8 +106,38 @@ def heartbeat_age(path: Path = None) -> float:
         return float("inf")
 
 
+def _leech_task_active() -> bool:
+    """Whether the leech scratch directories may belong to a running task.
+
+    Do not import ``leechbot`` here: reliability is imported during startup,
+    and importing the engine can initialise the Telegram client.  The variables
+    module is already loaded whenever a leech task can be using its paths.  If
+    it is partially initialised, err on the side of not deleting anything.
+    """
+    variables = sys.modules.get("leechbot.utility.variables")
+    if variables is None:
+        return False
+    state = getattr(getattr(variables, "BOT", None), "State", None)
+    if state is None:
+        return True
+    queue = getattr(variables, "Queue", None)
+    return bool(
+        getattr(state, "started", False)
+        or getattr(state, "task_going", False)
+        or getattr(queue, "current", None) is not None
+    )
+
+
 def cleanup_scratch(max_age_s: int = 3600) -> int:
-    """Delete old files in the leech scratch dirs. Returns files removed."""
+    """Delete old files in the leech scratch dirs. Returns files removed.
+
+    A download can be hours old while it is still being written.  Age alone is
+    therefore not proof that a file is disposable; while the leech engine says
+    a task is active (or is starting/finishing), leave both scratch trees alone.
+    """
+    if _leech_task_active():
+        logger.debug("scratch cleanup skipped while a leech task is active")
+        return 0
     removed = 0
     now = time.time()
     for d in (config.DOWNLOADS_PATH, config.TEMP_PATH):
@@ -139,35 +170,63 @@ def _auto_external_url():
     return url or None
 
 
+def _render_liveness_url():
+    """Return Render's public base URL as a Fiona-style /live target."""
+    url = _auto_external_url()
+    if not url:
+        return None
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return None
+    path = parsed.path.rstrip("/")
+    if not path.endswith(("/live", "/ping")):
+        path = f"{path}/live" if path else "/live"
+    return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
+
+
 class KeepAlive:
-    """Self-ping + optional external ping loop."""
+    """Local health ping plus an optional Fiona-style public /live ping."""
 
     def __init__(self):
-        self.enabled = config.KEEP_ALIVE_ENABLED
-        self.interval = max(30, config.KEEP_ALIVE_INTERVAL)
-        self.external_url = config.KEEP_ALIVE_URL or _auto_external_url()
+        self.enabled = bool(getattr(config, "KEEP_ALIVE_ENABLED", True))
+        self.interval = max(30, int(getattr(
+            config, "KEEP_ALIVE_SELF_PING_INTERVAL",
+            getattr(config, "KEEP_ALIVE_INTERVAL", 600)) or 600))
+        self.timeout = max(1, int(getattr(config, "KEEP_ALIVE_PING_TIMEOUT", 10) or 10))
+        self.start_delay = max(0.0, float(getattr(
+            config, "KEEP_ALIVE_SELF_PING_START_DELAY", 25) or 0))
+        self.public_ping = bool(getattr(config, "KEEP_ALIVE_SELF_PING", True))
+        # An explicitly configured URL is used verbatim.  Render's automatic
+        # base URL is normalized to /live so the public probe is lightweight.
+        configured_url = (getattr(config, "KEEP_ALIVE_PING_URL", None)
+                          or getattr(config, "KEEP_ALIVE_URL", None))
+        self.external_url = configured_url or _render_liveness_url()
         self.total = 0
         self.failed = 0
+        self.external_total = 0
+        self.external_failed = 0
         self.last_ok = None            # monotonic ts
+        self.last_external_ok = None
         self.last_error = None
+        self.last_external_error = None
         self._stop = asyncio.Event()
         self._task = None
 
     # ------------------------------------------------------------------ ping
     async def _ping(self, url: str) -> None:
         import aiohttp
-        timeout = aiohttp.ClientTimeout(total=10)
+        timeout = aiohttp.ClientTimeout(total=self.timeout)
         async with aiohttp.ClientSession(timeout=timeout) as s:
             async with s.get(url) as resp:
-                if resp.status >= 500:
+                if not 200 <= resp.status < 400:
                     raise RuntimeError(f"HTTP {resp.status}")
 
     def local_url(self) -> str:
-        port = os.environ.get("PORT", "8080")
+        port = os.getenv("KEEP_ALIVE_PORT") or os.getenv("PORT", "8080")
         return f"http://127.0.0.1:{port}/health"
 
     async def cycle_once(self) -> bool:
-        """One keep-alive round. Returns True when the local ping succeeded."""
+        """Run one local and, when enabled, public keep-alive round."""
         self.total += 1
         try:
             await self._ping(self.local_url())
@@ -176,14 +235,20 @@ class KeepAlive:
         except Exception as e:
             self.failed += 1
             self.last_error = str(e)
-            # warning-level so failures are visible in Render logs, but the
-            # loop keeps running — pings are 1/interval, so this can't flood
+            # Keep the loop alive; failures are visible in Render logs without
+            # flooding it at the configured interval.
             logger.warning("keep-alive local ping failed: %s", e)
-        if self.external_url:
+
+        if self.public_ping and self.external_url:
+            self.external_total += 1
             try:
                 await self._ping(self.external_url)
+                self.last_external_ok = time.monotonic()
+                self.last_external_error = None
             except Exception as e:
-                logger.debug("keep-alive external ping failed: %s", e)
+                self.external_failed += 1
+                self.last_external_error = str(e)
+                logger.warning("keep-alive public ping failed: %s", e)
         return self.last_error is None
 
     # ------------------------------------------------------------------- loop
@@ -191,9 +256,18 @@ class KeepAlive:
         if not self.enabled:
             logger.info("Keep-alive disabled (KEEP_ALIVE_ENABLED=false)")
             return
-        logger.warning("💓 Keep-alive active — self-ping every %ss%s",
-                    self.interval,
-                    f" + external {self.external_url} (anti-spin-down)" if self.external_url else " (NO external URL — free tier will spin down!)")
+        public = (f" + public {self.external_url}" if self.public_ping and self.external_url
+                  else " (no public URL; local ping only)")
+        logger.warning("💓 Keep-alive active — local ping every %ss%s",
+                       self.interval, public)
+        # Render's edge may not route a new instance immediately.  Delay the
+        # first round, as Fiona's public self-ping does, without delaying the
+        # HTTP server itself.
+        if self.start_delay:
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=self.start_delay)
+            except asyncio.TimeoutError:
+                pass
         while not self._stop.is_set():
             try:
                 await self.cycle_once()
@@ -221,14 +295,24 @@ class KeepAlive:
         last_ok_s = None
         if self.last_ok is not None:
             last_ok_s = round(time.monotonic() - self.last_ok, 1)
+        last_external_ok_s = None
+        if self.last_external_ok is not None:
+            last_external_ok_s = round(time.monotonic() - self.last_external_ok, 1)
         return {
             "enabled": self.enabled,
             "interval": self.interval,
             "external_url": self.external_url,
+            "public_ping": bool(self.public_ping and self.external_url),
+            "start_delay_s": self.start_delay,
+            "timeout_s": self.timeout,
             "total_pings": self.total,
             "failed_pings": self.failed,
             "last_ok_ago_s": last_ok_s,
             "last_error": self.last_error,
+            "external_total_pings": self.external_total,
+            "external_failed_pings": self.external_failed,
+            "last_external_ok_ago_s": last_external_ok_s,
+            "last_external_error": self.last_external_error,
         }
 
 
@@ -374,7 +458,11 @@ class Watchdog:
             logger.debug("stall cancel failed: %s", e)
 
     def _check_connection(self) -> str:
-        connected = bool(getattr(self.app, "is_connected", True))
+        # Client.is_connected can remain true after a failed background MTProto
+        # restart.  Check the session event as well, otherwise the watchdog
+        # reports a dead session as healthy forever.
+        from telegram_client import telegram_connected
+        connected = telegram_connected(self.app)
         if connected:
             self._disconnected_since = None
             return "connected"
@@ -411,7 +499,7 @@ class Watchdog:
         # check landed exactly in that minute. A naive >= check would
         # boot-loop after every restart on/after the scheduled time, so the
         # last fire date is persisted in the DB (survives restarts).
-        from cantarella.core.database import db as _db
+        from animedl.core.database import db as _db
         last_day = await _db.get_user_setting(0, "auto_restart_last_date", None)
         if last_day == today:
             return
@@ -484,7 +572,7 @@ class Watchdog:
         await asyncio.sleep(1)  # give the alert a moment to flush
         # Platform-native restart: exit gracefully and let the supervisor
         # (Render/tini/systemd) relaunch the REAL entrypoint. The old
-        # os.execl(python -m cantarella) replaced the process with an
+        # os.execl(python -m animedl) replaced the process with an
         # entrypoint that never ran its coroutine — instant silent death.
         import signal as _signal
         try:
@@ -520,7 +608,7 @@ class Watchdog:
 # Scheduled restart persistence (anime core DB)
 # ---------------------------------------------------------------------------
 async def _get_scheduled_restart():
-    from cantarella.core.database import db
+    from animedl.core.database import db
     value = await db.get_user_setting(0, "auto_restart_time", None)
     if not value:
         return None
@@ -532,7 +620,7 @@ async def _get_scheduled_restart():
 
 async def set_scheduled_restart(value: str) -> None:
     """Store/clear the daily auto-restart time ('HH:MM' or None)."""
-    from cantarella.core.database import db
+    from animedl.core.database import db
     await db.set_user_setting(0, "auto_restart_time", value)
 
 

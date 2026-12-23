@@ -13,11 +13,13 @@ import glob
 import logging
 import os
 import random
-from pyrogram import filters, types
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
+from wzgram import filters, types
+from wzgram.types import InlineKeyboardMarkup
+from animedl.button import Button as InlineKeyboardButton
 from leechbot import app
 from leechbot.utility.variables import Paths
 from leechbot.utility.helper import message_deleter
+from animedl.telegram.rich_cards import show_card
 
 logger = logging.getLogger(__name__)
 
@@ -55,17 +57,17 @@ MODULES = [
         {"cmd": "/gdupload", "desc": "Mirror files to Google Drive"},
         {"cmd": "/drupload", "desc": "Upload a local directory to Telegram"},
     ]},
-    {"id": "ytdl", "name": "YT-DLP", "desc": "Download from YouTube, Facebook, and 2000+ sites.", "cat": "Downloads", "cmds": [
-        {"cmd": "/ytupload", "desc": "Download via yt-dlp (YouTube, etc.)"},
+    {"id": "ytdl", "name": "Video links", "desc": "Download videos from supported sites.", "cat": "Downloads", "cmds": [
+        {"cmd": "/ytupload", "desc": "Download a video link"},
         {"cmd": "/formats <url>", "desc": "List available formats for a video URL"},
-        {"cmd": "/preview <url>", "desc": "Dry-run a gallery URL to see what would be downloaded"},
+        {"cmd": "/preview <url>", "desc": "Preview what a link would download"},
     ]},
-    {"id": "gallery", "name": "Gallery", "desc": "Download image galleries from 100+ sites.", "cat": "Downloads", "cmds": [
-        {"cmd": "/glupload", "desc": "Download image galleries via gallery-dl"},
+    {"id": "gallery", "name": "Gallery", "desc": "Download image galleries from supported sites.", "cat": "Downloads", "cmds": [
+        {"cmd": "/glupload", "desc": "Download an image gallery"},
     ]},
     {"id": "options", "name": "Options", "desc": "Quick download option toggles.", "cat": "Downloads", "cmds": [
         {"cmd": "/setname <name>", "desc": "Set custom filename for next download"},
-        {"cmd": "/format", "desc": "Choose yt-dlp quality (1080p/720p/480p/audio)"},
+        {"cmd": "/format", "desc": "Choose video quality (1080p/720p/480p/audio)"},
         {"cmd": "/speed", "desc": "Set bandwidth limit"},
     ]},
     # ── Files ──
@@ -73,10 +75,10 @@ MODULES = [
         {"cmd": "/zipaswd <pass>", "desc": "Set password for zip compression"},
         {"cmd": "/unzipaswd <pass>", "desc": "Set password for extraction"},
     ]},
-    {"id": "queue", "name": "Queue", "desc": "Manage the download queue and cancel tasks.", "cat": "Files", "cmds": [
-        {"cmd": "/queue", "desc": "View download queue and session stats"},
-        {"cmd": "/cancel", "desc": "Cancel the current running task"},
-        {"cmd": "/cancel_all", "desc": "Cancel task and clear the queue"},
+    {"id": "queue", "name": "Queue", "desc": "Queue links while a task runs, then cancel or clear them.", "cat": "Files", "cmds": [
+        {"cmd": "/queue", "desc": "See the running task, what is waiting, and session stats"},
+        {"cmd": "/cancel", "desc": "Cancel the running task, or clear the queue if idle"},
+        {"cmd": "/cancel_all", "desc": "Cancel task and clear the whole queue"},
     ]},
     # ── Files ──
     {"id": "autorename", "name": "Auto-Rename", "desc": "Set custom filename templates with placeholders.", "cat": "Files", "cmds": [
@@ -86,22 +88,24 @@ MODULES = [
     # ── Settings ──
     {"id": "nyaa", "name": "Nyaa", "desc": "Search Nyaa torrents and leech them.", "cat": "Leech", "cmds": [
         {"cmd": "/nyaasearch <query>", "desc": "Search Nyaa, tap a torrent to leech"},
+        {"cmd": "/tosho <query>", "desc": "Search Tokyo Toshokan for torrents"},
     ]},
     {"id": "settings", "name": "Settings", "desc": "Configure bot preferences and options.", "cat": "Settings", "cmds": [
         {"cmd": "/settings", "desc": "Open interactive settings menu"},
     ]},
     {"id": "status", "name": "Status", "desc": "View bot status, stats, and system info.", "cat": "Settings", "cmds": [
         {"cmd": "/status", "desc": "Show active task detail + queue + transfer stats"},
-        {"cmd": "/stats", "desc": "Show lifetime task totals + system resources"},
+        {"cmd": "/sysstats", "desc": "Show lifetime task totals + system resources"},
         {"cmd": "/ping", "desc": "Check Telegram round-trip latency + uptime"},
         {"cmd": "/logs [N]", "desc": "Show last N log lines (default 30)"},
     ]},
     {"id": "system", "name": "System", "desc": "Restart, update, and manage the bot.", "cat": "Settings", "cmds": [
         {"cmd": "/restart", "desc": "Gracefully restart the bot"},
         {"cmd": "/update", "desc": "Check for bot updates"},
+        {"cmd": "/logs [N]", "desc": "Show the last N log lines (default 30)"},
     ]},
     # ── Auth ──
-    {"id": "cookies", "name": "Cookies", "desc": "YouTube authentication via cookies or PO tokens.", "cat": "Auth", "cmds": [
+    {"id": "cookies", "name": "Cookies", "desc": "YouTube authentication via cookies or automatic authentication.", "cat": "Auth", "cmds": [
         {"cmd": "/cookies", "desc": "Check YouTube auth status"},
         {"cmd": "/setcookies", "desc": "Upload a cookies.txt file"},
         {"cmd": "/clearcookies", "desc": "Delete stored cookies file"},
@@ -109,26 +113,29 @@ MODULES = [
     # ── Tools ──
     {"id": "screenshot", "name": "Screenshot", "desc": "Auto-screenshot after upload (or manual).", "cat": "Tools", "cmds": [
         {"cmd": "/screenshot [count]", "desc": "Manual screenshot (backup)"},
-        {"cmd": "Auto-SS", "desc": "Enable via Settings → 📸 Auto-SS (extracts after upload)"},
+        {"cmd": "/setwm <text>", "desc": "Set the screenshot watermark (auto-screenshots are a Settings toggle)"},
     ]},
     # ── Admin ──
     {"id": "admin", "name": "Admin", "desc": "Manage allowed users and broadcast files.", "cat": "Admin", "cmds": [
         {"cmd": "/admin", "desc": "Manage allowed users (add/remove/list)"},
         {"cmd": "/broadcast <ids>", "desc": "Send last file to multiple chats"},
+        {"cmd": "/alias <name> <cmd>", "desc": "Make a shortcut, e.g. /alias dl tupload"},
+        {"cmd": "/aliases", "desc": "List every alias"},
+        {"cmd": "/unalias <name>", "desc": "Remove an alias"},
     ]},
     {"id": "rss", "name": "RSS", "desc": "Subscribe to RSS feeds for automatic downloads.", "cat": "Admin", "cmds": [
-        {"cmd": "/rss_add <url> <chat_id>", "desc": "Add an RSS subscription"},
+        {"cmd": "/rss_add <url> <command> [min]", "desc": "Subscribe (command: tupload, gdupload, ytupload, glupload, drupload)"},
         {"cmd": "/rss_list", "desc": "List all RSS subscriptions"},
-        {"cmd": "/rss_remove <url>", "desc": "Remove an RSS subscription"},
+        {"cmd": "/rss_remove <id>", "desc": "Remove a subscription by its ID"},
         {"cmd": "/rss_check", "desc": "Manually check all RSS feeds now"},
     ]},
 ]
 
 CATEGORIES = [
-    {"id": "Downloads", "name": "Downloads", "desc": "Upload, mirror, yt-dlp, gallery, options.", "emoji": "📥"},
+    {"id": "Downloads", "name": "Downloads", "desc": "Upload, mirror, videos, galleries and options.", "emoji": "📥"},
     {"id": "Files", "name": "Files", "desc": "Archive handling, queue, task control, and auto-rename.", "emoji": "🗂"},
     {"id": "Settings", "name": "Settings", "desc": "Bot configuration, status, and system management.", "emoji": "⚙️"},
-    {"id": "Auth", "name": "Auth", "desc": "YouTube authentication via cookies or PO tokens.", "emoji": "🍪"},
+    {"id": "Auth", "name": "Auth", "desc": "YouTube authentication via cookies or automatic authentication.", "emoji": "🍪"},
     {"id": "Tools", "name": "Tools", "desc": "Screenshot generation and watermarking.", "emoji": "🛠"},
     {"id": "Admin", "name": "Admin", "desc": "User management, broadcast, and RSS feeds.", "emoji": "👤"},
 ]
@@ -150,7 +157,7 @@ WELCOME_HTML = (
         ("🎬 Anime", "Search & download episodes"),
         ("📥 Leech", "2000+ sources → Telegram / Drive"),
         ("☁️ Mirror", "Google Drive supported"),
-        ("⚡ Engine", "yt-dlp · aria2 · N_m3u8DL-RE"),
+        ("🛠️ Downloads", "Anime, videos, galleries and files"),
     ])
     + uikit.note("Send any link or anime name to begin.")
     + uikit.buttons(
@@ -158,7 +165,7 @@ WELCOME_HTML = (
             uikit.btn("📖 Help", callback_data="help_all_0", style="primary"),
             uikit.btn("ℹ️ About", callback_data="about", style="default"),
         ],
-        [uikit.btn("⚙️ Settings", callback_data="settings_menu", style="success")],
+        [uikit.btn("⚙️ Settings", callback_data="settings_menu", style="primary")],
         [
             uikit.btn("📂 GitHub", url=getattr(config, "BOT_REPO", _SUPPORT_URL), style="link"),
             uikit.btn("💬 Support", url=_SUPPORT_URL, style="link"),
@@ -176,35 +183,28 @@ def _start_keyboard():
             InlineKeyboardButton("ℹ️ About", callback_data="about"),
         ],
         [InlineKeyboardButton("⚙️ Bot Settings", callback_data="settings_menu")],
-        [
-            InlineKeyboardButton("📂 GitHub", url="https://github.com/Beasgohan-code/AnimeDL"),
-            InlineKeyboardButton("🔔 Updates", url=config.SUPPORT_CONTACT),
-        ],
-        [InlineKeyboardButton("💬 Support", url=config.SUPPORT_CONTACT)],
+        [InlineKeyboardButton("📂 GitHub", url=config.BOT_REPO)] if config.BOT_REPO else []
+        + ([InlineKeyboardButton("💬 Updates", url=config.channel_url())]
+           if config.channel_url() else []),
+        *([[InlineKeyboardButton("💬 Support", url=config.support_url())]]
+          if config.support_url() else []),
     ])
 
 
 async def _send_welcome(client, message, edit: bool = False):
-    """Show the welcome panel (rich-first with automatic fallback)."""
-    if edit:
-        try:
-            await uikit.edit(message, WELCOME_HTML, client=client)
-            return
-        except Exception:
-            pass
+    """Keep legacy Back-to-start navigation on the current simple menu."""
+    from animedl.telegram.rich_cards import start_card, start_keyboard
+
+    target = message
+    if edit and hasattr(message, "from_user") and getattr(message.from_user, "is_bot", False):
+        # The message being edited belongs to the bot.  Callback navigation is
+        # handled elsewhere; this fallback must not personalize with the bot.
+        user = None
     else:
-        try:
-            await message.delete()
-        except Exception:
-            pass
-    sent = await uikit.send(client, message.chat.id, WELCOME_HTML)
-    if sent is None:
-        # last-resort classic text
-        await message.reply_text(
-            WELCOME_TEXT,
-            reply_markup=_start_keyboard(),
-            link_preview_options=types.LinkPreviewOptions(is_disabled=True),
-        )
+        user = getattr(message, "from_user", None)
+    return await show_card(
+        client, target, start_card(user), start_keyboard(), edit=edit,
+    )
 
 
 # NOTE (merged bot): the /start and /help *commands* below are DISABLED —
@@ -232,27 +232,15 @@ def _help_keyboard():
             InlineKeyboardButton("⚙️ Settings", callback_data="settings_menu"),
             InlineKeyboardButton("ℹ️ About", callback_data="about"),
         ],
-        [InlineKeyboardButton("💬 Support", url=config.SUPPORT_CONTACT)],
+        *([[InlineKeyboardButton("💬 Support", url=config.support_url())]]
+          if config.support_url() else []),
     ])
 
 
 # @app.on_message(filters.command("help") & filters.private)  # disabled: owned by anime core in merged bot
 async def help_command(client, message):
-    photo = _get_random_photo()
-    if photo:
-        try:
-            await message.reply_photo(
-                photo=photo,
-                caption=HELP_TEXT,
-                reply_markup=_help_keyboard(),
-            )
-        except Exception:
-            await message.reply_text(
-                HELP_TEXT,
-                reply_markup=_help_keyboard(),
-                link_preview_options=types.LinkPreviewOptions(is_disabled=True),
-            )
-    else:
+    sent = await show_card(client, message, HELP_TEXT, _help_keyboard())
+    if sent is None:
         await message.reply_text(
             HELP_TEXT,
             reply_markup=_help_keyboard(),
@@ -368,41 +356,31 @@ def _build_mod_view(mod_id: str):
 # Help Callback Handlers (imported by dispatcher)
 # =============================================================================
 
-async def _edit_media_with_photo(message, text, keyboard):
-    """Edit a message with a random photo + text + keyboard."""
-    photo = _get_random_photo()
-    if photo:
-        try:
-            await message.edit_media(
-                InputMediaPhoto(photo, caption=text),
-                reply_markup=keyboard,
-            )
-            return
-        except Exception:
-            pass
-    try:
-        await message.edit_text(
-            text=text,
-            reply_markup=keyboard,
-            link_preview_options=types.LinkPreviewOptions(is_disabled=True),
-        )
-    except Exception:
-        pass
+async def _edit_media_with_photo(client, message, text, keyboard):
+    """Edit a help card, replacing an old photo menu when necessary."""
+    return await show_card(client, message, text, keyboard, edit=True)
 
 
 async def _handle_help_all(client, callback_query, page: int):
-    text, keyboard = _build_all_page(page)
-    await _edit_media_with_photo(callback_query.message, text, keyboard)
+    """Open the shared, complete command reference from legacy buttons too."""
+    from animedl.telegram.rich_cards import help_keyboard, help_pages
+
+    pages = help_pages(callback_query.from_user)
+    page = max(0, min(int(page or 0), len(pages) - 1))
+    await show_card(
+        client, callback_query, pages[page], help_keyboard(page, len(pages)),
+        edit=True,
+    )
     await _safe_answer(callback_query)
 
 
 async def _handle_help_cat(client, callback_query, cat_id: str):
     text, keyboard = _build_cat_view(cat_id)
-    await _edit_media_with_photo(callback_query.message, text, keyboard)
+    await _edit_media_with_photo(client, callback_query.message, text, keyboard)
     await _safe_answer(callback_query)
 
 
 async def _handle_help_mod(client, callback_query, mod_id: str):
     text, keyboard = _build_mod_view(mod_id)
-    await _edit_media_with_photo(callback_query.message, text, keyboard)
+    await _edit_media_with_photo(client, callback_query.message, text, keyboard)
     await _safe_answer(callback_query)

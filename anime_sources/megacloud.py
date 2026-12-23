@@ -16,9 +16,9 @@
 #  pages expose a data-id + getSources JSON with a plain m3u8.
 # ============================================================================
 
+import logging
 import base64
 import json
-import logging
 import re
 import time
 from typing import Optional
@@ -148,7 +148,7 @@ def _extract_token(html: str) -> Optional[str]:
 
 
 # --------------------------------------------------------------------------
-#  KEY-LESS extraction (ported from abhinai2244/AniwatchTvdl — cantarellabots)
+#  KEY-LESS extraction (ported from abhinai2244/AniwatchTvdl — animedlbots)
 #  Handles megacloud "e-1" embeds with NO external key repo: the client key
 #  comes from the embed page itself and string deobfuscation is an LCG +
 #  shuffle. This is the independent fallback when the whole key chain fails.
@@ -241,8 +241,13 @@ def _keyless_extract(embed_url: str) -> Optional[dict]:
                     data["sources"] = parsed
         return data if data.get("sources") else None
       except Exception as e:
+        # Keep the reason instead of discarding it: a failed source is silent
+        # in the UI, so make it visible in logs (de-duplicated by logger level).
         last_err = e
+        logger.debug("megacloud stream extract failed: %s: %s", type(e).__name__, e)
         continue
+    if last_err is not None:
+        logger.debug("megacloud: all hosts exhausted (%s)", last_err)
     return None
 
 
@@ -317,7 +322,7 @@ def get_megacloud_stream(embed_url: str, referer: str = "https://hianime.to/",
                             return {"file": decrypted[0]["file"],
                                     "tracks": data.get("tracks", [])}
 
-    # Key-chain independent path (Cantarella port): e-1 embeds decrypt via
+    # Key-chain independent path (Anime port): e-1 embeds decrypt via
     # the client key embedded in the page itself — works even when every
     # key repo on GitHub is dead.
     keyless = _keyless_extract(embed_url)

@@ -230,7 +230,7 @@ async def aria2_Download(link: str, num: int):
             9: "Insufficient disk space",
             24: "HTTP authorization failed",
         }
-        error_msg = error_messages.get(proc.returncode, f"Aria2c failed with code {proc.returncode}")
+        error_msg = error_messages.get(proc.returncode, f"Download failed with code {proc.returncode}")
         logger.error(f"{error_msg}: {error_output}")
         raise RuntimeError(error_msg)
 

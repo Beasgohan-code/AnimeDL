@@ -10,7 +10,7 @@
 #                         GogoAnime (anitaku.pe), AnimePahe (.com),
 #                         Zangetsu, TokyoInsider
 #  Sources (remote):     Consumet-compatible & Aniwatch-API REST servers
-#  Legacy sources:       Animetsu & AniWatch (cantarella scrapers, unchanged)
+#  Legacy sources:       Animetsu & AniWatch (animedl scrapers, unchanged)
 # ============================================================================
 
 import logging
@@ -45,6 +45,14 @@ _DNS_MARKERS = (
     "name or service not known", "failed to resolve", "no address associated",
     "temporary failure in name resolution", "getaddrinfo failed",
 )
+# TLS and transport failures need the same cooldown as DNS failures.  HTTP
+# 403/404 responses are intentionally excluded: they often mean a provider is
+# reachable but rejecting this server, and should remain retryable.
+_TRANSPORT_MARKERS = (
+    "ssl", "certificate", "connecttimeout", "connectiontimeout", "timed out",
+    "connectionbroken", "connection error", "remoteendclosed",
+    "max retries exceeded", "network is unreachable",
+)
 
 
 def breaker_open(provider_id: str) -> bool:
@@ -65,17 +73,20 @@ def breaker_trip(provider_id: str, ttl: int = BREAKER_TTL) -> None:
 
 def _is_network_dead(exc: Exception) -> bool:
     text = str(exc).lower()
-    return any(m in text for m in _DNS_MARKERS)
+    return any(m in text for m in _DNS_MARKERS + _TRANSPORT_MARKERS)
 
 
 def search_provider(provider_id: str, query: str) -> list:
     """Search one provider; returns dicts shaped like the legacy scrapers'
     results so the Telegram layer needs no special casing."""
-    if breaker_open(provider_id):
+    already_open = breaker_open(provider_id)
+    if already_open:
         logger.info("%s: breaker open — search skipped", provider_id)
         return []
     try:
         provider = get_provider(provider_id)
+        if hasattr(provider, "enabled") and not provider.enabled:
+            return []
         return [
             {
                 "title": r.title,
@@ -88,7 +99,7 @@ def search_provider(provider_id: str, query: str) -> list:
         ]
     except Exception as e:
         logger.warning("search on %s failed: %s", provider_id, e)
-        if _is_network_dead(e):
+        if _is_network_dead(e) and not already_open:
             breaker_trip(provider_id)
         return []
 
@@ -275,7 +286,7 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
                               title_fallback: str = None,
                               ep_num_fallback: str = None) -> bool:
     """Resolve + download one episode from any provider, emitting the
-    progress-queue contract used by cantarella's upload pipeline.
+    progress-queue contract used by animedl's upload pipeline.
 
     Returns True when at least one file was handed to the queue.
     """
@@ -395,7 +406,9 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
             return None
         return streams[0] if streams else None
 
-    qual_str = quality if quality in ("360", "720", "1080") else "auto"
+    # any numeric quality (480 included) labels the file as itself; only a
+    # genuinely non-numeric request falls back to "auto"
+    qual_str = str(quality) if str(quality).isdigit() else "auto"
     task_dir = download_path / f"{provider_id}_{sanitize(title)[:40]}_{ep_num}_{qual_str}"
     task_dir.mkdir(parents=True, exist_ok=True)
 
@@ -411,7 +424,7 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
         stream = resolved.streams[0]
         progress_queue.put({"status": f"ℹ️ {qual_str}ᴘ ɴᴏᴛ ᴀᴠᴀɪʟᴀʙʟᴇ — ᴜꜱɪɴɢ {stream.get('quality', 'auto')}"})
     if not stream:
-        progress_queue.put({"error": f"No stream available on this source."})
+        progress_queue.put({"error": "No stream available on this source."})
         return False
 
     save_name = f"{base_name}_{provider_id}"
@@ -462,6 +475,3 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
         progress_queue.put({"error": f"{provider.name}: {e}"})
         return False
 
-
-import os  # noqa: E402  (used in download_provider_episode)
-import re  # noqa: F402

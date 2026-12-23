@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from functools import lru_cache
@@ -70,10 +71,61 @@ def _find_binary() -> str:
     return found
 
 
+class InsufficientDiskSpace(RuntimeError):
+    """Raised before a download that cannot possibly fit on disk."""
+
+
+def check_disk_space(required_mb: float = 0, path: Path = None) -> tuple:
+    """(free_mb, ok) for the download volume.
+
+    The anime download path used to have NO disk check at all — the leech path
+    had one, so an anime batch could fill the volume and take the whole bot
+    down mid-transfer. Returns free space so callers can report it.
+    """
+    import shutil as _sh
+    import config as _cfg
+    target = Path(path or getattr(_cfg, "WORK_PATH", task_dir_fallback()))
+    try:
+        free_mb = _sh.disk_usage(str(target)).free / (1024 * 1024)
+    except Exception:
+        return float("inf"), True        # cannot measure — do not block work
+    floor = float(getattr(_cfg, "WATCHDOG_MIN_FREE_MB", 1024) or 0)
+    need = max(floor, float(required_mb or 0))
+    return free_mb, free_mb >= need
+
+
+def task_dir_fallback() -> Path:
+    return Path(tempfile.gettempdir())
+
+
+def _size(path, default: int = 0) -> int:
+    """File size in bytes, 0 when it cannot be stat'd.
+
+    Used to reject empty outputs: a 0-byte container after an exit-0 merge is a
+    failed download, not an episode.
+    """
+    try:
+        return path.stat().st_size
+    except OSError:
+        return default
+
+
 def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: str,
                     title: str, progress_queue, dl_type: str = "sub") -> str:
     """Download one stream (m3u8/mp4) and return the final file path."""
     task_dir.mkdir(parents=True, exist_ok=True)
+
+    # Refuse to start when the volume is already critically full: failing fast
+    # with a clear message beats a mid-transfer ENOSPC that corrupts the task.
+    free_mb, ok = check_disk_space(path=task_dir)
+    if not ok:
+        msg = (f"Not enough disk space to download: {free_mb:.0f} MB free. "
+               f"Clean up old downloads and retry.")
+        try:
+            progress_queue.put({"error": msg})
+        except Exception:
+            pass
+        raise InsufficientDiskSpace(msg)
     binary = _find_binary()
     is_re = "N_m3u8DL-RE" in binary
 
@@ -198,14 +250,21 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
         for i in range(0, len(header_args) - 1, 2):
             if header_args[i] == "-H":
                 ff_header_args += ["-headers", header_args[i + 1] + "\r\n"]
-        proc = subprocess.run(
-            [ff_retry, "-y", *ff_header_args, "-i", stream_url, "-c", "copy",
-             str(task_dir / f"{save_name}.mkv")],
-            capture_output=True, text=True, env=env, cwd=str(task_dir),
-        )
-        code = proc.returncode
-        _cerr = [ln for ln in (proc.stderr or "").strip().splitlines()
-                 if ln.strip() and not ln.strip().startswith("lib")]
+        try:
+            proc = subprocess.run(
+                [ff_retry, "-y", *ff_header_args, "-i", stream_url, "-c", "copy",
+                 str(task_dir / f"{save_name}.mkv")],
+                capture_output=True, text=True, env=env, cwd=str(task_dir),
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            # A missing fallback executable must not hide the original binary's
+            # diagnostics (or turn a useful download error into FileNotFoundError).
+            code = 127
+            _cerr = [f"[ffmpeg-retry] {type(exc).__name__}: {exc}"]
+        else:
+            code = proc.returncode
+            _cerr = [ln for ln in (proc.stderr or "").strip().splitlines()
+                     if ln.strip() and not ln.strip().startswith("lib")]
         _out_tail = _re_tail + ["[ffmpeg-retry]"] + _cerr[-6:]
 
     def _fail(msg: str) -> RuntimeError:
@@ -231,6 +290,13 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
                  else segments).append(p)
     except OSError:
         pass
+    # A zero-byte container is NOT a success. Some N_m3u8DL-RE builds exit 0
+    # after a merge their internal ffmpeg silently failed, leaving a 0-byte
+    # .mkv. That empty file used to be returned as the episode: the pipeline
+    # uploaded an empty video and the .ts segments sitting next to it — a fully
+    # recoverable download — were never looked at. The merge fallback below
+    # already required a non-empty file; this path did not.
+    containers = [c for c in containers if _size(c) > 0]
     if containers:
         containers.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         return str(containers[0])
@@ -240,6 +306,7 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
     # internal ffmpeg call failed silently. If raw .ts segments landed, the
     # episode is not lost: byte-concat them (MPEG-TS is concat-safe) and
     # remux to .mkv ourselves.
+    segments = [seg for seg in segments if _size(seg) > 0]
     if segments:
         import shutil as _sh
         try:

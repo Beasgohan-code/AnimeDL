@@ -12,6 +12,7 @@ import asyncio
 import shutil
 import logging
 import pathlib
+import html
 from asyncio import sleep
 from time import time
 from leechbot import OWNER, app
@@ -19,10 +20,10 @@ from natsort import natsorted
 from datetime import datetime
 from os import makedirs, path as ospath
 from leechbot.uploader.telegram import upload_file, upload_photos_batch  # Added import
-from pyrogram import types
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
+from wzgram import types
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 from leechbot.utility.variables import BOT, MSG, BotTimes, Messages, Paths, Transfer
-from leechbot.utility.converters import archive, extract, videoConverter, sizeChecker
+from leechbot.utility.converters import archive, extract, videoConverter, metadataConverter, sizeChecker
 from leechbot.utility.helper import fileType, getSize, getTime, keyboard, shortFileName, sizeUnit, sysINFO, _strip_sysinfo
 
 logger = logging.getLogger(__name__)
@@ -134,9 +135,19 @@ async def Leech(folder_path: str, remove: bool):
 
     # Convert videos if needed
     for f in natsorted(files):
-        file_path = ospath.join(folder_path, f)
-        if BOT.Options.convert_video and fileType(file_path) == "video":
-            file_path = await videoConverter(file_path)
+        # `f` already includes folder_path — glob() returns paths rooted at the
+        # pattern base, whether that base is absolute or relative. Joining it
+        # back onto folder_path doubled the prefix, so fileType() saw a missing
+        # file, video conversion was silently skipped, and the upload ran
+        # against a path that does not exist.
+        file_path = f
+        if fileType(file_path) == "video":
+            if BOT.Options.convert_video:
+                file_path = await videoConverter(file_path)
+            # Metadata is a stream-copy step and can also run when conversion
+            # is disabled, so title/author/caption controls remain useful for
+            # already-MP4/MKV downloads.
+            file_path = await metadataConverter(file_path)
 
     Transfer.total_down_size = getSize(folder_path)
 
@@ -148,7 +159,7 @@ async def Leech(folder_path: str, remove: bool):
     other_files = []
 
     for f in natsorted(files):
-        file_path = ospath.join(folder_path, f)
+        file_path = f
         if fileType(file_path) == "photo":
             photo_files.append(file_path)
         else:
@@ -182,8 +193,11 @@ async def Leech(folder_path: str, remove: bool):
                 except Exception as e:
                     logger.error(f"Status update error: {e}")
 
-                await upload_file(photo_path, photo_name)
-                Transfer.up_bytes.append(os.stat(photo_path).st_size)
+                _sent = await upload_file(photo_path, photo_name)
+                if _sent is not False:
+                    Transfer.up_bytes.append(os.stat(photo_path).st_size)
+                else:
+                    logger.warning("photo %s did not upload — not counted", photo_name)
 
                 if remove and ospath.exists(photo_path):
                     os.remove(photo_path)
@@ -219,8 +233,9 @@ async def Leech(folder_path: str, remove: bool):
                 except Exception as e:
                     logger.info(e)
 
-                await upload_file(new_path, file_name)
-                Transfer.up_bytes.append(os.stat(new_path).st_size)
+                _sent = await upload_file(new_path, file_name)
+                if _sent is not False:
+                    Transfer.up_bytes.append(os.stat(new_path).st_size)
                 count += 1
 
             shutil.rmtree(Paths.temp_zpath, ignore_errors=True)
@@ -255,8 +270,14 @@ async def Leech(folder_path: str, remove: bool):
                 logger.error(f"Status update error: {e}")
 
             file_size = os.stat(new_path).st_size
-            await upload_file(new_path, file_name)
-            Transfer.up_bytes.append(file_size)
+            _sent = await upload_file(new_path, file_name)
+            if _sent is not False:
+                Transfer.up_bytes.append(file_size)
+            else:
+                # The upload raised and was reported to the user; make sure the
+                # failure surfaces in the task summary rather than looking clean.
+                logger.error("upload of %s failed — excluded from transfer totals",
+                             file_name)
 
             # Auto-screenshot: extract before cleanup while file still on disk
             if BOT.Setting.auto_screenshot and fileType(new_path) == "video":
@@ -340,8 +361,19 @@ async def Unzip_Handler(down_path: str, remove: bool):
 
     filenames = [str(p) for p in pathlib.Path(down_path).glob("**/*") if p.is_file()]
 
+    if not filenames:
+        # Say something. An empty source directory used to leave this handler
+        # doing nothing at all, so the task moved on to an upload step with no
+        # files and the user only saw an empty "finished" card.
+        logger.warning("Unzip handler: nothing to extract under %s", down_path)
+
     for f in natsorted(filenames):
-        short_path = ospath.join(down_path, f)
+        # `f` already includes down_path — glob() returns paths rooted at the
+        # pattern base. Joining it back doubled the prefix whenever down_path
+        # was relative (a user can pass one to /drupload, which assigns
+        # Paths.down_path = <what they typed>), so exists() was False for every
+        # file and the whole unzip silently produced nothing.
+        short_path = f
         if not ospath.exists(Paths.temp_unzip_path):
             makedirs(Paths.temp_unzip_path)
 
@@ -354,6 +386,8 @@ async def Unzip_Handler(down_path: str, remove: bool):
                     await extract(short_path, remove)
                 else:
                     shutil.copy(short_path, Paths.temp_unzip_path)
+            else:
+                logger.warning("Unzip handler: missing file %s", short_path)
         except Exception as e:
             logger.error(f"Unzip handler error: {e}")
 
@@ -363,6 +397,23 @@ async def Unzip_Handler(down_path: str, remove: bool):
 # =============================================================================
 # Task Cancellation (unchanged)
 # =============================================================================
+def _support_markup(with_github: bool = False):
+    """Support buttons that never carry an empty URL.
+
+    Telegram rejects the entire message with Button_url_invalid when any url
+    button has an empty URL, so an unconfigured SUPPORT_CONTACT used to make
+    the cancel/done cards fail to send at all.
+    """
+    support = config.support_url()
+    rows = []
+    if support:
+        rows.append([InlineKeyboardButton("💬 Support", url=support)])
+    if with_github:
+        rows.append([InlineKeyboardButton(
+            "📂 GitHub ✨", url="https://github.com/Beasgohan-code/AnimeDL")])
+    return InlineKeyboardMarkup(rows) if rows else None
+
+
 async def cancelTask(reason: str):
     """
     Cancel the current running task.
@@ -374,6 +425,7 @@ async def cancelTask(reason: str):
 
     elapsed = getTime(int((datetime.now() - BotTimes.start_time).total_seconds()))
     mode_label = BOT.Mode.mode.capitalize() if BOT.Mode.mode else "Unknown"
+    display_reason = html.escape(uikit.neutralize_engines(reason), quote=False)
 
     src_line = f"• 🔗 <b>Source:</b> <a href=\"{Messages.src_link}\">Here</a>\n" if Messages.src_link else ""
 
@@ -381,7 +433,7 @@ async def cancelTask(reason: str):
         f"🚫 <b>Task Cancelled</b>\n\n"
         f"{src_line}"
         f"• 🎯 <b>Mode:</b> <code>{mode_label}</code>\n"
-        f"• ⚠️ <b>Reason:</b> <code>{reason}</code>\n"
+        f"• ⚠️ <b>Reason:</b> <code>{display_reason}</code>\n"
         f"• ⏱️ <b>Elapsed:</b> <code>{elapsed}</code>"
     )
 
@@ -399,6 +451,12 @@ async def cancelTask(reason: str):
 
         BOT.State.task_going = False
         logger.info("Task cancelled: %s", reason)
+        try:
+            import console_api
+            console_api.clear_progress()
+            console_api.add_activity(f"Task cancelled — {reason}", "warn")
+        except Exception:
+            pass
 
         # Clean up status message
         try:
@@ -412,12 +470,7 @@ async def cancelTask(reason: str):
                 chat_id=OWNER,
                 text=text,
                 link_preview_options=types.LinkPreviewOptions(is_disabled=True),
-                reply_markup=InlineKeyboardMarkup([
-                    [
-                        InlineKeyboardButton("📣 Channel", url=config.SUPPORT_CONTACT),
-                        InlineKeyboardButton("Support 💬", url=config.SUPPORT_CONTACT),
-                    ]
-                ]),
+                reply_markup=_support_markup(),
             )
         except Exception as e:
             logger.error("Failed to send cancel notification: %s", e)
@@ -553,9 +606,18 @@ async def SendLogs(is_leech: bool):
         f"⚡ <b>Avg speed:</b> <code>{avg_speed}/s</code>",
         f"⏱️ <b>Time:</b> <code>{elapsed}</code>",
     ]
+    # A task that dropped files is not "complete" — say so, with the count.
+    missing = getattr(Transfer, "failed_uploads", None) or []
+    if missing:
+        rows.append(f"⚠️ <b>Not uploaded:</b> <code>{len(missing)}</code>")
+        headline = "<b>⚠️ TASK FINISHED WITH ERRORS</b>"
+        bar_line = f"<blockquote><code>{uikit.bar(100, 14)}</code>  Partial</blockquote>"
+    else:
+        headline = "<b>✅ TASK COMPLETE</b>"
+        bar_line = f"<blockquote><code>{uikit.bar(100, 14)}</code>  Done</blockquote>"
     summary = (
-        f"\n\n<b>✅ TASK COMPLETE</b>\n"
-        f"<blockquote><code>{uikit.bar(100, 14)}</code>  Done</blockquote>\n"
+        f"\n\n{headline}\n"
+        f"{bar_line}\n"
         + "\n".join(rows)
         + f"\n\n🤖 AnimeDL • v{config.VERSION}"
     )
@@ -574,15 +636,7 @@ async def SendLogs(is_leech: bool):
     try:
         await MSG.status_msg.edit_text(
             text=Messages.task_msg + summary,
-            reply_markup=InlineKeyboardMarkup([
-                [
-                    InlineKeyboardButton("📣 Channel", url=config.SUPPORT_CONTACT),
-                    InlineKeyboardButton("Support 💬", url=config.SUPPORT_CONTACT),
-                ],
-                [
-                    InlineKeyboardButton("📂 GitHub ✨", url="https://github.com/Beasgohan-code/AnimeDL"),
-                ]
-            ]),
+            reply_markup=_support_markup(with_github=True),
         )
     except Exception as e:
         logger.error("Failed to update status message: %s", e)
@@ -617,3 +671,14 @@ async def SendLogs(is_leech: bool):
 
     BOT.State.started = False
     BOT.State.task_going = False
+
+    # Console: task lifecycle → activity feed + clear live progress
+    try:
+        import console_api
+        from leechbot.utility.variables import BotStats
+        console_api.clear_progress()
+        console_api.add_activity(
+            f"Task finished — {BotStats.total_tasks} task(s) this session, "
+            f"{len(Transfer.sent_file)} file(s) delivered", "ok")
+    except Exception:
+        pass

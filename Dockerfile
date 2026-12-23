@@ -30,13 +30,16 @@ RUN apt-get update && \
         unar \
         unzip \
         curl \
+        ca-certificates \
         tini \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+# Install the direct Wzgram/Richgram stack; application imports use wzgram.
+RUN python3 -m pip install --upgrade pip && \
+    python3 -m pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
@@ -52,8 +55,9 @@ RUN chmod +x binary/N_m3u8DL-RE 2>/dev/null || true && \
 
 EXPOSE 8080
 
+# Liveness is independent of Telegram/Mongo readiness; Render uses /live too.
 HEALTHCHECK --interval=60s --timeout=10s --start-period=30s --retries=3 \
-    CMD curl -sf http://localhost:${PORT:-8080}/health || exit 1
+    CMD curl -sf "http://127.0.0.1:${PORT:-8080}/live" || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["python3", "main.py"]

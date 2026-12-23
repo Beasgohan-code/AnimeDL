@@ -12,8 +12,9 @@ for clarity, testability, and maintainability.
 
 import os
 import logging
+import html
 
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from leechbot.utility.variables import BOT, Paths
 from leechbot.utility.helper import send_settings
 import config
@@ -29,8 +30,9 @@ from .common import safe_answer
 # =============================================================================
 async def _handle_video_settings(client, callback_query):
     """Show video settings submenu."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+    current_format = str(getattr(BOT.Options, "video_out", "mp4") or "mp4").lower()
     keyboard = InlineKeyboardMarkup([
         [
             InlineKeyboardButton("✂️ Split", callback_data="split-true"),
@@ -41,9 +43,10 @@ async def _handle_video_settings(client, callback_query):
             InlineKeyboardButton("Skip ⏭️", callback_data="convert-false"),
         ],
         [
-            InlineKeyboardButton("🎬 Mp4", callback_data="mp4"),
-            InlineKeyboardButton("Mkv 📼", callback_data="mkv"),
+            InlineKeyboardButton(f"{'✅ ' if current_format == 'mp4' else ''}MP4", callback_data="mp4"),
+            InlineKeyboardButton(f"{'✅ ' if current_format == 'mkv' else ''}MKV", callback_data="mkv"),
         ],
+        [InlineKeyboardButton("🏷️ Metadata", callback_data="metadata")],
         [
             InlineKeyboardButton("👍 High Quality", callback_data="q-High"),
             InlineKeyboardButton("Low Quality 👎", callback_data="q-Low"),
@@ -55,8 +58,9 @@ async def _handle_video_settings(client, callback_query):
         f"<b>⚙️ Video Settings</b>\n\n"
         f"• 🔄 <b>Convert:</b> <code>{BOT.Setting.convert_video}</code>\n"
         f"• ✂️ <b>Split:</b> <code>{BOT.Setting.split_video}</code>\n"
-        f"• 🎬 <b>Format:</b> <code>{BOT.Options.video_out}</code>\n"
-        f"• 🔴 <b>Quality:</b> <code>{BOT.Setting.convert_quality}</code>",
+        f"• 🎬 <b>Output:</b> <code>{current_format.upper()}</code>\n"
+        f"• 🔴 <b>Quality:</b> <code>{BOT.Setting.convert_quality}</code>\n\n"
+        "<i>Output format applies when Convert is enabled. Metadata can also be added to MP4/MKV files without re-encoding.</i>",
         reply_markup=keyboard,
     )
     await safe_answer(callback_query)
@@ -66,7 +70,7 @@ async def _handle_video_settings(client, callback_query):
 # =============================================================================
 async def _handle_caption_settings(client, callback_query):
     """Show caption style submenu."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     keyboard = InlineKeyboardMarkup([
         [
@@ -96,31 +100,70 @@ async def _handle_caption_settings(client, callback_query):
 # Thumbnail Settings
 # =============================================================================
 async def _handle_thumb_settings(client, callback_query):
-    """Show thumbnail settings submenu."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    """Show file-picture mode and custom-image controls."""
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from media_utils import normalize_picture_mode
 
+    current = normalize_picture_mode(getattr(BOT.Setting, "file_picture_mode", "Auto"))
+    custom_set = bool(BOT.Setting.thumbnail)
     keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🗑️ Delete Thumbnail", callback_data="del-thumb")],
+        [
+            InlineKeyboardButton(f"{'✅ ' if current == 'Auto' else ''}Auto", callback_data="picture-auto"),
+            InlineKeyboardButton(f"{'✅ ' if current == 'Custom' else ''}Custom", callback_data="picture-custom"),
+            InlineKeyboardButton(f"{'✅ ' if current == 'Off' else ''}Off", callback_data="picture-off"),
+        ],
+        [InlineKeyboardButton("🗑️ Delete Custom Image", callback_data="del-thumb")],
         [InlineKeyboardButton("❰ Back", callback_data="back")],
     ])
 
-    thmb_status = "✅ Set" if BOT.Setting.thumbnail else "🚫 None"
     await callback_query.message.edit_text(
-        f"<b>🖼️ Thumbnail Settings</b>\n\n"
-        f"<b>Status:</b> {thmb_status}\n\n"
-        f"💡 Send an image to set as thumbnail.",
+        f"<b>🖼️ File Pictures</b>\n\n"
+        f"<b>Mode:</b> <code>{current}</code>\n"
+        f"<b>Custom image:</b> {'✅ Set' if custom_set else '🚫 None'}\n\n"
+        "<b>Auto</b> prefers your image, then uses a video frame.\n"
+        "<b>Custom</b> uses only your image. <b>Off</b> sends no picture.\n\n"
+        "💡 Send a private photo to save a custom image.",
+        reply_markup=keyboard,
+    )
+    await safe_answer(callback_query)
+
+
+async def _handle_metadata_settings(client, callback_query):
+    """Show metadata and caption-template controls."""
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+    enabled = bool(BOT.Setting.metadata_enabled)
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton(
+            f"{'✅ ' if enabled else ''}Metadata: {'On' if enabled else 'Off'}",
+            callback_data="metadata-toggle",
+        )],
+        [InlineKeyboardButton("🏷️ Title template", callback_data="metadata-title")],
+        [InlineKeyboardButton("✍️ Author", callback_data="metadata-author")],
+        [InlineKeyboardButton("💬 Caption / comment", callback_data="metadata-caption")],
+        [InlineKeyboardButton("❰ Back", callback_data="back")],
+    ])
+    await callback_query.message.edit_text(
+        f"<b>🏷️ Metadata Settings</b>\n\n"
+        f"<b>Status:</b> <code>{'On' if enabled else 'Off'}</code>\n"
+        f"<b>Title:</b> <code>{html.escape(BOT.Setting.metadata_title or 'automatic filename', quote=False)}</code>\n"
+        f"<b>Author:</b> <code>{html.escape(BOT.Setting.metadata_author or 'none', quote=False)}</code>\n"
+        f"<b>Caption / comment:</b> <code>{html.escape(BOT.Setting.metadata_caption or 'none', quote=False)}</code>\n\n"
+        "<i>Templates support {title}, {filename}, {name}, {episode} and {author}. "
+        "Metadata is embedded by stream copy; the caption template also styles the upload caption.</i>",
         reply_markup=keyboard,
     )
     await safe_answer(callback_query)
 
 async def _handle_delete_thumb(client, callback_query):
     """Delete the stored thumbnail."""
-    if BOT.Setting.thumbnail and os.path.exists(Paths.THMB_PATH):
+    if os.path.exists(Paths.THMB_PATH):
         try:
             os.remove(Paths.THMB_PATH)
         except OSError as e:
             logger.warning("Failed to delete thumbnail: %s", e)
     BOT.Setting.thumbnail = False
+    BOT.Setting.media_options_enabled = True
     await send_settings(client, callback_query.message, callback_query.message.id, False)
     await safe_answer(callback_query, "Thumbnail deleted ✓")
 
@@ -129,7 +172,7 @@ async def _handle_delete_thumb(client, callback_query):
 # =============================================================================
 async def _handle_autodelete_menu(client, callback_query):
     """Show auto-delete settings submenu."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     keyboard = InlineKeyboardMarkup([
         [
@@ -155,7 +198,7 @@ async def _handle_autodelete_menu(client, callback_query):
 # =============================================================================
 async def _handle_photo_mode_menu(client, callback_query):
     """Show photo upload mode submenu."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     current = BOT.Setting.photo_mode
     keyboard = InlineKeyboardMarkup([
@@ -184,7 +227,7 @@ async def _handle_photo_mode_menu(client, callback_query):
 # =============================================================================
 async def _handle_screenshot_menu(client, callback_query):
     """Show auto-screenshot settings submenu."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     status = "✅ ON" if BOT.Setting.auto_screenshot else "❌ OFF"
     keyboard = InlineKeyboardMarkup([

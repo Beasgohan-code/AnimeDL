@@ -15,7 +15,7 @@ from time import time
 from datetime import datetime
 from pathlib import Path
 from collections import deque
-from pyrogram.types import Message
+from wzgram.types import Message
 
 
 # =============================================================================
@@ -43,13 +43,34 @@ class BOT:
         prefix: str = ""
         suffix: str = ""
         thumbnail: bool = False
+        # File pictures are independent from photo gallery batching.  Auto
+        # prefers a saved custom image and otherwise uses a video frame;
+        # Custom requires the saved image; Off suppresses every thumbnail.
+        file_picture_mode: str = "Auto"
         photo_mode: str = "Group"  # "Group" (batch of 10) or "Single" (one by one)
+        # Output container and optional metadata preferences.  Options mirrors
+        # these for the active task; callbacks keep both classes in sync.
+        video_out: str = "mp4"
+        metadata_enabled: bool = False
+        metadata_title: str = ""
+        metadata_author: str = ""
+        metadata_caption: str = ""
+        # The anime pipeline predates these leech preferences.  This opt-in
+        # flag lets explicitly configured options apply there without changing
+        # the default anime output/container behavior.
+        media_options_enabled: bool = False
         auto_delete: bool = False
         auto_delete_delay: int = 30
         autorename_template: str = ""
         auto_screenshot: bool = False
         screenshot_count: int = 5
         screenshot_watermark: str = ""
+        # yt-dlp quality. This lives here because it is a *preference* that
+        # survives across tasks: the picker writes it, and it used to land on
+        # this class purely by accident (no attribute existed), while the
+        # downloader read BOT.Options — which nothing ever assigned — so every
+        # download silently used "best" whatever the user chose.
+        ytdl_format: str = "bestvideo+bestaudio/best"
 
     class Options:
         """Runtime options for the current task (reset each task)."""
@@ -59,6 +80,11 @@ class BOT:
         is_split: bool = True
         caption: str = "code"
         video_out: str = "mp4"
+        file_picture_mode: str = "Auto"
+        metadata_enabled: bool = False
+        metadata_title: str = ""
+        metadata_author: str = ""
+        metadata_caption: str = ""
         custom_name: str = ""
         file_name: str = ""
         zip_pswd: str = ""
@@ -81,7 +107,16 @@ class BOT:
         suffix: bool = False
         setting_autodelete_delay: bool = False
         set_ss_watermark: bool = False
+        metadata_title: bool = False
+        metadata_author: bool = False
+        metadata_caption: bool = False
         shutting_down: bool = False  # Set True when SIGINT/SIGTERM received — blocks new long tasks
+        # Wall-clock start of the running task. Only ever assigned by the task
+        # lifecycle, but it belongs here so the model of what the bot tracks is
+        # complete — an undeclared attribute is invisible to every reader.
+        started_at = None
+        # Telegram user whose preferences belong to the active/queued task.
+        request_user_id = None
 
 
 # =============================================================================
@@ -97,12 +132,23 @@ class DownloadQueue:
         self._queue: deque = deque()
         self._current = None
 
-    def add(self, links: list, mode: str = "leech", upload_type: str = "normal"):
-        """Add a batch of links to the queue."""
+    def add(self, links: list, mode: str = "leech", upload_type: str = "normal",
+            name: str = "", user_id: int | None = None):
+        """Add a batch of links to the queue.
+
+        ``name`` is the human label the UI shows for the item; it is derived
+        from the first link when the caller does not supply one so /queue never
+        renders "Unknown".
+        """
+        links = list(links or [])
+        if not name and links:
+            name = links[0].rstrip("/").rsplit("/", 1)[-1][:60] or links[0][:60]
         self._queue.append({
             "links": links,
             "mode": mode,
             "type": upload_type,
+            "name": name,
+            "user_id": user_id,
             "added_at": datetime.now(),
         })
 
@@ -113,6 +159,11 @@ class DownloadQueue:
             return self._current
         self._current = None
         return None
+
+    def requeue(self, item: dict):
+        """Put an item back at the head (used when a task could not start)."""
+        if item:
+            self._queue.appendleft(item)
 
     def peek(self):
         """Look at the next item without removing it."""
@@ -126,6 +177,16 @@ class DownloadQueue:
     def current(self):
         return self._current
 
+    def finish_current(self):
+        """Mark the in-flight item as done.
+
+        `next()` sets `_current` but nothing ever cleared it, so the UI kept
+        reporting "1 running now" — /queue said an active task existed and the
+        console's queue card showed `current: true` — for a task that had
+        finished. The queue itself is untouched.
+        """
+        self._current = None
+
     def clear(self):
         self._queue.clear()
         self._current = None
@@ -138,9 +199,14 @@ class DownloadQueue:
         """Return a list summary of queued items."""
         items = []
         for i, item in enumerate(self._queue, 1):
-            link_count = len(item["links"])
-            first_link = item["links"][0][:60] if item["links"] else "N/A"
-            items.append(f"  {i}. `{first_link}{'...' if len(item['links'][0]) > 60 else ''}` ({link_count} link{'s' if link_count > 1 else ''})")
+            links = item.get("links") or []
+            link_count = len(links)
+            name = item.get("name") or (links[0][:60] if links else "N/A")
+            kind = item.get("mode", "leech")
+            items.append(
+                f"  {i}. <code>{name}</code> "
+                f"({link_count} link{'s' if link_count != 1 else ''}, {kind})"
+            )
         return items
 
 
@@ -205,6 +271,7 @@ class Transfer:
     total_down_size: int = 0
     sent_file: list = []
     sent_file_names: list = []
+    failed_uploads: list = []   # names that never reached Telegram
     download_path: str = ""
 
 

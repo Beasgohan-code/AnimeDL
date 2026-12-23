@@ -181,8 +181,8 @@ class AnimeWorldIndiaSource(BaseProvider):
                          referer=f"{_live_base()}/anime/{slug}", api=True)
         try:
             data = resp.json()
-        except Exception:
-            raise SourceError("AnimeWorld IN: episode info returned non-JSON")
+        except Exception as exc:
+            raise SourceError("AnimeWorld IN: episode info returned non-JSON") from exc
         if not isinstance(data, dict) or data.get("error"):
             raise SourceError(f"AnimeWorld IN: episode info error: {str(data)[:60]}")
         grabber = data.get("grabber")

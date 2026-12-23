@@ -16,13 +16,13 @@ import logging
 from datetime import datetime
 from asyncio import get_running_loop
 
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from leechbot import app, OWNER
 from leechbot.utility.variables import BOT, MSG, BotTimes, Paths
 from leechbot.utility.handler import cancelTask
 from leechbot.utility.helper import send_settings, sysINFO, sysINFO_full, status_keyboard
 import config
-from pyrogram import types
+from wzgram import types
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ from .common import safe_answer
 # =============================================================================
 async def _handle_upload_type(client, callback_query, data: str):
     """Handle upload type selection (normal/zip/unzip/undzip)."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
     from leechbot.utility.task_manager import taskScheduler
 
     # Bail if bot is shutting down — the dispatcher drains pending callbacks
@@ -85,14 +85,18 @@ async def _handle_upload_type(client, callback_query, data: str):
     try:
         await BOT.TASK
     finally:
-        BOT.State.task_going = False
+        # Only release the flag if no queued task has already claimed it —
+        # the queue drain starts the next task from inside taskScheduler(),
+        # so an unconditional reset here would mark a running task as idle.
+        if not BOT.State.started:
+            BOT.State.task_going = False
 
 # =============================================================================
 # YTDL Confirmation
 # =============================================================================
 async def _handle_ytdl_confirm(client, callback_query, data: str):
     """Handle YT-DLP mode confirmation."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
     from leechbot.utility.task_manager import taskScheduler
 
     BOT.Mode.ytdl = data == "ytdl-true"
@@ -104,7 +108,7 @@ async def _handle_ytdl_confirm(client, callback_query, data: str):
 
     MSG.status_msg = await app.send_message(
         chat_id=OWNER,
-        text="<b>🚀 Initializing YT-DLP Download...</b>\n\nPlease wait while I prepare your download",
+        text="<b>🚀 Preparing your download...</b>\n\nPlease wait while I prepare your files",
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel")]]
         ),
@@ -120,5 +124,9 @@ async def _handle_ytdl_confirm(client, callback_query, data: str):
     try:
         await BOT.TASK
     finally:
-        BOT.State.task_going = False
+        # Only release the flag if no queued task has already claimed it —
+        # the queue drain starts the next task from inside taskScheduler(),
+        # so an unconditional reset here would mark a running task as idle.
+        if not BOT.State.started:
+            BOT.State.task_going = False
 

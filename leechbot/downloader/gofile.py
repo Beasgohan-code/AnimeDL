@@ -47,7 +47,7 @@ async def _download_file(url: str, dest: str, filename: str, file_num: int, tota
             downloaded = 0
 
             Messages.status_head = (
-                f"<b>📥 GoFile</b> <code>{file_num}/{total}</code>\n\n"
+                f"<b>📥 Downloading</b> <code>{file_num}/{total}</code>\n\n"
                 f"<code>{filename}</code>\n"
             )
 
