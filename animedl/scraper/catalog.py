@@ -37,6 +37,24 @@ SEARCH_TIMEOUT = 8.0
 SEARCH_DEADLINE = 12.0
 
 
+def _provider_source_keys() -> list[str]:
+    """Sources whose search/episode/download flow lives in ``anime_sources``.
+
+    The catalog predates those adapters and has a few overlapping, much simpler
+    HTML scrapers.  Prefer the maintained provider engine for the overlapping
+    keys; the generic catalog remains available for sources it alone supports.
+    """
+    from anime_sources.base import SOURCE_CYCLE
+
+    keys = [key for key in SOURCE_CYCLE if key not in ("animetsu", "aniwatch")]
+    keys += ["consumet", "aniwatchapi"]
+    return list(dict.fromkeys(keys))
+
+
+def _legacy_source_keys() -> list[str]:
+    return ["animetsu", "aniwatch"]
+
+
 def _clean(value: Any) -> str:
     return " ".join(str(value or "").split())
 
@@ -217,7 +235,13 @@ def _adult_permission(allow_adult: bool | None) -> bool:
 
 
 async def search_site(key: str, query: str, allow_adult: bool | None = None) -> list[dict[str, Any]]:
-    """Search one source without allowing a bad site to break the others."""
+    """Search one source without allowing a bad site to break the others.
+
+    Provider-backed rows deliberately keep ``catalog=False``.  Telegram's
+    existing namespaced-id callback then uses the provider episode list and
+    provider downloader, rather than sending a provider result through the
+    generic catalog scraper.
+    """
     query = _clean(query)
     if not query:
         return []
@@ -225,8 +249,31 @@ async def search_site(key: str, query: str, allow_adult: bool | None = None) -> 
     site = anime_sites.SITES.get(key)
     if site and site.adult and not _adult_permission(allow_adult):
         return []
+    provider_keys = _provider_source_keys()
+    legacy_keys = _legacy_source_keys()
+    provider_backed = key in provider_keys or key in legacy_keys
     try:
-        if key == "allanime":
+        if key in provider_keys:
+            from anime_sources import search_provider
+            from anime_sources.base import SOURCE_NAMES
+
+            rows = await asyncio.to_thread(search_provider, key, query)
+            rows = [
+                {**raw, "source": SOURCE_NAMES.get(key, key), "provider": key,
+                 "catalog": False}
+                for raw in rows or [] if isinstance(raw, dict)
+            ]
+        elif key in legacy_keys:
+            from .search import search_anime
+
+            rows = await asyncio.to_thread(search_anime, query, key)
+            rows = [
+                {**raw, "source": key, "provider": key, "catalog": False}
+                for raw in rows or [] if isinstance(raw, dict)
+            ]
+        elif key == "allanime":
+            # Retained for callers that explicitly use the old private
+            # adapter; normal AllAnime searches take the provider branch above.
             rows = await asyncio.to_thread(_allanime_search, query)
         elif key == "animepahe":
             rows = await asyncio.to_thread(_pahe_search, query)
@@ -244,6 +291,13 @@ async def search_site(key: str, query: str, allow_adult: bool | None = None) -> 
         row = _result(raw, key)
         if not row:
             continue
+        if provider_backed:
+            row.update({
+                "catalog": False,
+                "provider": key,
+                "source": raw.get("source") or key,
+                "type": raw.get("type") or "ANIME",
+            })
         marker = (row["title"].lower(), row["source"].lower(), row["id"])
         if marker not in seen:
             seen.add(marker)
@@ -304,23 +358,34 @@ def rank_search_results(query: str, rows: list[dict[str, Any]]) -> list[dict[str
 
 async def search_all(query: str, keys: list[str] | None = None,
                      deadline: float = SEARCH_DEADLINE,
-                     allow_adult: bool | None = None) -> list[dict[str, Any]]:
-    """Search sources concurrently with bounded, resilient source scheduling.
+                     allow_adult: bool | None = None, progress=None,
+                     on_found=None, on_source=None) -> list[dict[str, Any]]:
+    """Search sources concurrently and optionally stream each completion.
 
-    A slow first group used to consume the semaphore and the whole deadline,
-    starving every later source.  The first group is now explicitly bounded;
-    the remaining sources get the rest of the same overall deadline.  Explicit
-    source selections are always searched, while an all-source search skips
-    sources already cooling down when healthy alternatives exist.  The overall
-    deadline still bounds the search, so slow sources can be partial rather
-    than blocking the response forever.
+    ``progress(done, total)`` reports source completions, ``on_source(key,
+    outcome, done, total)`` identifies the source that finished, and
+    ``on_found(fresh_rows, total_rows)`` publishes new results immediately.
+    Callbacks may be synchronous or async and are isolated from the search.
+    With ``on_found`` the result order is completion order: Telegram has already
+    shown those rows, so re-ranking them later would invalidate ``anime_ix_*``
+    buttons.  Non-streaming callers retain the relevance-ranked result order.
     """
     query = _clean(query)
     if not query:
         return []
     enabled = _adult_permission(allow_adult)
-    available = ["allanime", "animepahe"] + [
-        key for key, site in anime_sites.SITES.items() if enabled or not site.adult
+    provider_keys = _provider_source_keys()
+    legacy_keys = _legacy_source_keys()
+    all_available = provider_keys + [
+        key for key, site in anime_sites.SITES.items()
+        if (enabled or not site.adult) and key not in provider_keys + legacy_keys
+    ] + legacy_keys
+    all_available = list(dict.fromkeys(all_available))
+    # Legacy callbacks use the currently selected source.  Keep those entries
+    # available for an explicit source selection, but don't mix ambiguous
+    # legacy rows into an all-source result list.
+    available = all_available if keys else [
+        key for key in all_available if key not in legacy_keys
     ]
     # Preserve the caller's order for explicit selections and remove duplicates.
     wanted = list(dict.fromkeys(keys or available))
@@ -331,10 +396,17 @@ async def search_all(query: str, keys: list[str] | None = None,
         active = wanted
     else:
         priority = getattr(anime_sites, "PRIORITY", [])
+
         def source_order(key):
-            special = 0 if key in ("allanime", "animepahe") else 1
+            # Keep the established engine primaries first, then interleave the
+            # remaining providers with the generic priority list.  Giving all
+            # providers the first 12 lanes would starve catalog-only sources
+            # when those providers are blocked.
+            primary = key in {"allanime", "animepahe", "hianime"}
+            special = 0 if primary else 1
             try:
-                rank = priority.index(key)
+                rank = (provider_keys.index(key) if key in provider_keys
+                        else priority.index(key))
             except ValueError:
                 rank = len(priority)
             return (anime_sites.health_rank(key), special, rank, key)
@@ -344,8 +416,42 @@ async def search_all(query: str, keys: list[str] | None = None,
         active = healthy or wanted
 
     loop = asyncio.get_running_loop()
-    end = loop.time() + max(0.1, float(deadline))
     out, seen = [], set()
+    done = 0
+    callback_tasks = set()
+
+    def callback_done(task):
+        callback_tasks.discard(task)
+        if task.cancelled():
+            return
+        try:
+            exc = task.exception()
+        except Exception:
+            exc = None
+        if exc is not None:
+            log.debug("search progress callback failed: %r", exc)
+
+    async def notify(callback, *args):
+        if callback is None:
+            return
+        try:
+            result = callback(*args)
+            if asyncio.iscoroutine(result):
+                # Do not let a slow Telegram edit consume the provider
+                # deadline.  The tasks are drained before search_all returns,
+                # so callback state is still complete for the caller.
+                task = asyncio.create_task(result)
+                callback_tasks.add(task)
+                task.add_done_callback(callback_done)
+        except Exception as exc:
+            # A deleted Telegram status message must not cancel a search.
+            log.debug("search progress callback failed: %r", exc)
+
+    # Publish the real active-source total even if every request times out.
+    # Start the source deadline afterwards: a slow Telegram edit is not a
+    # provider timeout and must not consume the search window.
+    await notify(progress, 0, len(active))
+    end = loop.time() + max(0.1, float(deadline))
 
     async def one(key: str, timeout: float):
         try:
@@ -356,8 +462,9 @@ async def search_all(query: str, keys: list[str] | None = None,
             return []
 
     async def run_batch(batch: list[str], batch_end: float):
+        nonlocal done
         queue = list(batch)
-        pending = set()
+        pending = {}
         try:
             while queue or pending:
                 while queue and len(pending) < SEARCH_LANES:
@@ -366,25 +473,35 @@ async def search_all(query: str, keys: list[str] | None = None,
                         break
                     key = queue.pop(0)
                     task = asyncio.create_task(one(key, min(SEARCH_TIMEOUT, left)))
-                    pending.add(task)
+                    pending[task] = key
                 if not pending:
                     break
                 left = batch_end - loop.time()
                 if left <= 0:
                     break
-                finished, pending = await asyncio.wait(
-                    pending, timeout=left, return_when=asyncio.FIRST_COMPLETED
+                finished, _ = await asyncio.wait(
+                    set(pending), timeout=left, return_when=asyncio.FIRST_COMPLETED
                 )
                 if not finished:
                     break
                 for task in finished:
+                    key = pending.pop(task)
                     try:
                         rows = task.result() or []
                     except Exception:
                         rows = []
+                    rows = [
+                        row for row in rows
+                        if isinstance(row, dict) and row.get("title") and row.get("id")
+                    ]
+                    if on_found is not None:
+                        rows = rank_search_results(query, rows)
+                    done += 1
+                    outcome = f"{len(rows)} found" if rows else "no results"
+                    await notify(on_source, key, outcome, done, len(active))
+                    await notify(progress, done, len(active))
+                    fresh = []
                     for row in rows:
-                        if not isinstance(row, dict) or not row.get("title") or not row.get("id"):
-                            continue
                         marker = (
                             _search_text(row["title"]),
                             str(row.get("source") or "").lower(),
@@ -393,6 +510,9 @@ async def search_all(query: str, keys: list[str] | None = None,
                         if marker not in seen:
                             seen.add(marker)
                             out.append(row)
+                            fresh.append(row)
+                    if fresh and on_found is not None:
+                        await notify(on_found, fresh, len(out))
         finally:
             for task in pending:
                 if not task.done():
@@ -407,7 +527,13 @@ async def search_all(query: str, keys: list[str] | None = None,
     await run_batch(first, first_end)
     if len(active) > len(first):
         await run_batch(active[len(first):], end)
-    return rank_search_results(query, out)[:150]
+    # Async progress callbacks (notably Telegram edits) are allowed to finish
+    # after the source deadline, but never after the search result is returned.
+    while callback_tasks:
+        await asyncio.gather(*list(callback_tasks), return_exceptions=True)
+    if on_found is None:
+        out = rank_search_results(query, out)
+    return out[:150]
 
 
 async def series(sid: str, allow_adult: bool | None = None) -> dict[str, Any] | None:
@@ -663,13 +789,31 @@ def is_adult_url(value: str) -> bool:
 
 
 def source_rows(include_adult: bool = True) -> list[dict[str, Any]]:
-    """Serializable source catalog for /sources and settings menus."""
-    rows = [
-        {"key": "allanime", "name": "AllAnime", "adult": False, "base_url": ALLANIME_WEB_BASE},
-        {"key": "animepahe", "name": "AnimePahe", "adult": False, "base_url": "https://animepahe.ru"},
-    ]
-    rows += [
-        {"key": key, "name": site.name, "adult": site.adult, "base_url": site.base_url}
-        for key, site in anime_sites.SITES.items() if include_adult or not site.adult
-    ]
+    """Serializable source catalog for /sources and settings menus.
+
+    Include the maintained providers and the two legacy sources as selectable
+    keys too.  Otherwise a setting such as ``hianime`` or ``animetsu`` is
+    silently discarded by the search handler's validity check.
+    """
+    from anime_sources.base import SOURCE_NAMES
+
+    rows = []
+    seen = set()
+
+    def add(key: str, name: str, adult: bool = False, base_url: str = ""):
+        if key in seen or (not include_adult and adult):
+            return
+        seen.add(key)
+        rows.append({"key": key, "name": name, "adult": bool(adult),
+                     "base_url": base_url})
+
+    for key in _provider_source_keys():
+        add(key, SOURCE_NAMES.get(key, key),
+            base_url=ALLANIME_WEB_BASE if key == "allanime" else
+            "https://animepahe.ru" if key == "animepahe" else "")
+    for key, site in anime_sites.SITES.items():
+        if key not in seen:
+            add(key, site.name, site.adult, site.base_url)
+    for key in _legacy_source_keys():
+        add(key, SOURCE_NAMES.get(key, key))
     return rows

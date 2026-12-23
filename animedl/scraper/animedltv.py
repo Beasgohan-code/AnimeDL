@@ -268,6 +268,15 @@ class LegacyAnimeTVDownloader:
             return self._download_with_retry(url, quality=quality, name_override=name_override, season_override=season_override, ep_num_override=ep_num_override)
 
     def _download_with_retry(self, url, quality="auto", name_override=None, season_override=None, ep_num_override=None, max_retries=3):
+        # The provider engine has its own resolve retry and cross-source
+        # recovery.  Do not wrap it in the legacy three-attempt loop, which
+        # would discard the useful error and repeat an already failed resolve.
+        from anime_sources import is_provider_url
+        if is_provider_url(url):
+            return self._download_single_episode(
+                url, quality=quality, name_override=name_override,
+                season_override=season_override, ep_num_override=ep_num_override,
+            )
         for i in range(max_retries):
             try:
                 if self._download_single_episode(url, quality=quality, name_override=name_override, season_override=season_override, ep_num_override=ep_num_override):
@@ -295,7 +304,9 @@ class LegacyAnimeTVDownloader:
         # ── Multi-source engine (hianime / allanime / gogo / animepahe / remote) ──
         from anime_sources import is_provider_url, download_provider_episode
         if is_provider_url(url):
-            download_provider_episode(
+            # Preserve the provider engine's result.  Returning True here
+            # unconditionally hid a failed download from the retry loop.
+            return download_provider_episode(
                 url,
                 download_path=self.download_path,
                 progress_queue=self.progress_queue,
@@ -304,7 +315,6 @@ class LegacyAnimeTVDownloader:
                 season_override=season_override,
                 ep_num_override=ep_num_override,
             )
-            return True
 
         ep_id = self.get_episode_id(url)
         if not ep_id:
@@ -755,6 +765,45 @@ class AnimeTVDownloader:
     def _is_catalog(value):
         return isinstance(value, str) and value.startswith("catalog://")
 
+    @staticmethod
+    def _is_provider(value):
+        if not isinstance(value, str):
+            return False
+        from anime_sources import is_provider_url
+        try:
+            return is_provider_url(value)
+        except Exception:
+            return False
+
+    def _provider_download(self, url, quality="auto", name_override=None,
+                           season_override=None, ep_num_override=None):
+        """Use the provider engine without the legacy retry wrapper.
+
+        Provider resolution already retries and performs cross-source recovery.
+        Routing it through ``LegacyAnimeTVDownloader`` added three more attempts
+        and replaced the useful provider error with the generic final message.
+        """
+        from anime_sources import download_provider_episode
+
+        if str(quality).lower() == "all":
+            success = False
+            for wanted in ("360", "720", "1080"):
+                if self._provider_download(
+                        url, quality=wanted, name_override=name_override,
+                        season_override=season_override,
+                        ep_num_override=ep_num_override):
+                    success = True
+            return success
+        return download_provider_episode(
+            url,
+            download_path=Path(self.download_path),
+            progress_queue=self.progress_queue or Queue(),
+            quality=quality,
+            name_override=name_override,
+            season_override=season_override,
+            ep_num_override=ep_num_override,
+        )
+
     def list_episodes(self, value):
         if self._is_catalog(value):
             return self._catalog_route().list_episodes(value)
@@ -764,6 +813,10 @@ class AnimeTVDownloader:
                          season_override=None, ep_num_override=None):
         if self._is_catalog(url):
             return self._catalog_route().download_episode(
+                url, quality=quality, name_override=name_override,
+                season_override=season_override, ep_num_override=ep_num_override)
+        if self._is_provider(url):
+            return self._provider_download(
                 url, quality=quality, name_override=name_override,
                 season_override=season_override, ep_num_override=ep_num_override)
         return self._legacy_downloader().download_episode(

@@ -7,6 +7,7 @@ from animedl.telegram.rich_cards import (
 from richgram import rich_thinking
 import asyncio
 import re
+import time
 
 from animedl.core.database import db
 from animedl.scraper.search import search_anime
@@ -24,6 +25,116 @@ def _esc_query(value: str) -> str:
     """HTML-escape + length-limit a user query for display in a caption."""
     import html as _h
     return _h.escape((value or "").strip())[:80]
+
+
+async def _search_live(client, message, status_msg, query, keys, adult):
+    """Run a catalog search while publishing throttled rich/classic cards.
+
+    The catalog callbacks run on the Telegram event loop.  We keep the visible
+    list append-only so an intermediate ``anime_ix_*`` button always refers to
+    the same row as the final keyboard.  Telegram edits are rate-limited; the
+    final card is always forced through once the search finishes.
+    """
+    user_id = message.from_user.id
+    results = []
+    outcomes = {}
+    meta = {"done": 0, "total": len(keys) if keys else 0, "error": "",
+            "outcomes": outcomes, "final_delivered": False}
+    lock = asyncio.Lock()
+    last_edit = [0.0]
+    user_search_queries[user_id] = query
+    user_search_results[user_id] = []
+
+    async def publish(final=False, force=False):
+        nonlocal status_msg
+        delivered = False
+        async with lock:
+            now = time.monotonic()
+            if not final and not force and now - last_edit[0] < 1.0:
+                return
+            visible = results[:50]
+            total_label = meta["total"] or "…"
+            if visible:
+                card = search_card(query, visible)
+                if not final:
+                    card = ui.note(
+                        f"Live search · {meta['done']}/{total_label} sources checked"
+                    ) + card
+                markup = result_keyboard(visible)
+            else:
+                card = (
+                    ui.head("🔍 Searching anime", level=3)
+                    + ui.note(
+                        f"Multi-source search · <code>{_esc_query(query)}</code><br>"
+                        f"Checked {meta['done']}/{total_label} sources · "
+                        f"{len(results)} result(s)"
+                    )
+                    + rich_thinking()
+                )
+                markup = ui.kb([
+                    ui.btn("Cancel", "adl_cancel", icon="❌", color="danger")
+                ])
+            try:
+                updated = await show_card(
+                    client, status_msg, card, markup, edit=True
+                )
+                if updated is not None:
+                    status_msg = updated
+                    delivered = True
+            except Exception:
+                # A deleted/rate-limited status message must not stop sources.
+                pass
+            last_edit[0] = time.monotonic()
+        return delivered
+
+    async def on_progress(done, total):
+        meta["done"] = done
+        meta["total"] = total
+        await publish()
+
+    async def on_source(key, outcome, done, total):
+        outcomes[key] = outcome
+        meta["done"] = done
+        meta["total"] = total
+        await publish()
+
+    async def on_found(fresh, _total):
+        had_results = bool(results)
+        results.extend(fresh)
+        user_search_results[user_id] = results[:50]
+        # Always show the first result batch, even when sources finish in a
+        # burst; later batches remain throttled and the final card is forced.
+        await publish(force=not had_results)
+
+    try:
+        final_rows = await catalog.search_all(
+            query, keys=keys, allow_adult=adult,
+            progress=on_progress, on_source=on_source, on_found=on_found,
+        )
+    except Exception as exc:
+        # Keep the failure visible instead of leaving the thinking card up
+        # forever.  The normal empty-state renderer adds retry/settings buttons.
+        meta["error"] = str(exc) or exc.__class__.__name__
+        final_rows = []
+
+    # Some callers/mocks may not invoke callbacks.  Append only unseen rows;
+    # never re-rank the already displayed list and invalidate its indexes.
+    known = {
+        (str(row.get("id")), str(row.get("source")), str(row.get("title")))
+        for row in results
+    }
+    for row in final_rows or []:
+        marker = (str(row.get("id")), str(row.get("source")), str(row.get("title")))
+        if marker not in known:
+            results.append(row)
+            known.add(marker)
+    results = results[:50]
+    user_search_results[user_id] = results
+    if results:
+        delivered = await publish(final=True)
+        meta["final_delivered"] = delivered
+    return results, status_msg, meta
+
 
 @Client.on_message(filters.private & filters.text & ~filters.regex(r"^/"))
 async def handle_url(client: Client, message):
@@ -60,20 +171,27 @@ async def handle_url(client: Client, message):
         if keys and not set(keys) & valid_keys:
             keys = None
         adult = await adult_allowed(message.from_user.id)
-        results = await catalog.search_all(url, keys=keys, allow_adult=adult)
-        results = results[:50]
-        tried = [(active_source, f"{len(results)} found")]
-        user_search_queries[message.from_user.id] = url
+        results, status_msg, search_meta = await _search_live(
+            client, message, status_msg, url, keys, adult
+        )
         if not results:
-            tried_line = " · ".join(
-                f"{s}: {o}" for s, o in tried
-            )
+            source_names = {row["key"]: row["name"] for row in catalog.source_rows()}
+            recent = list(search_meta["outcomes"].items())[-6:]
+            tried = [
+                (source_names.get(key, key), outcome) for key, outcome in recent
+            ] or [(active_source, f"{len(results)} found")]
+            tried_line = " · ".join(f"{s}: {o}" for s, o in tried)
             import html as _html
+            error_line = (
+                f"<br>Search error: {_html.escape(search_meta['error'])}"
+                if search_meta.get("error") else ""
+            )
             empty_card = (
                 ui.head("❌ No anime found", level=3)
                 + ui.note(
                     f"Query: <code>{_esc_query(url)}</code><br>"
-                    f"Sources tried: {_html.escape(tried_line)}"
+                    f"Sources checked: {search_meta['done']}/{search_meta['total'] or '…'}<br>"
+                    f"Sources tried: {_html.escape(tried_line)}{error_line}"
                 )
                 + ui.details(
                     "💡 What to try",
@@ -97,7 +215,10 @@ async def handle_url(client: Client, message):
                 pass
             return
 
-        user_search_results[message.from_user.id] = results
+        if search_meta.get("final_delivered"):
+            # _search_live already rendered the final rich/classic card.
+            return
+
         # Result buttons retain global indexes: existing anime_ix_* callbacks
         # resolve them against this per-user, bounded result list.
         keyboard = result_keyboard(results)

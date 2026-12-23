@@ -364,6 +364,7 @@ def is_provider_url(url: str) -> bool:
         or "gogoanime" in u
         or "anitaku" in u
         or "animepahe" in u
+        or "tokyoinsider" in u
     )
 
 
@@ -417,6 +418,8 @@ def provider_id_for_url(url: str) -> str:
         return "aniwatchapi"
     if u.startswith("zangetsu://") or "zangetsu" in u:
         return "zangetsu"
+    if u.startswith("tokyoinsider://") or "tokyoinsider" in u:
+        return "tokyoinsider"
     # aniwatchtv.to runs the SAME platform as hianime (same /api/theme
     # paths) and is in our mirror fleet — legacy-flow URLs must resolve here,
     # not die with "No provider handles URL" (this exact gap made EVERY

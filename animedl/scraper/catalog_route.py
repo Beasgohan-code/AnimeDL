@@ -115,6 +115,10 @@ class CatalogRoute:
     def search_anime(self, query, limit=24):
         rows = asyncio.run(catalog.search_all(query, allow_adult=self.allow_adult))
         return [{
-            "title": row["title"], "id": row["id"], "type": "ANIME",
+            "title": row["title"], "id": row["id"],
+            "type": row.get("type") or "ANIME",
             "url": row.get("url") or "", "source": row.get("source", ""),
+            "catalog": row.get("catalog", True),
+            "provider": row.get("provider", ""),
+            "adult": bool(row.get("adult")),
         } for row in rows[:limit]]

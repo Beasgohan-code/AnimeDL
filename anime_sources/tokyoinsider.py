@@ -18,7 +18,7 @@ import re
 import time
 from difflib import SequenceMatcher
 from html import escape as _escape
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from bs4 import BeautifulSoup
@@ -111,13 +111,35 @@ class TokyoInsiderSource(BaseProvider):
                         title="Movie")]
 
     # --------------------------------------------------------------- resolve
-    def resolve(self, anime_id: str, ep_num: str, season: str = "1") -> ResolvedEpisode:
-        if not anime_id.startswith("/"):
-            anime_id = "/" + anime_id
-        if ep_num in ("1", "movie") and "/movie" in anime_id:
-            page_url = f"{BASE}{anime_id}/movie/1"
+    def resolve(self, anime_id: str, ep_num: str = None, season: str = "1",
+                mode: str = "sub") -> ResolvedEpisode:
+        """Resolve both provider-engine URLs and the legacy positional form.
+
+        The common engine calls ``resolve(url)`` or ``resolve(url, "dub")``;
+        older TokyoInsider callers used ``resolve(anime_id, ep_num, season)``.
+        Accept both without making the downloader special-case this provider.
+        """
+        if ep_num in ("sub", "dub", "raw"):
+            mode, ep_num = ep_num, None
+        raw = str(anime_id or "")
+        if raw.startswith(BASE):
+            raw = raw[len(BASE):]
+        elif raw.startswith(("http://", "https://")):
+            raw = urlsplit(raw).path
+        if not raw.startswith("/"):
+            raw = "/" + raw
+
+        path_match = re.search(r"/(?:episode|movie)/([0-9.]+)(?:[/?#]|$)", raw)
+        if ep_num is None:
+            ep_num = path_match.group(1) if path_match else "1"
+        movie = "/movie/" in raw or (ep_num == "movie")
+        anime_path = re.sub(r"/(?:episode|movie)/[0-9.]+.*$", "", raw).rstrip("/")
+        if not anime_path:
+            anime_path = "/"
+        if movie or (ep_num in ("1", "movie") and "/movie" in raw):
+            page_url = f"{BASE}{anime_path}/movie/1"
         else:
-            page_url = f"{BASE}{anime_id}/episode/{ep_num}"
+            page_url = f"{BASE}{anime_path}/episode/{ep_num}"
 
         soup = BeautifulSoup(self._get(page_url), "html.parser")
         inner = soup.find("div", id="inner_page")
@@ -158,8 +180,8 @@ class TokyoInsiderSource(BaseProvider):
             streams.append(Stream(url=href, quality=quality, audio="sub"))
 
         return ResolvedEpisode(
-            title=anime_id.strip("/").split("/")[-1].replace("-", " ").title(),
-            ep_num=ep_num,
+            title=anime_path.strip("/").split("/")[-1].replace("-", " ").title(),
+            ep_num=str(ep_num),
             season=season,
             streams=streams,
         )

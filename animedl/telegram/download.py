@@ -400,8 +400,12 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                 except Empty:
                     break
 
-            # Only break on error if there are NO active uploads left
-            if error[0] and active_uploads[0] <= 0 and progress_q.empty():
+            # A provider can report a failed quality and then finish another
+            # one (notably for quality=all).  Keep monitoring while the worker
+            # is alive so that later finished/upload events are not lost.
+            if (error[0] and not thread.is_alive()
+                    and active_uploads[0] <= 0 and progress_q.empty()
+                    and upload_q.empty()):
                 break
 
             while not upload_q.empty():
