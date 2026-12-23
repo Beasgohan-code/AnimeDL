@@ -149,4 +149,5 @@ async def cb_retry_search(client: Client, callback_query):
     try:
         await handle_url(client, shim)
     except Exception as e:
-        await client.send_message(user_id, f"<blockquote>❌ ʀᴇᴛʀʏ ꜰᴀɪʟᴇᴅ: {e}</blockquote>")
+        logger.error("Search retry failed: %s", e, exc_info=True)
+        await client.send_message(user_id, "<blockquote>❌ The retry could not be completed. Please try again.</blockquote>")

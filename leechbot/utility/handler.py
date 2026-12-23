@@ -12,6 +12,7 @@ import asyncio
 import shutil
 import logging
 import pathlib
+import html
 from asyncio import sleep
 from time import time
 from leechbot import OWNER, app
@@ -22,7 +23,7 @@ from leechbot.uploader.telegram import upload_file, upload_photos_batch  # Added
 from wzgram import types
 from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 from leechbot.utility.variables import BOT, MSG, BotTimes, Messages, Paths, Transfer
-from leechbot.utility.converters import archive, extract, videoConverter, sizeChecker
+from leechbot.utility.converters import archive, extract, videoConverter, metadataConverter, sizeChecker
 from leechbot.utility.helper import fileType, getSize, getTime, keyboard, shortFileName, sizeUnit, sysINFO, _strip_sysinfo
 
 logger = logging.getLogger(__name__)
@@ -140,8 +141,13 @@ async def Leech(folder_path: str, remove: bool):
         # file, video conversion was silently skipped, and the upload ran
         # against a path that does not exist.
         file_path = f
-        if BOT.Options.convert_video and fileType(file_path) == "video":
-            file_path = await videoConverter(file_path)
+        if fileType(file_path) == "video":
+            if BOT.Options.convert_video:
+                file_path = await videoConverter(file_path)
+            # Metadata is a stream-copy step and can also run when conversion
+            # is disabled, so title/author/caption controls remain useful for
+            # already-MP4/MKV downloads.
+            file_path = await metadataConverter(file_path)
 
     Transfer.total_down_size = getSize(folder_path)
 
@@ -419,6 +425,7 @@ async def cancelTask(reason: str):
 
     elapsed = getTime(int((datetime.now() - BotTimes.start_time).total_seconds()))
     mode_label = BOT.Mode.mode.capitalize() if BOT.Mode.mode else "Unknown"
+    display_reason = html.escape(uikit.neutralize_engines(reason), quote=False)
 
     src_line = f"• 🔗 <b>Source:</b> <a href=\"{Messages.src_link}\">Here</a>\n" if Messages.src_link else ""
 
@@ -426,7 +433,7 @@ async def cancelTask(reason: str):
         f"🚫 <b>Task Cancelled</b>\n\n"
         f"{src_line}"
         f"• 🎯 <b>Mode:</b> <code>{mode_label}</code>\n"
-        f"• ⚠️ <b>Reason:</b> <code>{reason}</code>\n"
+        f"• ⚠️ <b>Reason:</b> <code>{display_reason}</code>\n"
         f"• ⏱️ <b>Elapsed:</b> <code>{elapsed}</code>"
     )
 

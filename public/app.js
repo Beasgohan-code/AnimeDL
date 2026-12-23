@@ -27,6 +27,12 @@
       { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
     ));
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+  // Defense in depth for raw log/demo responses.  The API also sanitizes its
+  // public log endpoint; internal diagnostics remain untouched there.
+  const neutralize = (value) => String(value ?? "")
+    .replace(/N[_-]?m3u8DL(?:-RE)?|yt[-_]dlp|youtube-dl|aria2c|aria2|gallery[_-]dl|megadl|libtorrent|ffprobe|ffmpeg|moviepy|wzgram|pyrogram|warpcrypto/gi, "download service")
+    .replace(/\bframeworks?\b/gi, "runtime")
+    .replace(/\bengines?\b/gi, "service");
 
   const CARD_EMOJI = {
     "i-dl": "📥", "i-up": "📤", "i-heart": "💓", "i-clock": "🕘", "i-queue": "🗂️",
@@ -316,11 +322,11 @@
     activity: ["Activity", "Everything the bot has done"],
     system: ["System", "Host vitals, keep-alive and watchdog"],
     anime: ["Anime search", "Search results and full series details"],
-    sources: ["Sources", "Complete source health and provider engines"],
+    sources: ["Sources", "Complete source health and catalog tools"],
     links: ["Links", "Safe previews, metadata and link details"],
     commands: ["Commands", "Full Telegram command reference"],
     logs: ["Logs", "Tail of the bot log"],
-    settings: ["Settings", "Console preferences"],
+    settings: ["Settings", "Runtime values · managed in Telegram"],
   };
 
   function navigate(route, { push = true } = {}) {
@@ -378,7 +384,7 @@
     const sourceHealth = d.source_health || _sourceSummaryLocal(d.sources || []);
     badges.push(`<span class="chip ${sourceHealth.down ? "bad" : sourceHealth.probed ? "ok" : ""}"><span aria-hidden="true">🩺</span>${esc(sourceHealth.probed || 0)}/${esc(sourceHealth.total || d.sources?.length || 0)} sources probed</span>`);
     badges.push(`<span class="chip acc"><span aria-hidden="true">🔗</span>${esc((d.link_previews || []).length)} previews</span>`);
-    badges.push(`<span class="chip acc">${icon("i-bolt")}${esc(d.task?.engine || "idle engine")}</span>`);
+    badges.push(`<span class="chip acc">${icon("i-bolt")}${d.task?.active ? "transfer active" : "service idle"}</span>`);
     badges.push(`<span class="chip">${icon("i-clock")}up ${esc(fmtUptime(d.uptime_s))}</span>`);
     if (d.system?.disk_percent >= 90) badges.push(`<span class="chip bad">${icon("i-disk")}disk ${Math.round(d.system.disk_percent)}%</span>`);
     if (d.watchdog?.disk_pressure) badges.push(`<span class="chip warn">${icon("i-alert")}disk pressure</span>`);
@@ -451,7 +457,7 @@
         <div class="empty">
           ${icon("i-check")}
           <b>No active transfer</b>
-          <span>The engine is idle. Send a link or an anime name to the bot to start one.</span>
+          <span>The download service is idle. Send a link or an anime name to the bot to start one.</span>
         </div>`;
       return;
     }
@@ -467,7 +473,7 @@
           <div class="task-mode">
             <span class="chip acc">${icon("i-bolt")}${esc(t.mode || "transfer")}</span>
             ${t.type ? `<span class="chip">${esc(t.type)}</span>` : ""}
-            ${t.engine ? `<span class="chip">${esc(t.engine)}</span>` : ""}
+            <span class="chip">live transfer</span>
           </div>
           <div class="task-name" title="${esc(t.name || "")}">${esc(t.name || "Untitled transfer")}</div>
           <div class="progress ${hasPct ? "" : "indet"}" style="margin-top:12px">
@@ -564,7 +570,7 @@
       <div class="feed-item">
         <i class="feed-dot ${esc(a.level || "info")}"></i>
         <div class="feed-body">
-          <div class="feed-text">${esc(a.text)}</div>
+          <div class="feed-text">${esc(neutralize(a.text))}</div>
           <div class="feed-time">${esc(fmtTime(a.ts))} · ${esc(fmtAgo(a.ts))}</div>
         </div>
       </div>`).join("");
@@ -632,13 +638,11 @@
     ]);
 
     const tg = d.telegram || {};
-    setChip($("#fwChip"), "acc", `${tg.framework || "Wzgram"} ${tg.framework_version || ""}`.trim());
+    setChip($("#fwChip"), "acc", tg.connected ? "connected" : "connecting");
     $("#fwBody").innerHTML = kvRows([
-      ["Framework", `${esc(tg.framework || "Wzgram")} <span class="dim-t">${esc(tg.framework_version || "")}</span>`],
-      ["Module", `<code>wzgram</code> <span class="dim-t">(direct import)</span>`],
-      ["Crypto core", "warpcrypto"],
+      ["Connection", tg.connected ? `<span class="ok-t">ready</span>` : `<span class="warn-t">connecting…</span>`],
       ["Client workers", esc(tg.workers || "—")],
-      ["FloodWait auto-sleep", tg.sleep_threshold ? `${esc(tg.sleep_threshold)}s` : "off"],
+      ["Automatic retry", tg.sleep_threshold ? `${esc(tg.sleep_threshold)}s` : "off"],
       ["Session", tg.connected ? `<span class="ok-t">connected</span>` : `<span class="warn-t">connecting…</span>`],
     ]);
 
@@ -867,7 +871,7 @@
           <span class="source-emoji" aria-hidden="true">${SOURCE_EMOJI[stateName] || "❓"}</span>
           <div class="row-main">
             <div class="row-title">${esc(label)} ${source.adult ? `<span class="chip warn">🔒 18+</span>` : ""}</div>
-            <div class="row-sub">${esc(note)}${source.host ? ` · ${esc(source.host)}` : ""}${source.engine ? ` · ${esc(source.engine)}` : ""}</div>
+            <div class="row-sub">${esc(note)}${source.host ? ` · ${esc(source.host)}` : ""}</div>
           </div>
           <div class="row-meta">
             ${source.latency_ms != null ? `<span class="chip">${Math.round(source.latency_ms)} ms</span>` : ""}
@@ -880,18 +884,20 @@
     }
     $("#sourceVisibleCount").textContent = `${visible.length} of ${sources.length} shown`;
 
-    const engines = d.engines || [];
-    $("#engineList").innerHTML = engines.length
-      ? engines.map((engine) => `
-        <div class="row">
-          <span class="source-emoji" aria-hidden="true">${engine.ok !== false ? "🛠️" : "⚠️"}</span>
+    const serviceHealth = d.service_health || {};
+    const serviceTotal = Math.max(0, Number(serviceHealth.total) || 0);
+    const readyServices = Math.max(0, Number(serviceHealth.ready) || 0);
+    const serviceReady = serviceTotal > 0 && readyServices === serviceTotal;
+    $("#serviceList").innerHTML = serviceTotal
+      ? `<div class="row service-summary">
+          <span class="source-emoji" aria-hidden="true">${serviceReady ? "✅" : "⚠️"}</span>
           <div class="row-main">
-            <div class="row-title">${esc(engine.name)}</div>
-            <div class="row-sub">${esc(engine.note || "")}</div>
+            <div class="row-title">${readyServices}/${serviceTotal} services ready</div>
+            <div class="row-sub">Internal components are managed automatically. Downloads continue with fallback when needed.</div>
           </div>
-          <div class="row-meta">${chipState(engine.ok !== false, "ready", "missing")}</div>
-        </div>`).join("")
-      : `<div class="empty"><span class="empty-emoji" aria-hidden="true">🛠️</span><b>No engine data</b><span>Binary, ffmpeg and downloader status appear here.</span></div>`;
+          <div class="row-meta">${chipState(serviceReady, "ready", "attention")}</div>
+        </div>`
+      : `<div class="empty"><span class="empty-emoji" aria-hidden="true">🛠️</span><b>Service health unavailable</b><span>Download status will appear here when the service reports in.</span></div>`;
 
     $("#configBody").innerHTML = kvRowsInner([
       ["Anime sources", `${esc((health.good || 0))} healthy / ${esc(health.total ?? sources.length)}`],
@@ -900,7 +906,10 @@
       ["Mongo", d.session?.mongo ? `<span class="ok-t">connected</span>` : `<span class="warn-t">unknown</span>`],
       ["Upload mode", esc(d.settings?.stream_upload || "media")],
       ["Convert video", esc(d.settings?.convert_video ?? "—")],
+      ["Output", esc(String(d.settings?.video_out || "mp4").toUpperCase())],
       ["Split", esc(d.settings?.split_video ?? "—")],
+      ["Pictures", esc(d.settings?.file_picture_mode || "Auto")],
+      ["Metadata", d.settings?.metadata_enabled ? "on" : "off"],
       ["Thumbnail", d.settings?.thumbnail ? "on" : "off"],
       ["Auto delete", d.settings?.auto_delete ? `${esc(d.settings.auto_delete_delay)}s` : "off"],
       ["Bandwidth limit", esc(d.settings?.bandwidth_limit || "unlimited")],
@@ -1133,7 +1142,7 @@
         <span class="chip ${l.level === "error" ? "bad" : l.level === "warning" ? "warn" : ""}" style="flex:none">
           ${esc((l.level || "info").slice(0, 4).toUpperCase())}</span>
         <div class="row-main">
-          <div class="row-title" style="white-space:pre-wrap;font-weight:450">${esc(l.text)}</div>
+          <div class="row-title" style="white-space:pre-wrap;font-weight:450">${esc(neutralize(l.text))}</div>
         </div>
         <div class="row-meta"><span class="row-sub mono">${esc(l.ts || "")}</span></div>
       </div>`).join("");
@@ -1146,6 +1155,9 @@
     $("#botSettings").innerHTML = kvRows([
       ["Upload as", esc(s.stream_upload || "media")],
       ["Convert video", esc(s.convert_video ?? "—")],
+      ["Output container", esc(String(s.video_out || "mp4").toUpperCase())],
+      ["File pictures", esc(s.file_picture_mode || "Auto")],
+      ["Metadata", s.metadata_enabled ? "on" : "off"],
       ["Split large files", esc(s.split_video ?? "—")],
       ["Caption style", esc(s.caption || "regular")],
       ["Prefix", s.prefix ? esc(s.prefix) : "<span class='dim-t'>none</span>"],

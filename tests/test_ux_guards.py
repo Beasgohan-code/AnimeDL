@@ -352,7 +352,7 @@ def test_uikit_delivery():
         results["reply"] = await uikit.reply(msg, "<b>hi</b>", client=cli)
         return results
 
-    out = asyncio.get_event_loop().run_until_complete(run())
+    out = asyncio.run(run())
     for name, value in out.items():
         check(f"{name}() returns a result (not a silent None)",
               value is not None, repr(value))
@@ -545,7 +545,7 @@ def test_upload_failures_surface():
             raised = exc
         return ok_result, raised
 
-    ok_result, raised = asyncio.get_event_loop().run_until_complete(run())
+    ok_result, raised = asyncio.run(run())
 
     check("success returns a message, not None", ok_result is not None)
     check("success result is not False", ok_result is not False)
@@ -599,7 +599,7 @@ def test_upload_failures_surface():
         paths.append(path)
 
     try:
-        asyncio.get_event_loop().run_until_complete(up.upload_photos_batch(paths))
+        asyncio.run(up.upload_photos_batch(paths))
     finally:
         up._upload_photo_with_progress = original_photo
 
@@ -670,7 +670,7 @@ def test_task_crash_releases_bot():
         await tm.taskScheduler()
 
     try:
-        asyncio.get_event_loop().run_until_complete(run())
+        asyncio.run(run())
     finally:
         tm.calDownSize = original
 
@@ -725,7 +725,7 @@ def test_user_card_resolves():
             pass
 
     import asyncio
-    asyncio.get_event_loop().run_until_complete(
+    asyncio.run(
         finish("<blockquote>✅ complete</blockquote>"))
     check("success resolves the user card", len(card.edits) == 1)
 

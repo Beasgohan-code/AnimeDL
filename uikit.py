@@ -15,6 +15,8 @@
 # ============================================================================
 
 import html as _html
+import math as _math
+import re as _re
 
 import config
 import richgram
@@ -49,9 +51,20 @@ BRAND = "AnimeDL"
 # ---------------------------------------------------------------------------
 # Primitives
 # ---------------------------------------------------------------------------
+def clamp_percent(percent) -> float:
+    """Convert a worker percentage to a finite, bounded float."""
+    try:
+        value = float(percent or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not _math.isfinite(value):
+        return 0.0
+    return max(0.0, min(100.0, value))
+
+
 def bar(percent: float, width: int = 12) -> str:
     """Unicode progress bar (no HTML — safe to use anywhere)."""
-    percent = max(0.0, min(100.0, float(percent)))
+    percent = clamp_percent(percent)
     filled = round(width * percent / 100)
     return BAR_FILL * filled + BAR_EMPTY * (width - filled)
 
@@ -81,38 +94,67 @@ def footer(extra: str = "") -> str:
 def clamp_html(html_text: str, limit: int = TEXT_LIMIT) -> str:
     """Keep a rendered card inside Telegram's limit without breaking markup.
 
-    Cuts at the last safe boundary and re-closes any tag we sliced through, so
-    a giant traceback shows its head instead of the send failing outright.
+    Cuts at the last safe boundary and closes the remaining tag stack in
+    reverse order.  The stack approach is important for Richgram markup: a
+    simple ``<b`` substring check also matches ``<blockquote>`` and can emit
+    invalid HTML when a long status is truncated.
     """
     if not html_text or len(html_text) <= limit:
         return html_text
 
     suffix = "\n<i>… truncated — see the log for full detail</i>"
-    # Reserve room for the closing tags and the suffix *before* cutting. The
-    # old version cut at `limit` and then appended closers + suffix on top,
-    # which pushed the result past the limit it was asked to respect — and
-    # Telegram rejects an over-long card outright, so the "safe" path failed.
+    if limit <= len(suffix):
+        return str(html_text)[:limit]
+
+    # Reserve room for the suffix and a reasonable number of closing tags
+    # before cutting.  Pathological tag soup gets a plain-text fallback below.
     budget = max(1, limit - len(suffix) - 64)
     cut = html_text[:budget]
 
-    # prefer a line boundary in the last ~200 chars
+    # Prefer a line boundary in the last ~200 chars.
     nl = cut.rfind("\n", max(0, budget - 200))
     if nl > 0:
         cut = cut[:nl]
 
-    # balance the tags we cut through (never reopen, only close)
-    closers = ""
-    for tag in ("pre", "code", "blockquote", "b", "i", "s", "u", "a",
-                "tg-collapsible"):
-        opens = cut.count(f"<{tag}")
-        closes = cut.count(f"</{tag}>")
-        if opens > closes:
-            closers += f"</{tag}>" * (opens - closes)
+    # Do not leave a half-written tag at the end of the cut.
+    incomplete = _re.search(r"<\s*/?\s*[A-Za-z][^>]*$", cut)
+    if incomplete:
+        cut = cut[:incomplete.start()]
 
+    void_tags = {
+        "area", "base", "br", "col", "embed", "hr", "img", "input",
+        "link", "meta", "param", "source", "track", "wbr",
+    }
+    tag_re = _re.compile(
+        r"<\s*(/?)\s*([A-Za-z][\w-]*)(?:\s[^>]*)?>", _re.I,
+    )
+    stack = []
+    for match in tag_re.finditer(cut):
+        closing = bool(match.group(1))
+        tag = match.group(2).lower()
+        if tag in void_tags:
+            continue
+        if not closing:
+            if not match.group(0).rstrip().endswith("/>"):
+                stack.append(tag)
+        elif tag in stack:
+            # Valid input closes the most recent matching element.  If the
+            # input was malformed, discard the unclosed nested elements too;
+            # the plain fallback below handles pathological cases.
+            index = len(stack) - 1 - stack[::-1].index(tag)
+            del stack[index:]
+
+    closers = "".join(f"</{tag}>" for tag in reversed(stack))
     result = cut + closers + suffix
-    # Absolute guarantee, even for pathological tag soup: the caller relies on
-    # this to avoid a rejected send.
-    return result[:limit] if len(result) > limit else result
+    if len(result) <= limit:
+        return result
+
+    # Too many nested tags can make the closers larger than the budget.  A
+    # readable plain-text truncation is safer than slicing markup in half.
+    plain = _html.unescape(_re.sub(r"<[^>]*>", "", cut))
+    plain = _html.escape(plain, quote=False)
+    available = max(0, limit - len(suffix))
+    return plain[:available] + suffix if available else suffix[:limit]
 
 
 def code(value) -> str:
@@ -173,21 +215,66 @@ def panel(title: str, *sections, level: int = 2, with_footer: bool = True) -> st
     return "".join(parts)
 
 
+# Engine names are useful to maintainers and loggers, but they are not useful
+# (and often confusing) to people waiting for a file.  Keep this cleanup at the
+# presentation boundary: callers can still pass the real engine to the console
+# or diagnostic hooks without exposing it in a Telegram card.
+_ENGINE_LABELS = (
+    (_re.compile(r"N[_-]?m3u8DL(?:-RE)?", _re.I), "download service"),
+    (_re.compile(r"yt[-_]dlp|youtube-dl", _re.I), "download service"),
+    (_re.compile(r"aria2c|aria2", _re.I), "download service"),
+    (_re.compile(r"gallery-dl", _re.I), "media downloader"),
+    (_re.compile(r"megadl|libtorrent", _re.I), "download service"),
+    (_re.compile(r"ffprobe|ffmpeg", _re.I), "media processor"),
+    (_re.compile(r"moviepy", _re.I), "media processor"),
+    (_re.compile(r"wzgram|pyrogram|warpcrypto", _re.I), "client runtime"),
+    (_re.compile(r"\bpymongo\b", _re.I), "database driver"),
+    (_re.compile(r"\bframeworks?\b", _re.I), "runtime"),
+    (_re.compile(r"\bengines?\b", _re.I), "service"),
+    (_re.compile(r"\bhandlers?\b", _re.I), "component"),
+)
+
+
+def neutralize_engines(value) -> str:
+    """Return display text without internal downloader/technology names.
+
+    This deliberately does not touch logging or the engine arguments themselves.
+    It is also applied to legacy status fragments so an old worker cannot leak
+    a technology name through a new rich card.
+    """
+    text = str(value or "")
+    for pattern, replacement in _ENGINE_LABELS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def _progress_value(value, limit: int = 160) -> str:
+    text = neutralize_engines(value)
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
 def progress_panel(head_html: str, percentage: float, speed: str, eta: str,
-                   done: str, left: str, engine: str,
+                   done: str, left: str, engine: str = "",
                    sys_html: str = "") -> str:
-    """Live download/upload progress layout."""
+    """Live download/upload progress layout without engine identities.
+
+    ``engine`` remains in the signature for compatibility with the leech
+    workers.  It is intentionally diagnostic-only and is never rendered here.
+    """
+    percentage = clamp_percent(percentage)
     pct_html = (
         f"<blockquote><code>{bar(percentage, 14)}</code>  "
         f"<b>{percentage:.1f}%</b></blockquote>"
     )
     rows = kv([
-        ("⚡ Speed", code(speed)),
-        ("⏳ ETA", code(eta)),
-        ("📦 Size", f"{code(done)} / {code(left)}"),
-        ("🔧 Engine", code(engine)),
+        ("⚡ Speed", code(_progress_value(speed))),
+        ("⏳ ETA", code(_progress_value(eta))),
+        ("📦 Size", f"{code(_progress_value(done))} / {code(_progress_value(left))}"),
     ])
-    return f"{head_html}{pct_html}{rows}{sys_html}"
+    safe_head = clamp_html(neutralize_engines(head_html), 700)
+    return clamp_html(
+        f"{safe_head}{pct_html}{rows}{neutralize_engines(sys_html)}"
+    )
 
 
 def ping_panel(latency_ms: float, uptime: str, quality: str, sys_pairs) -> str:
@@ -228,11 +315,16 @@ def summary_panel(summary_pairs, extra_html: str = "") -> str:
 
 
 def error_panel(context: str, err, hint: str = "") -> str:
+    # Worker exceptions often contain executable names.  Keep the original
+    # exception in logs, but never leak those diagnostics into a user card.
+    safe_context = neutralize_engines(context)
+    safe_error = neutralize_engines(str(err))
+    safe_hint = neutralize_engines(hint)
     body = (
         heading("⚠️ Error", level=3)
-        + note(f"{context}")
-        + f"<pre>{_html.escape(str(err))[:2200]}</pre>"
-        + (note(hint) if hint else "")
+        + note(f"{safe_context}")
+        + f"<pre>{_html.escape(safe_error)[:2200]}</pre>"
+        + (note(safe_hint) if safe_hint else "")
     )
     return clamp_html(panel("Something went wrong", body, level=3))
 

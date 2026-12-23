@@ -77,7 +77,7 @@ async def downloadManager(sources: list, is_ytdl: bool):
     from leechbot.downloader.mega import megadl
     from leechbot.downloader.gallery import gallery_download
 
-    merge_msg = "\n<b>⏳ Please Wait...</b>\n<code>Merging YT-DLP Video...</code>"
+    merge_msg = "\n<b>⏳ Please Wait...</b>\n<code>Preparing the final video...</code>"
     BotTimes.task_start = datetime.now()
 
     if is_ytdl:
@@ -89,7 +89,7 @@ async def downloadManager(sources: list, is_ytdl: bool):
                     link
                 )
             except Exception as error:
-                await cancelTask(f"YT-DLP Error: {error}")
+                await cancelTask(f"Download error: {error}")
                 BotStats.failed_tasks += 1
                 return
 
@@ -259,13 +259,13 @@ async def get_d_name(link: str):
             from leechbot.downloader.torrent import get_torrent_name
             Messages.download_name = await get_torrent_name(link)
         except ImportError:
-            Messages.download_name = "Torrent/Magnet (aria2c)"
+            Messages.download_name = "Torrent/Magnet"
 
     elif is_mega(link):
-        Messages.download_name = "Mega Download"
+        Messages.download_name = "Download"
     elif is_pixeldrain(link):
-        Messages.download_name = "Pixeldrain File"
+        Messages.download_name = "File"
     elif is_mediafire(link):
-        Messages.download_name = "Mediafire File"
+        Messages.download_name = "File"
     else:
         Messages.download_name = get_Aria2c_Name(link)

@@ -8,20 +8,10 @@ import uikit
 from animedl import ui
 from animedl.core.database import db
 from animedl.telegram.rich_cards import (
-    help_card, show_card, start_card, start_keyboard,
+    help_keyboard, help_pages, show_card, start_card, start_keyboard,
 )
 
 logger = logging.getLogger(__name__)
-
-
-def _framework_label() -> str:
-    """Live framework string for the About panel (e.g. "WZGram 3.1.8")."""
-    try:
-        import shared
-        info = shared.framework_info()
-        return f"{info['name']} {info['version']}"
-    except Exception:
-        return "WZGram"
 
 
 def _console_url() -> str:
@@ -62,16 +52,15 @@ async def cb_about(client: Client, callback_query):
     body = (
         uikit.heading("✦ About AnimeDL", level=3)
         + uikit.note(
-            "One bot · two engines — a full anime downloader and a "
-            "universal file leecher, running in a single process."
+            "One bot · anime downloads and universal file tools, "
+            "running together with live progress and safe retries."
         )
         + uikit.kv([
             ("🎬 Anime sources", uikit.code("133")),
             ("🗂️ Individual adapters", uikit.code("127")),
             ("📥 Leech hosts", uikit.code("2000+")),
-            ("⚙️ Database", uikit.code("MongoDB")),
-            ("🧩 Framework", uikit.code(_framework_label())),
-            ("🎞️ Engine", uikit.code("Aria2c · yt-dlp · ffmpeg")),
+            ("⚙️ Storage", uikit.code("Database")),
+            ("📥 Downloads", uikit.code("Anime, videos, galleries & files")),
             ("🛡️ Reliability", uikit.code("keep-alive + watchdog")),
         ])
         + uikit.details("🔗 Links", uikit.kv([
@@ -93,11 +82,10 @@ async def cb_about(client: Client, callback_query):
 
 @Client.on_callback_query(filters.regex("^help$"))
 async def cb_help(client: Client, callback_query):
-    markup = ui.kb([
-        ui.btn("Back", "start", icon="⬅️"),
-        ui.btn("Close", "adl_close", icon="❌", color="danger"),
-    ])
-    await show_card(client, callback_query, help_card(callback_query.from_user), markup)
+    pages = help_pages(callback_query.from_user)
+    await show_card(
+        client, callback_query, pages[0], help_keyboard(0, len(pages)),
+    )
     try:
         await callback_query.answer()
     except Exception:

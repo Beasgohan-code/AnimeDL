@@ -7,6 +7,7 @@ File conversion module for video, archive creation, and extraction.
 
 import os
 import json
+import asyncio
 import GPUtil
 import shutil
 import logging
@@ -58,37 +59,57 @@ def _terminate_subprocess(proc: subprocess.Popen):
 # =============================================================================
 # Video Conversion
 # =============================================================================
-async def videoConverter(file: str) -> str:
+async def videoConverter(file: str, *, update_status: bool = True) -> str:
+    """Convert a video to the selected MP4 or MKV container.
+
+    The old implementation skipped *both* containers, so choosing MKV while
+    downloading an MP4 silently did nothing.  Only the selected container is
+    considered already converted.  Audio is AAC for MP4 compatibility and is
+    copied for MKV, where more audio codecs are supported.
     """
-    Convert video to target format.
+    from media_utils import normalize_output_format
 
-    Args:
-        file: path to video file
+    option_format = normalize_output_format(getattr(BOT.Options, "video_out", "mp4"))
+    setting_format = normalize_output_format(getattr(BOT.Setting, "video_out", "mp4"))
+    # Options is the active-task value; Setting is the saved preference.  The
+    # fallback covers older callers that update only one of the two classes.
+    target = setting_format if setting_format != "mp4" and option_format == "mp4" else option_format
+    name, ext = ospath.splitext(file)
+    if ext.lower() == f".{target}":
+        return file
 
-    Returns:
-        str: path to converted file
-    """
+    out_file = f"{name}.{target}"
+    if ospath.abspath(out_file) == ospath.abspath(file):
+        return file
 
-    def convert_to_mp4(input_file: str, out_file: str):
-        """Fallback conversion using moviepy"""
+    def convert_with_fallback(input_file: str, out_file: str):
+        """Fallback conversion when the system converter is unavailable."""
         clip = VideoClip(input_file)
-        clip.write_videofile(
-            out_file,
-            codec="libx264",
-            audio_codec="aac",
-            ffmpeg_params=["-strict", "-2"]
-        )
+        try:
+            clip.write_videofile(
+                out_file,
+                codec="libx264",
+                audio_codec="aac",
+                ffmpeg_params=["-strict", "-2"],
+            )
+        finally:
+            try:
+                clip.close()
+            except Exception:
+                pass
 
     async def msg_updater(count: int, attempt: str, engine: str, core: str):
-        """Update conversion progress"""
+        """Update conversion progress without exposing implementation names."""
+        if not update_status:
+            return
         bar = "░" * count + "█" + "░" * (11 - count)
         messg = f"\n<code>{bar}</code>"
         messg += "\n• ⏳ <b>Status:</b> <code>Running</code>"
         messg += f"\n• 🔄 <b>Attempt:</b> <code>{attempt}</code>"
-        messg += f"\n• 🔧 <b>Engine:</b> <code>{engine}</code>"
-        messg += f"\n• 💪 <b>Handler:</b> <code>{core}</code>"
-        messg += f"\n⏱️ <b>Elapsed:</b> <code>{getTime((datetime.now() - BotTimes.start_time).seconds)}</code>"
-
+        # ``engine`` remains an internal diagnostic argument.
+        messg += f"\n• 💪 <b>Acceleration:</b> <code>{core}</code>"
+        elapsed = max((datetime.now() - BotTimes.start_time).total_seconds(), 0)
+        messg += f"\n⏱️ <b>Elapsed:</b> <code>{getTime(elapsed)}</code>"
         try:
             await MSG.status_msg.edit_text(
                 text=Messages.task_msg + mtext + messg + sysINFO(),
@@ -97,69 +118,113 @@ async def videoConverter(file: str) -> str:
         except Exception:
             pass
 
-    name, ext = ospath.splitext(file)
-
-    # Skip if already in target format
-    if ext.lower() in [".mkv", ".mp4"]:
-        return file
-
-    out_file = f"{name}.{BOT.Options.video_out}"
-    gpu_available = len(GPUtil.getAvailable()) > 0
-
-    # Quality settings
-    quality = ["-preset", "slow", "-qp", "0"] if BOT.Options.convert_quality else ["-preset", "fast"]
-
-    # Build ffmpeg command as list to avoid shell injection
-    if gpu_available:
-        cmd = ["ffmpeg", "-y", "-i", file] + quality + ["-c:v", "h264_nvenc", "-c:a", "copy", out_file]
-        core = "GPU"
-    else:
-        cmd = ["ffmpeg", "-y", "-i", file] + quality + ["-c:v", "libx264", "-c:a", "copy", out_file]
-        core = "CPU"
-
+    try:
+        gpu_available = bool(GPUtil.getAvailable())
+    except Exception:
+        gpu_available = False
+    quality = (["-preset", "slow", "-qp", "0"]
+               if BOT.Options.convert_quality else ["-preset", "fast"])
+    video_codec = "h264_nvenc" if gpu_available else "libx264"
+    audio_codec = "aac" if target == "mp4" else "copy"
+    cmd = [
+        "ffmpeg", "-y", "-i", file,
+    ] + quality + ["-c:v", video_codec, "-c:a", audio_codec, out_file]
+    core = "GPU" if gpu_available else "CPU"
     mtext = f"<b>🎬 Converting Video</b>\n\n<code>{ospath.basename(file)}</code>\n"
 
-    # Run ffmpeg
-    proc = subprocess.Popen(cmd)
-    counter = 0
-    try:
-        while proc.poll() is None:
-            await msg_updater(counter, "1st", "FFmpeg", core)
-            counter = (counter + 1) % 12
-            await sleep(3)
-    except CancelledError:
-        _terminate_subprocess(proc)
-        raise
+    # Never mistake a stale output from an earlier attempt for a successful
+    # conversion.  The original remains in place until the new file is valid.
+    if ospath.exists(out_file):
+        try:
+            os.remove(out_file)
+        except OSError:
+            logger.warning("Could not replace stale conversion output %s", out_file)
 
-    # Check result
-    error = False
+    proc = None
+    try:
+        proc = subprocess.Popen(cmd)
+    except OSError as exc:
+        logger.warning("Video converter unavailable: %s", exc)
+
+    counter = 0
+    if proc is not None:
+        try:
+            while proc.poll() is None:
+                await msg_updater(counter, "1st", "FFmpeg", core)
+                counter = (counter + 1) % 12
+                await sleep(3)
+        except CancelledError:
+            _terminate_subprocess(proc)
+            raise
+
+    error = proc is None or getattr(proc, "returncode", 0) != 0
     if ospath.exists(out_file) and getSize(out_file) == 0:
-        os.remove(out_file)
+        try:
+            os.remove(out_file)
+        except OSError:
+            pass
         error = True
     elif not ospath.exists(out_file):
         error = True
 
-    # Fallback to moviepy
     if error:
         if VideoClip is None:
-            logger.error("FFmpeg failed and moviepy not available — cannot convert")
+            logger.error("Video conversion failed and no fallback is available")
             return file
-        logger.warning("FFmpeg failed, trying moviepy...")
-        thread = Thread(target=convert_to_mp4, args=(file, out_file))
+        logger.warning("Primary video conversion failed; trying fallback")
+        thread = Thread(target=convert_with_fallback, args=(file, out_file))
         thread.start()
+        try:
+            while thread.is_alive():
+                await msg_updater(counter, "2nd", "Fallback", "CPU")
+                counter = (counter + 1) % 12
+                await sleep(3)
+        except CancelledError:
+            # A fallback thread cannot be safely killed; leave its partial
+            # output for the final check and make cancellation honest.
+            raise
 
-        while thread.is_alive():
-            await msg_updater(counter, "2nd", "MoviePy", "CPU")
-            counter = (counter + 1) % 12
-            await sleep(3)
-
-    # Final check
     if ospath.exists(out_file) and getSize(out_file) > 0:
-        os.remove(file)
+        try:
+            os.remove(file)
+        except OSError as exc:
+            logger.warning("Converted %s but could not remove original: %s", out_file, exc)
         return out_file
-    else:
-        logger.error("Video conversion failed")
+    logger.error("Video conversion failed")
+    return file
+
+
+async def metadataConverter(file: str) -> str:
+    """Apply the configured title, author and caption metadata to a video.
+
+    This is a stream-copy remux, not another video encode.  It runs in a worker
+    thread so a large file does not block Telegram's event loop.
+    """
+    from media_utils import embed_metadata, render_template
+
+    enabled = bool(
+        getattr(BOT.Options, "metadata_enabled", False)
+        or getattr(BOT.Setting, "metadata_enabled", False)
+    )
+    if not enabled or fileType(file) != "video":
         return file
+
+    def preference(name):
+        value = getattr(BOT.Options, name, "")
+        return value if value not in (None, "") else getattr(BOT.Setting, name, "")
+
+    filename = ospath.basename(file)
+    stem = ospath.splitext(filename)[0]
+    title = render_template(preference("metadata_title"), title=stem, filename=filename) or stem
+    author = render_template(preference("metadata_author"), title=stem, filename=filename)
+    caption = render_template(preference("metadata_caption"), title=stem, filename=filename)
+    return await asyncio.to_thread(
+        embed_metadata, file, title=title, author=author, caption=caption, filename=filename,
+    )
+
+
+# A descriptive alias for callers that do not use the historical Converter name.
+apply_metadata = metadataConverter
 
 # =============================================================================
 # File Size Checker

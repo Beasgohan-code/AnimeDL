@@ -112,7 +112,12 @@ async def handle_ongoing_schedule(client: Client, message):
     )
     if status_msg is None:
         return
-    active_source = await db.get_user_setting(0, "active_source", "hianime")
+    user_id = message.from_user.id
+    active_source = await db.get_user_setting(user_id, "active_source", None)
+    if not active_source:
+        active_source = await db.get_user_setting(0, "active_source", "hianime") or "hianime"
+    if active_source == "all":
+        active_source = "hianime"
     schedule = await asyncio.to_thread(fetch_schedule_list, source=active_source)
 
     if not schedule:
@@ -203,7 +208,7 @@ async def handle_start(client: Client, message):
                     await status_msg.delete()
                     return
                 except Exception as e:
-                    await status_msg.edit_text(f"<blockquote>❌ <b>ᴇʀʀᴏʀ ғᴇᴛᴄʜɪɴɢ ғɪʟᴇ:</b> {e}</blockquote>", parse_mode=ParseMode.HTML)
+                    await status_msg.edit_text("<blockquote>❌ <b>ᴇʀʀᴏʀ ғᴇᴛᴄʜɪɴɢ ғɪʟᴇ. Pʟᴇᴀsᴇ ᴛʀʏ ᴀɢᴀɪɴ ʟᴀᴛᴇʀ.</b></blockquote>", parse_mode=ParseMode.HTML)
                     return
         except Exception:
             pass
@@ -272,14 +277,12 @@ async def handle_favorites(client: Client, message):
 async def handle_help(client: Client, message):
     await db.add_user(message.from_user.id)
     from animedl import ui
-    from animedl.telegram.rich_cards import help_card, show_card
+    from animedl.telegram.rich_cards import help_keyboard, help_pages, show_card
 
-    markup = ui.kb([
-        ui.btn("Back", "start", icon="⬅️"),
-        ui.btn("Close", "adl_close", icon="❌", color="danger"),
-    ])
+    pages = help_pages(message.from_user)
+    markup = help_keyboard(0, len(pages))
     try:
-        await show_card(client, message, help_card(message.from_user), markup)
+        await show_card(client, message, pages[0], markup)
     except Exception as e:
         logger.error(f"Error in help command: {e}")
         await message.reply_text("An error occurred while processing your request.")

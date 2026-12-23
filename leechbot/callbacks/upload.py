@@ -108,7 +108,7 @@ async def _handle_ytdl_confirm(client, callback_query, data: str):
 
     MSG.status_msg = await app.send_message(
         chat_id=OWNER,
-        text="<b>🚀 Initializing YT-DLP Download...</b>\n\nPlease wait while I prepare your download",
+        text="<b>🚀 Preparing your download...</b>\n\nPlease wait while I prepare your files",
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel")]]
         ),

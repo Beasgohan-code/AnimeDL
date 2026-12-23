@@ -645,7 +645,7 @@ def _aria2_download(url: str, folder: Path, headers: dict[str, str],
             command.append(f"--header={key}: {value}")
     command.append(url)
     if progress:
-        progress({"status": "Aria2c is downloading with 8 connections", "title": url})
+        progress({"status": "Downloading with 8 connections", "title": url})
     try:
         result = subprocess.run(command, capture_output=True, timeout=900)
     except Exception as exc:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import math
+import re
 
 from wzgram import Client, filters
 from wzgram.enums import ParseMode
@@ -33,42 +34,168 @@ def _display_name(user) -> str:
     return esc(" ".join(part for part in (first, last) if part))
 
 
-def start_card(user) -> str:
-    """A rich welcome card; no user-controlled value is inserted unescaped."""
+START_GREETING = "Hey 𝘽𝙀𝘼𝙎𝙏.𝙂𝙊𝙃𝘼𝙉 𖤍!"
+START_INSTRUCTIONS = (
+    "Search every installed source at once. Send a title or paste a link, "
+    "pick a quality, and the file arrives in this chat."
+)
+
+
+def start_card(user=None) -> str:
+    """A deliberately small welcome card with the requested simple flow."""
+    # Keep the requester name in the quiet footer for personalization without
+    # turning /start back into a large settings/dashboard menu.
+    footer = "Downloads"
+    if user is not None:
+        footer += f" · {_display_name(user)}"
     return (
-        uikit.heading("✦ AnimeDL", level=2)
-        + uikit.note(f"👋 Welcome, <b>{_display_name(user)}</b>! Your anime and file tools are ready.")
-        + uikit.kv([
-            ("🎬 Anime", "Search across sources and download episodes"),
-            ("📥 Leech", "Upload links to Telegram or cloud storage"),
-            ("⚡ Engine", "yt-dlp · aria2 · N_m3u8DL-RE"),
-        ])
-        + uikit.details(
-            "🧭 Quick start",
-            uikit.note("Send an anime title or a download link. Tap <b>Help</b> for commands and tips."),
-        )
+        uikit.heading(START_GREETING, level=2)
+        + uikit.note(START_INSTRUCTIONS)
+        + uikit.note("<i>Use the buttons below to browse the feeds.</i>")
         + rich_thinking()
-        + uikit.footer("multi-source anime downloader")
+        + uikit.footer(footer)
     )
 
 
-def help_card(user) -> str:
-    return (
-        uikit.heading("📖 Help & commands", level=3)
-        + uikit.note(f"Hello <b>{_display_name(user)}</b> — here is the quick reference.")
-        + uikit.kv([
-            ("/start", "Open the main menu"),
-            ("/search", "Search without leaving the command bar"),
-            ("/anime", "Look up an anime information card"),
-            ("/settings", "Sources, downloads and preferences"),
-            ("/history", "Continue watching"),
-        ])
-        + uikit.details(
-            "💡 Download tips",
-            uikit.note("Choose a source and quality, then tap download. Adult sources still require the configured Premium permission."),
+def _help_groups():
+    from animedl.telegram.command_catalog import COMMAND_GROUPS
+    return COMMAND_GROUPS
+
+
+def help_pages(user=None) -> list[str]:
+    """Return bounded rich pages containing every registered user command."""
+    groups = _help_groups()
+    chunks = []
+    for group, entries in groups:
+        # Ten rows per page keeps both rich text and its classic fallback
+        # comfortably below Telegram's limits, even with long descriptions.
+        for offset in range(0, len(entries), 10):
+            chunks.append((group, entries[offset:offset + 10]))
+    total = max(1, len(chunks))
+    pages = []
+    for index, (group, entries) in enumerate(chunks):
+        rows = [
+            (f"<code>{esc(command)}</code>", esc(description))
+            for command, description in entries
+        ]
+        greeting = ""
+        if index == 0 and user is not None:
+            greeting = uikit.note(
+                f"Hello <b>{_display_name(user)}</b> — every available command, grouped below."
+            )
+        card = (
+            uikit.heading(f"📖 {group}", level=3)
+            + uikit.note(f"Page {index + 1}/{total} · all available commands")
+            + greeting
+            + uikit.kv(rows)
+            + (rich_thinking() if index == 0 else "")
+            + uikit.footer(f"{sum(len(items) for _g, items in groups)} commands")
         )
+        pages.append(uikit.clamp_html(card))
+    return pages or [uikit.panel("📖 Help", uikit.note("No commands are available."), level=3)]
+
+
+def help_card(user=None) -> str:
+    """Backward-compatible first page of the complete command reference."""
+    return help_pages(user)[0]
+
+
+def help_keyboard(page: int = 0, pages: int = 1):
+    """Navigate the complete command reference without long callback data."""
+    try:
+        pages = max(1, int(pages))
+        page = max(0, min(int(page or 0), pages - 1))
+    except (TypeError, ValueError):
+        page, pages = 0, 1
+    nav = []
+    if page > 0:
+        nav.append(ui.btn("Previous", f"help_page_{page - 1}", icon="⬅️"))
+    nav.append(ui.btn(f"{page + 1}/{pages}", f"help_page_{page}", icon="📄"))
+    if page + 1 < pages:
+        nav.append(ui.btn("Next", f"help_page_{page + 1}", icon="➡️"))
+    return ui.kb(
+        nav,
+        [ui.btn("Back", "start", icon="⬅️"), ui.btn("Close", "adl_close", icon="❌", color="danger")],
+    )
+
+
+def feeds_card() -> str:
+    return (
+        uikit.heading("📡 Browse feeds", level=3)
+        + uikit.note("Choose today's anime schedule or your configured RSS subscriptions.")
         + rich_thinking()
         + uikit.footer()
+    )
+
+
+def feed_keyboard():
+    return ui.kb(
+        [
+            ui.btn("Today's anime", "anime_feeds", icon="📆", color="primary"),
+            ui.btn("RSS subscriptions", "rss_feeds", icon="📰", color="primary"),
+        ],
+        [ui.btn("Back", "start", icon="⬅️"), ui.btn("Close", "adl_close", icon="❌", color="danger")],
+    )
+
+
+def anime_feeds_card(schedule, source: str, date_text: str) -> str:
+    rows = []
+    for item in (schedule or [])[:30]:
+        rows.append((
+            esc(str(item.get("title") or "Unknown title").replace("\n", " ")),
+            esc(str(item.get("time") or "?")),
+        ))
+    body = uikit.kv(rows) if rows else uikit.note(
+        "No anime schedule was found today, or the source could not be reached."
+    )
+    return (
+        uikit.heading("📆 Today's anime releases", level=3)
+        + uikit.note(f"<b>{esc(date_text)}</b> · <b>{esc(source)}</b>")
+        + body
+        + rich_thinking()
+        + uikit.footer()
+    )
+
+
+def rss_feeds_card(feeds, page: int = 0) -> str:
+    per_page = 8
+    total_pages = max(1, (len(feeds) + per_page - 1) // per_page)
+    page = max(0, min(int(page or 0), total_pages - 1))
+    chunk = feeds[page * per_page:(page + 1) * per_page]
+    rows = []
+    for feed in chunk:
+        command = esc(str(feed.get("command") or "unknown"))
+        url = esc(str(feed.get("url") or "")[:90])
+        status = "Enabled" if feed.get("enabled", True) else "Disabled"
+        rows.append((
+            f"ID {esc(str(feed.get('id')))} · /{command}",
+            f"{status} · every {esc(str(feed.get('interval')))} min<br><code>{url}</code>",
+        ))
+    body = uikit.kv(rows) if rows else uikit.note("No RSS feeds are configured.")
+    return (
+        uikit.heading("📰 RSS subscriptions", level=3)
+        + uikit.note(f"Owner feed list · page {page + 1}/{total_pages}")
+        + body
+        + rich_thinking()
+        + uikit.footer()
+    )
+
+
+def rss_feed_keyboard(page: int = 0, pages: int = 1):
+    try:
+        pages = max(1, int(pages))
+        page = max(0, min(int(page or 0), pages - 1))
+    except (TypeError, ValueError):
+        page, pages = 0, 1
+    nav = []
+    if page:
+        nav.append(ui.btn("Previous", f"rss_feeds_{page - 1}", icon="⬅️"))
+    nav.append(ui.btn(f"{page + 1}/{pages}", f"rss_feeds_{page}", icon="📄"))
+    if page + 1 < pages:
+        nav.append(ui.btn("Next", f"rss_feeds_{page + 1}", icon="➡️"))
+    return ui.kb(
+        nav,
+        [ui.btn("Feeds", "feeds", icon="📡"), ui.btn("Back", "start", icon="⬅️")],
     )
 
 
@@ -81,25 +208,26 @@ def search_prompt_card() -> str:
     )
 
 
-def start_keyboard(user_id: int, *, is_admin: bool = False, console_url: str = ""):
-    """Build the main menu without changing any established callback id."""
-    rows = []
+def start_keyboard(user_id: int = 0, *, is_admin: bool = False, console_url: str = ""):
+    """Build the simple public menu, with compact owner tools when needed."""
+    rows = [
+        [
+            ui.btn("Search anime", "start_search", icon="🔍", color="primary"),
+            ui.btn("Browse feeds", "feeds", icon="📡", color="primary"),
+        ],
+        [
+            ui.btn("All commands", "help", icon="📖"),
+            ui.btn("About", "adl_about", icon="✦"),
+        ],
+    ]
     if is_admin or user_id == _owner_id():
         rows.append([
             ui.btn("Admin panel", "admin_panel", icon="⚙️", color="primary"),
             ui.btn("Ongoing", "toggle_ongoing", icon="🔄", color="primary"),
         ])
-        rows.append([ui.btn("Favorites", "favorites", icon="❤", color="success")])
-    rows.append([
-        ui.btn("Search anime", "start_search", icon="🔍", color="primary"),
-        ui.btn("Help", "help", icon="📖", color="primary"),
-    ])
-    rows.append([
-        ui.btn("About", "adl_about", icon="✦"),
-        ui.btn("Close", "adl_close", icon="❌", color="danger"),
-    ])
     if console_url:
         rows.append([ui.btn("Web console", url=console_url, icon="📊", color="primary")])
+    rows.append([ui.btn("Close", "adl_close", icon="❌", color="danger")])
     return ui.kb(*rows)
 
 
@@ -439,18 +567,49 @@ def result_details_keyboard(index: int, row: dict, page: int = 0, pages: int = 1
     return ui.kb(*buttons)
 
 
+def _short_plain(value, limit: int) -> str:
+    """Bound a plain metadata value without cutting its HTML escaping."""
+    text = uikit.neutralize_engines(value)
+    return text if len(text) <= limit else text[:max(1, limit - 1)] + "…"
+
+
 def download_status_card(text: str, title: str = "📥 Download") -> str:
-    """Wrap a classic status fragment in the shared rich download layout."""
-    return uikit.panel(title, text, level=3)
+    """Wrap a status fragment in the shared rich download layout.
+
+    Legacy workers sometimes put implementation names in a status fragment.
+    Clean that fragment here rather than changing their internal protocols.
+    """
+    # Leave room for the heading and footer so a long error/title cannot push
+    # the useful status out of the bounded card.
+    body = uikit.clamp_html(
+        uikit.neutralize_engines(text), max(256, uikit.TEXT_LIMIT - 512)
+    )
+    card = uikit.panel(
+        uikit.neutralize_engines(title), body, level=3,
+    )
+    return uikit.clamp_html(card)
 
 
 def progress_card(title: str, status: str, percent: float = 0, pairs=()) -> str:
-    percent = max(0.0, min(100.0, float(percent or 0)))
-    return (
-        uikit.panel(title, uikit.note(status), level=3)
-        + f"<blockquote><code>{uikit.bar(percent)}</code> <b>{percent:.1f}%</b></blockquote>"
-        + (uikit.kv(pairs) if pairs else "")
+    """A compact, Richgram-native transfer card with plain metadata values."""
+    percent = uikit.clamp_percent(percent)
+    clean_pairs = [
+        (_short_plain(key, 80), uikit.code(_short_plain(value, 160)))
+        for key, value in (pairs or ())
+        if not re.search(r"\b(engine|handler|technology|framework|module)\b", str(key), re.I)
+    ]
+    status_body = uikit.clamp_html(
+        uikit.neutralize_engines(status), 700,
     )
+    body = (
+        uikit.note(status_body)
+        + f"<blockquote><code>{uikit.bar(percent, 16)}</code> <b>{percent:.1f}%</b></blockquote>"
+        + (uikit.kv(clean_pairs) if clean_pairs else "")
+    )
+    card = uikit.panel(
+        uikit.neutralize_engines(title), body, level=3,
+    )
+    return uikit.clamp_html(card)
 
 
 def result_keyboard(results: list[dict], page: int = 0, *, page_size: int = PAGE_SIZE, query: str = "", notice: str | None = None, caption_safe: bool = False, labeler=None):
@@ -494,6 +653,11 @@ def result_keyboard(results: list[dict], page: int = 0, *, page_size: int = PAGE
     return ui.kb(*rows)
 
 
+def _classic_fallback(html_text: str) -> str:
+    """Plain-HTML fallback for text messages, bounded before delivery."""
+    return uikit.clamp_html(rich_caption(html_text), uikit.TEXT_LIMIT)
+
+
 async def show_card(client, target, html_text: str, markup=None, *, picture=None, edit: bool = False):
     """Edit a card, or replace an old photo menu safely.
 
@@ -515,7 +679,7 @@ async def show_card(client, target, html_text: str, markup=None, *, picture=None
         if not is_photo:
             try:
                 result = await message.edit_text(
-                    rich_caption(html_text), parse_mode=ParseMode.HTML,
+                    _classic_fallback(html_text), parse_mode=ParseMode.HTML,
                     reply_markup=markup,
                 )
                 # Some clients return None for a successful/no-op edit.  That
@@ -530,7 +694,7 @@ async def show_card(client, target, html_text: str, markup=None, *, picture=None
         if sent is None:
             try:
                 sent = await message.reply(
-                    rich_caption(html_text), parse_mode=ParseMode.HTML,
+                    _classic_fallback(html_text), parse_mode=ParseMode.HTML,
                     reply_markup=markup,
                 )
             except Exception:
@@ -548,12 +712,123 @@ async def show_card(client, target, html_text: str, markup=None, *, picture=None
             return sent
         try:
             return await target.reply(
-                rich_caption(html_text), parse_mode=ParseMode.HTML,
+                _classic_fallback(html_text), parse_mode=ParseMode.HTML,
                 reply_markup=markup,
             )
         except Exception:
             return None
     return await uikit.send(client, target, html_text, reply_markup=markup)
+
+
+async def _feed_answer(callback_query, text: str = "", alert: bool = False):
+    try:
+        await callback_query.answer(text, show_alert=alert)
+    except Exception:
+        pass
+
+
+@Client.on_callback_query(filters.regex(r"^feeds$"))
+async def feeds_menu(client: Client, callback_query):
+    await show_card(client, callback_query, feeds_card(), feed_keyboard())
+    await _feed_answer(callback_query)
+
+
+@Client.on_callback_query(filters.regex(r"^anime_feeds$"))
+async def anime_feeds(client: Client, callback_query):
+    import asyncio
+    from datetime import datetime
+
+    from animedl.core.database import db
+
+    user_id = callback_query.from_user.id
+    await show_card(
+        client, callback_query,
+        uikit.panel("📆 Fetching today's schedule", uikit.note("Fetching the latest anime releases…"), level=3),
+        feed_keyboard(),
+    )
+    try:
+        source = await db.get_user_setting(user_id, "active_source", None)
+        if not source:
+            source = await db.get_user_setting(0, "active_source", "hianime") or "hianime"
+        if source == "all":
+            source = "hianime"
+        from animedl.telegram.ongoing import fetch_schedule_list
+        schedule = await asyncio.to_thread(fetch_schedule_list, source=source)
+        date_text = datetime.now().strftime("%d %b %Y")
+        await show_card(
+            client, callback_query,
+            anime_feeds_card(schedule, source, date_text), feed_keyboard(),
+        )
+    except Exception:
+        # Provider errors belong in logs, not in a raw exception shown to the
+        # requester.  A retry remains available through the same button.
+        await show_card(
+            client, callback_query,
+            uikit.panel(
+                "📆 Schedule unavailable",
+                uikit.note("The feed could not be loaded. Please try again."),
+                level=3,
+            ),
+            feed_keyboard(),
+        )
+    await _feed_answer(callback_query)
+
+
+def _rss_page_count(feeds) -> int:
+    return max(1, (len(feeds) + 7) // 8)
+
+
+async def _render_rss_feeds(client, callback_query, page: int = 0):
+    from leechbot.utility.rss_manager import list_feeds
+
+    feeds = list_feeds()
+    page = max(0, min(int(page or 0), _rss_page_count(feeds) - 1))
+    await show_card(
+        client, callback_query, rss_feeds_card(feeds, page),
+        rss_feed_keyboard(page, _rss_page_count(feeds)),
+    )
+
+
+@Client.on_callback_query(filters.regex(r"^rss_feeds$"))
+async def rss_feeds(client: Client, callback_query):
+    import config
+
+    if callback_query.from_user.id != config.OWNER_ID:
+        return await _feed_answer(callback_query, "Owner feeds only.", True)
+    await _render_rss_feeds(client, callback_query)
+    await _feed_answer(callback_query)
+
+
+@Client.on_callback_query(filters.regex(r"^rss_feeds_\d+$"))
+async def rss_feeds_page(client: Client, callback_query):
+    import config
+
+    if callback_query.from_user.id != config.OWNER_ID:
+        return await _feed_answer(callback_query, "Owner feeds only.", True)
+    try:
+        page = int(callback_query.data.rsplit("_", 1)[-1])
+    except (TypeError, ValueError):
+        page = 0
+    await _render_rss_feeds(client, callback_query, page)
+    await _feed_answer(callback_query)
+
+
+@Client.on_callback_query(filters.regex(r"^help_page_\d+$"))
+async def help_page(client: Client, callback_query):
+    """Show one page of the complete command catalog."""
+    pages = help_pages(callback_query.from_user)
+    try:
+        page = int(callback_query.data.rsplit("_", 1)[-1])
+    except (TypeError, ValueError):
+        page = 0
+    page = max(0, min(page, len(pages) - 1))
+    await show_card(
+        client, callback_query, pages[page], help_keyboard(page, len(pages)),
+    )
+    try:
+        await callback_query.answer()
+    except Exception:
+        pass
 
 
 @Client.on_callback_query(filters.regex(r"^start_search$"))

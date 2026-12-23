@@ -32,6 +32,13 @@ class ConsoleRouteTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(routes.count(("GET", path)), 1)
                 self.assertEqual(routes.count(("HEAD", path)), 1)
+        for method, path in (
+            ("GET", "/api/queue"), ("GET", "/api/stats"),
+            ("GET", "/api/settings"), ("POST", "/api/cancel"),
+            ("POST", "/api/queue/clear"),
+        ):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(routes.count((method, path)), 1)
 
 
 if __name__ == "__main__":

@@ -53,13 +53,6 @@ async def ping_command(client, message):
     bar = f"{'█' * filled}{'░' * empty}"
 
     server_status = "Online" if latency_ms < 5000 else "Slow"
-    try:
-        import shared
-        _fw = shared.framework_info()
-        framework = f"{_fw['name']} {_fw['version']}"
-    except Exception:
-        framework = "WZGram"
-
     ping_text = f"""<code>
 ┌───────────────────────────────┐
         🏓  PONG
@@ -69,7 +62,6 @@ async def ping_command(client, message):
   {bar}  {pct}%
   ⏱️  Uptime    »  {uptime}
   🤖  Version   »  v{config.VERSION}
-  🧩  Framework »  {framework}
   📡  Server    »  {server_status}
 └───────────────────────────────┘
 </code>"""
@@ -98,9 +90,9 @@ async def status_command(client, message):
 
         mode = f"{BOT.Mode.type.capitalize()} {BOT.Mode.mode.capitalize()}"
         if BOT.Mode.ytdl:
-            mode += " (yt-dlp)"
+            mode += " (video)"
         elif BOT.Mode.gallery:
-            mode += " (gallery-dl)"
+            mode += " (gallery)"
 
         active_section = f"""<b>🎯 Active Task</b>
 

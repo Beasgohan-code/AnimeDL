@@ -11,6 +11,7 @@ Optimized for speed: larger chunk_size reduces round-trips.
 import os
 import logging
 import asyncio
+import html
 from typing import Optional
 from PIL import Image
 from asyncio import sleep
@@ -20,7 +21,11 @@ from wzgram import types
 from wzgram.errors import FloodWait
 from wzgram.types import InputMediaPhoto  # <--- Added for batch upload
 from leechbot.utility.variables import BOT, Transfer, BotTimes, Messages, MSG, Paths
-from leechbot.utility.helper import sizeUnit, fileType, getTime, status_bar, thumbMaintainer, videoExtFix
+from leechbot.utility.helper import (
+    sizeUnit, fileType, getTime, status_bar, thumbMaintainer,
+    custom_thumbnail_path,
+)
+from media_utils import upload_caption
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +131,25 @@ async def progress_bar(current: int, total: int):
     )
 
 
+def _caption_for_upload(real_name: str) -> str:
+    """Build a safe styled caption, including the optional metadata template."""
+    style = getattr(BOT.Options, "caption", "code") or "code"
+    if style not in {"code", "b", "i", "u", "p"}:
+        style = "code"
+    template = ""
+    if getattr(BOT.Setting, "metadata_enabled", False):
+        template = getattr(BOT.Setting, "metadata_caption", "") or ""
+    text = upload_caption(
+        filename=real_name,
+        prefix=getattr(BOT.Setting, "prefix", "") or "",
+        suffix=getattr(BOT.Setting, "suffix", "") or "",
+        template=template,
+        author=getattr(BOT.Setting, "metadata_author", "") or "",
+    )
+    # User-provided filenames and metadata are text, not Telegram markup.
+    return f"<{style}>{html.escape(text, quote=False)}</{style}>"
+
+
 # =============================================================================
 # Main Upload Function
 # =============================================================================
@@ -150,25 +174,29 @@ async def upload_file(file_path: str, real_name: str, _retry_depth: int = 0):
         raise UploadFailed(real_name, f"the file is unreadable: {exc}",
                            retriable=False) from exc
 
-    # Build styled caption
-    caption = f"<{BOT.Options.caption}>{BOT.Setting.prefix} {real_name} {BOT.Setting.suffix}</{BOT.Options.caption}>"
+    # Build a styled caption without allowing filenames/metadata to break HTML.
+    caption = _caption_for_upload(real_name)
 
-    # Determine file type
+    # Determine file type.  Document mode keeps the real container; conversion
+    # is handled by the leech preparation pipeline, never by renaming bytes.
     type_ = fileType(file_path)
     f_type = type_ if BOT.Options.stream_upload else "document"
 
     try:
         if f_type == "video":
-            # Video upload
-            if not BOT.Options.stream_upload:
-                file_path = videoExtFix(file_path)
-
+            # Video upload.  thumbMaintainer applies Auto/Custom/Off and still
+            # returns duration when pictures are disabled.
             thmb_path, seconds = thumbMaintainer(file_path, original_name=real_name)
 
-            # Use thumbnail if valid, otherwise skip
-            if thmb_path and ospath.exists(thmb_path):
-                with Image.open(thmb_path) as img:
-                    width, height = img.size
+            # Use only a valid, readable image; a stale thumbnail must not make
+            # an otherwise valid video upload fail.
+            if thmb_path and ospath.isfile(thmb_path):
+                try:
+                    with Image.open(thmb_path) as img:
+                        width, height = img.size
+                except Exception:
+                    thmb_path = None
+                    width, height = 0, 0
             else:
                 width, height = 0, 0
                 thmb_path = None
@@ -180,14 +208,15 @@ async def upload_file(file_path: str, real_name: str, _retry_depth: int = 0):
                 height=height,
                 caption=caption,
                 thumb=thmb_path,
-                duration=int(seconds),
+                duration=max(0, int(seconds or 0)),
                 progress=progress_bar,
                 reply_parameters=types.ReplyParameters(message_id=MSG.sent_msg.id),
             )
 
         elif f_type == "audio":
-            # Audio upload
-            thmb_path = Paths.THMB_PATH if ospath.exists(Paths.THMB_PATH) else None
+            # Audio uploads can use a saved picture, but never an automatic
+            # video frame.  Custom and Off are honored here as well.
+            thmb_path = custom_thumbnail_path()
 
             MSG.sent_msg = await MSG.sent_msg.reply_audio(
                 audio=file_path,
@@ -207,13 +236,12 @@ async def upload_file(file_path: str, real_name: str, _retry_depth: int = 0):
             )
 
         else:
-            # Document upload
-            if ospath.exists(Paths.THMB_PATH):
-                thmb_path = Paths.THMB_PATH
-            elif type_ == "video":
+            # Document upload: video documents still get the selected video
+            # picture; other documents use only an enabled custom picture.
+            if type_ == "video":
                 thmb_path, _ = thumbMaintainer(file_path, original_name=real_name)
             else:
-                thmb_path = None
+                thmb_path = custom_thumbnail_path()
 
             MSG.sent_msg = await MSG.sent_msg.reply_document(
                 document=file_path,
@@ -254,8 +282,7 @@ async def upload_file(file_path: str, real_name: str, _retry_depth: int = 0):
         logger.warning("Flood wait: waiting %s seconds (retry %s/10)",
                        e.value, _retry_depth + 1)
         await sleep(e.value + 1)  # +1s safety margin
-        await upload_file(file_path, real_name, _retry_depth=_retry_depth + 1)
-        return
+        return await upload_file(file_path, real_name, _retry_depth=_retry_depth + 1)
 
     except Exception as e:
         # Never swallow this: the caller marks the byte count and the summary

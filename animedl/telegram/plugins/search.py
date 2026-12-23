@@ -17,9 +17,8 @@ from animedl.core.state import (
     user_search_pages,
 )
 from animedl.scraper import catalog
-from animedl.telegram.download import _handle_download
 from animedl.telegram.adult import adult_allowed
-from config import OWNER_ID, TARGET_CHAT_ID
+from config import OWNER_ID
 
 
 def _esc_query(value: str) -> str:
@@ -169,11 +168,12 @@ async def handle_url(client: Client, message):
         )
         if status_msg is None:
             return
-        active_source = await db.get_user_setting(0, "active_source", "all")
-        valid_keys = {row["key"] for row in catalog.source_rows()}
-        keys = None if active_source in (None, "", "all") else [active_source]
-        if keys and not set(keys) & valid_keys:
-            keys = None
+        # A normal title/link search is deliberately an all-installed-source
+        # race.  The saved source preference remains available to direct
+        # episode/feed flows; it must not silently reduce this search to one
+        # provider.  Adult sources still obey the requester's permission.
+        active_source = "all"
+        keys = None
         adult = await adult_allowed(message.from_user.id)
         results, status_msg, search_meta = await _search_live(
             client, message, status_msg, url, keys, adult
@@ -247,32 +247,37 @@ async def handle_url(client: Client, message):
     )
 
     if is_episode:
-        from animedl.telegram.pages import post_to_main_channel
-        status_msg = await show_card(
-            client, message,
-            download_status_card("<blockquote>🔄 <b>Preparing download...</b></blockquote>")
-            + rich_thinking(),
-        )
-        if status_msg is None:
-            return
-        target_chat = int(TARGET_CHAT_ID) if TARGET_CHAT_ID else message.chat.id
-        uploaded_msgs, _ = await _handle_download(
-            client, message, url, status_msg, is_playlist=False, quality="all",
-            chat_id=target_chat, allow_adult=await adult_allowed(message.from_user.id),
-        )
-
-        if uploaded_msgs:
-            quality_map = {}
-            for msg in uploaded_msgs:
-                match = re.search(r'\[(\d+p)\]', msg.caption or "")
-                if match:
-                    quality_map[match.group(1)] = msg.id
-                else:
-                    quality_map["Auto"] = msg.id
-
-            await post_to_main_channel(client, url, uploaded_msgs, quality_map)
+        # Do not start an all-quality download as soon as a link is pasted.
+        # Populate the same per-requester episode session used by search results,
+        # then show the established quality picker before any worker starts.
+        user_id = message.from_user.id
+        number_match = re.search(r"(?:ep=|episode-|/watch/)(\d+)", url, re.IGNORECASE)
+        number = number_match.group(1) if number_match else "1"
+        user_episodes[user_id] = {
+            "title": f"Episode {number}",
+            "anime_title": f"Episode {number}",
+            "episodes": [{
+                "url": url,
+                "ep_number": number,
+                "number": number,
+                "title": f"Episode {number}",
+            }],
+            "url": url,
+            "page": 0,
+            "adult": bool(catalog.is_adult_url(url)),
+            "selected_qualities": ["auto"],
+            # Pasted links historically did not require the channel gate at
+            # this stage; retain that behavior when the quality is confirmed.
+            "direct_link": True,
+        }
+        current_urls[user_id] = url
+        from animedl.telegram.plugins.callbacks.download import show_quality_selection
+        await show_quality_selection(client, message)
+        return
     else:
-        active_source = await db.get_user_setting(0, "active_source", "hianime")
+        active_source = await db.get_user_setting(message.from_user.id, "active_source", None)
+        if active_source is None:
+            active_source = await db.get_user_setting(0, "active_source", "hianime")
         if is_animetsu:
             from animedl.scraper.animetsu import AnimetsuScraper
             entries = await asyncio.to_thread(AnimetsuScraper().list_episodes, url)

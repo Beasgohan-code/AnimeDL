@@ -113,6 +113,13 @@ def add_activity(text: str, level: str = "info") -> None:
         clean = re.sub(r"\x1b\[[0-9;]*m", "", str(text)).strip()
         if not clean:
             return
+        # The activity feed is user-visible; the original log record remains
+        # untouched for diagnostics.
+        try:
+            from uikit import neutralize_engines
+            clean = neutralize_engines(clean)
+        except Exception:
+            pass
         _activity.appendleft({
             "text": clean[:400],
             "level": level if level in ("ok", "warn", "bad", "info", "acc") else "info",
@@ -305,7 +312,9 @@ def _task() -> dict:
             "eta": live.get("eta") or "",
             "downloaded": live.get("downloaded") or "",
             "total": live.get("total") or "",
-            "engine": live.get("engine") or "transfer",
+            # The detailed engine remains in _progress for diagnostics; the
+            # public console state is deliberately technology-neutral.
+            "engine": "transfer",
             "name": live.get("name") or "",
             "active": True,
         })
@@ -318,19 +327,11 @@ def _task() -> dict:
         bot, msg, transfer, times = v.BOT, v.Messages, v.Transfer, v.BotTimes
         active = bool(getattr(bot.State, "task_going", False))
         mode = getattr(bot.Mode, "mode", "leech")
-        if getattr(bot.Mode, "ytdl", False):
-            engine = "yt-dlp"
-        elif getattr(bot.Mode, "gallery", False):
-            engine = "gallery-dl"
-        elif mode == "mirror":
-            engine = "Google Drive"
-        else:
-            engine = "aria2 / direct"
         task.update(
             active=active or task["active"],
             mode=mode,
             type=getattr(bot.Mode, "type", "normal"),
-            engine=task["engine"] if task["engine"] != "idle" else (engine if active else "idle"),
+            engine="transfer" if active or task["active"] else "idle",
             name=task["name"] or getattr(msg, "download_name", "") or getattr(msg, "src_link", "") or "",
         )
         if active:
@@ -480,6 +481,12 @@ def _settings() -> dict:
                 "convert_video": getattr(s, "convert_video", "—"),
                 "split_video": getattr(s, "split_video", "—"),
                 "caption": getattr(s, "caption", "regular"),
+                "video_out": getattr(s, "video_out", getattr(v.BOT.Options, "video_out", "mp4")),
+                "file_picture_mode": getattr(s, "file_picture_mode", "Auto"),
+                "metadata_enabled": bool(getattr(s, "metadata_enabled", False)),
+                "metadata_title": getattr(s, "metadata_title", ""),
+                "metadata_author": getattr(s, "metadata_author", ""),
+                "metadata_caption": getattr(s, "metadata_caption", ""),
                 "prefix": getattr(s, "prefix", ""),
                 "suffix": getattr(s, "suffix", ""),
                 "thumbnail": bool(getattr(s, "thumbnail", False)),
@@ -577,6 +584,17 @@ def _engines() -> list:
             ok = _safe_import(mod) is not None
         engines.append({"name": name, "ok": ok, "note": note})
     return engines
+
+
+def _service_health() -> dict:
+    """Aggregate internal readiness without publishing component identities."""
+    rows = _engines()
+    ready = sum(bool(row.get("ok")) for row in rows)
+    return {
+        "ready": ready,
+        "total": len(rows),
+        "ok": bool(rows) and ready == len(rows),
+    }
 
 
 def _current_sources(force: bool = False) -> list[dict]:
@@ -707,35 +725,18 @@ def _remember_probe_results(results: list[dict]) -> None:
 
 
 def _commands() -> list:
-    """Grouped Telegram command reference from the running handlers."""
-    groups = [
-        {"name": "Anime", "items": [
-            {"cmd": "/start", "desc": "Open the main menu"},
-            {"cmd": "<anime name>", "desc": "Search & download, multi-quality"},
-            {"cmd": "<episode URL>", "desc": "Open episode / series download"},
-            {"cmd": "/anime <name>", "desc": "AniList info card"},
-            {"cmd": "/nextep <name>", "desc": "Next episode countdown (sub/dub)"},
-            {"cmd": "/history", "desc": "Continue watching"},
-            {"cmd": "/ongoing", "desc": "Today's airing schedule"},
-            {"cmd": "/sources", "desc": "Browse the anime catalog", "admin": True},
-            {"cmd": "/source_health", "desc": "Check which legacy sources are alive", "admin": True},
-            {"cmd": "/engines", "desc": "Check Aria2c, yt-dlp and FFmpeg"},
-            {"cmd": "/manage", "desc": "Anime bot settings", "admin": True},
-            {"cmd": "/autodel", "desc": "Auto-delete timer for posted files", "admin": True},
-        ]},
-    ]
-    try:
-        from leechbot.commands.start_help import MODULES  # type: ignore
-        by_cat: dict = {}
-        for module in MODULES:
-            cat = module.get("cat") or "Leech"
-            by_cat.setdefault(cat, []).extend(
-                {"cmd": c.get("cmd", ""), "desc": c.get("desc", "")}
-                for c in module.get("cmds", []))
-        for cat, items in by_cat.items():
-            groups.append({"name": cat, "items": items})
-    except Exception as exc:
-        logger.debug("commands collector: %s", exc)
+    """Return the same complete command reference used by Telegram /help."""
+    from animedl.telegram.command_catalog import COMMAND_GROUPS
+
+    groups = []
+    for name, entries in COMMAND_GROUPS:
+        items = []
+        for command, description in entries:
+            item = {"cmd": command, "desc": description}
+            if description.startswith(("Admin:", "Owner:")):
+                item["admin"] = True
+            items.append(item)
+        groups.append({"name": name, "items": items})
     return groups
 
 
@@ -745,8 +746,13 @@ def _commands() -> list:
 _LOG_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[ T][\d:,.]+\s*[-–]\s*(\S+)\s*[-–]\s*(\w+)", re.I)
 
 
-def tail_logs(limit: int = 200) -> list:
-    """Newest-first tail of the bot log, with level + timestamp parsed out."""
+def tail_logs(limit: int = 200, *, public: bool = False) -> list:
+    """Newest-first tail of the bot log, with level + timestamp parsed out.
+
+    The default keeps raw diagnostics for internal callers.  The HTTP console
+    opts into presentation cleanup so a visible Logs view does not expose
+    implementation names that are intentionally hidden elsewhere.
+    """
     limit = max(1, min(int(limit or 200), 1000))
     path = None
     for candidate in (
@@ -785,6 +791,12 @@ def tail_logs(limit: int = 200) -> list:
             if level not in ("info", "warning", "error", "debug", "critical"):
                 level = "info"
             text = clean[m.end():].lstrip(" -–")
+        if public:
+            try:
+                from uikit import neutralize_engines
+                text = neutralize_engines(text)
+            except Exception:
+                pass
         parsed.append({"ts": ts, "level": level, "text": text[:600]})
     return parsed
 
@@ -853,7 +865,7 @@ def snapshot() -> dict:
         "keepalive": keepalive,
         "watchdog": watchdog,
         "telegram": _telegram(),
-        "engines": _engines(),
+        "service_health": _service_health(),
         "catalog": _catalog(sources),
         "sources": sources,
         "source_health": source_health,
@@ -1061,6 +1073,30 @@ async def h_ping(request):
     return web.json_response({"status": "ok", "bot": "AnimeDL", "version": config.VERSION})
 
 
+async def h_legacy_queue(request):
+    """Compatibility alias for the original dashboard queue endpoint."""
+    if not _check_auth(request):
+        return _deny()
+    return web.json_response(snapshot()["queue"], dumps=_json_dumps)
+
+
+async def h_legacy_stats(request):
+    """Compatibility alias returning the original stats/system payload."""
+    if not _check_auth(request):
+        return _deny()
+    state = snapshot()
+    return web.json_response(
+        {"stats": state["stats"], "system": state["system"]}, dumps=_json_dumps
+    )
+
+
+async def h_legacy_settings(request):
+    """Compatibility alias using the same sanitized settings as v1."""
+    if not _check_auth(request):
+        return _deny()
+    return web.json_response(snapshot()["settings"], dumps=_json_dumps)
+
+
 async def h_logs(request):
     if not _check_auth(request):
         return _deny()
@@ -1068,7 +1104,7 @@ async def h_logs(request):
         n = int(request.query.get("n", 200))
     except Exception:
         n = 200
-    return web.json_response({"lines": tail_logs(n)}, dumps=_json_dumps)
+    return web.json_response({"lines": tail_logs(n, public=True)}, dumps=_json_dumps)
 
 
 async def h_cancel(request):
@@ -1084,7 +1120,10 @@ async def h_cancel(request):
         return web.json_response({"ok": True, "message": "Task cancelled"})
     except Exception as exc:
         logger.warning("console cancel failed: %s", exc)
-        return web.json_response({"ok": False, "message": f"Cancel failed: {exc}"}, status=500)
+        return web.json_response(
+            {"ok": False, "message": "Could not cancel the transfer; please try again"},
+            status=500,
+        )
 
 
 async def h_clear(request):
@@ -1098,7 +1137,10 @@ async def h_clear(request):
         return web.json_response({"ok": True, "message": "Queue cleared"})
     except Exception as exc:
         logger.warning("console clear failed: %s", exc)
-        return web.json_response({"ok": False, "message": f"Clear failed: {exc}"}, status=500)
+        return web.json_response(
+            {"ok": False, "message": "Could not clear the queue; please try again"},
+            status=500,
+        )
 
 
 def _legacy_probe_entries() -> list[dict]:
@@ -1447,9 +1489,16 @@ def register_routes(app: web.Application, *, include_console: bool = True,
     add("POST", "/api/v1/anime/details", h_anime_details)
     add("GET", "/ws", h_ws)
 
-    # Legacy aliases (old dashboard / external scripts)
+    # Legacy aliases (old dashboard / external scripts).  These live on the
+    # primary listener too, so a single-port deployment does not lose the old
+    # API surface when the optional standalone server is not started.
     add("GET", "/api/status", h_status)
     add("GET", "/api/health", h_ping)
+    add("GET", "/api/queue", h_legacy_queue)
+    add("GET", "/api/stats", h_legacy_stats)
+    add("GET", "/api/settings", h_legacy_settings)
+    add("POST", "/api/cancel", h_cancel)
+    add("POST", "/api/queue/clear", h_clear)
 
     public = Path(static_dir) if static_dir else REPO_ROOT / "public"
     if include_console and public.is_dir():

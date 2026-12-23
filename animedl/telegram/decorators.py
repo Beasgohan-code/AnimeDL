@@ -50,7 +50,7 @@ def check_ban(func):
 
         except Exception as e:
             logger.error(f"FATAL ERROR in check_ban: {e}", exc_info=True)
-            await message.reply_text(f"An unexpected error occurred: {e}. Please contact the developer.")
+            await message.reply_text("An unexpected error occurred. Please contact the developer.")
             return
 
     return wrapper
@@ -112,7 +112,7 @@ def check_fsub(func):
 
         except Exception as e:
             logger.error(f"FATAL ERROR in check_fsub: {e}")
-            await message.reply_text(f"An unexpected error occurred: {e}. Please contact the developer.")
+            await message.reply_text("An unexpected error occurred. Please contact the developer.")
             return
     return wrapper
 

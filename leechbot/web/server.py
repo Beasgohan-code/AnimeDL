@@ -126,10 +126,16 @@ def _get_bot_state() -> dict:
         "settings": {
             "stream_upload": BOT.Setting.stream_upload,
             "convert_video": BOT.Setting.convert_video,
+            "video_out": getattr(BOT.Setting, "video_out", getattr(BOT.Options, "video_out", "mp4")),
             "split_video": BOT.Setting.split_video,
             "caption": BOT.Setting.caption,
-            "prefix": bool(BOT.Setting.prefix),
-            "suffix": bool(BOT.Setting.suffix),
+            "file_picture_mode": getattr(BOT.Setting, "file_picture_mode", "Auto"),
+            "metadata_enabled": bool(getattr(BOT.Setting, "metadata_enabled", False)),
+            "metadata_title": getattr(BOT.Setting, "metadata_title", ""),
+            "metadata_author": getattr(BOT.Setting, "metadata_author", ""),
+            "metadata_caption": getattr(BOT.Setting, "metadata_caption", ""),
+            "prefix": getattr(BOT.Setting, "prefix", ""),
+            "suffix": getattr(BOT.Setting, "suffix", ""),
             "thumbnail": BOT.Setting.thumbnail,
             "photo_mode": BOT.Setting.photo_mode,
             "auto_delete": BOT.Setting.auto_delete,
@@ -168,7 +174,7 @@ def _guard(fn):
             logger.warning("legacy dashboard endpoint %s failed: %s",
                            request.path, exc)
             return web.json_response(
-                {"ok": False, "message": "bot not ready", "detail": str(exc)[:200]},
+                {"ok": False, "message": "bot not ready; please try again"},
                 status=503,
             )
 
@@ -396,7 +402,9 @@ async def start_web_server(port: int = 8080, token: str = ""):
 
     logger.info("🖥️  Console dashboard: http://0.0.0.0:%d/", port)
     logger.info("🔌 Dashboard API    : http://0.0.0.0:%d/api/v1/status", port)
-    logger.info("🔑 Auth token       : %s****", token[:4] if token else "NONE (open)")
+    # Never log credentials, even as a partial token.  Operators can verify
+    # protection from the console's session/auth indicator instead.
+    logger.info("🔐 API authentication: %s", "enabled" if token else "disabled (open)")
 
     return port
 

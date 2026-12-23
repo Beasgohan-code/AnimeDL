@@ -50,6 +50,8 @@ def _leech_reply_pending(_, __, m) -> bool:
 @app.on_message(filters.reply & filters.create(_leech_reply_pending))
 async def handle_reply(client, message):
     """Handle reply messages for setting prefix/suffix."""
+    from leechbot.utility.preferences import snapshot as preference_snapshot, persist_global_changes
+    before_preferences = preference_snapshot()
     text = message.text or message.caption
     if not text:
         return  # Ignore non-text replies (photos, stickers, etc.)
@@ -64,6 +66,7 @@ async def handle_reply(client, message):
         BOT.State.suffix = False
         await send_settings(client, message, message.reply_to_message_id, False)
         await message.delete()
+    await persist_global_changes(before_preferences)
 
 
 # =============================================================================
@@ -86,7 +89,10 @@ def _leech_link_ok(_, __, m) -> bool:
     st = BOT.State
     if getattr(st, "prefix", False) or getattr(st, "suffix", False):
         return False
-    if getattr(st, "setting_autodelete_delay", False) or getattr(st, "set_ss_watermark", False):
+    if any(getattr(st, flag, False) for flag in (
+        "setting_autodelete_delay", "set_ss_watermark", "metadata_title",
+        "metadata_author", "metadata_caption",
+    )):
         return False
     return True
 
@@ -127,6 +133,7 @@ async def handle_url(client, message):
             pass
 
     if not BOT.State.task_going and BOT.State.started:
+        BOT.State.request_user_id = getattr(getattr(message, "from_user", None), "id", None) or OWNER
         temp_source = message.text.splitlines()
 
         # Parse options from message
@@ -212,7 +219,10 @@ async def handle_url(client, message):
         links = extract_links(message.text or "")
         if links:
             from leechbot.utility.variables import Queue
-            Queue.add(links, mode=_queued_mode(), upload_type=_queued_type())
+            Queue.add(
+                links, mode=_queued_mode(), upload_type=_queued_type(),
+                user_id=getattr(getattr(message, "from_user", None), "id", None) or OWNER,
+            )
             queued = Queue.pending
             msg = await message.reply_text(
                 f"<b>📋 Queued</b> — {len(links)} link(s) added.\n"
@@ -271,7 +281,10 @@ async def handle_document(client, message):
 # =============================================================================
 # Every input prompt this module can arm. A pending prompt must never outlive
 # the moment the user walks away from it.
-PROMPT_FLAGS = ("setting_autodelete_delay", "set_ss_watermark", "prefix", "suffix")
+PROMPT_FLAGS = (
+    "setting_autodelete_delay", "set_ss_watermark", "prefix", "suffix",
+    "metadata_title", "metadata_author", "metadata_caption",
+)
 
 # Any of these means "I am not answering that question any more".
 _COMMANDS = [
@@ -302,11 +315,12 @@ def clear_prompts() -> list:
 
 def _leech_text_pending(_, __, m) -> bool:
     """Only claim free text while a leech settings flow expects input.
-    In the merged bot, plain text otherwise belongs to the anime search."""
-    return bool(
-        getattr(BOT.State, "setting_autodelete_delay", False)
-        or getattr(BOT.State, "set_ss_watermark", False)
+    Prefix/suffix use the reply handler above and must not be claimed here."""
+    text_flags = (
+        "setting_autodelete_delay", "set_ss_watermark", "metadata_title",
+        "metadata_author", "metadata_caption",
     )
+    return any(getattr(BOT.State, flag, False) for flag in text_flags)
 
 
 @app.on_message(filters.command(_COMMANDS) & filters.private & filters.create(
@@ -324,6 +338,30 @@ async def _abort_pending_prompt(client, message):
 @app.on_message(filters.text & filters.private & ~filters.command(_COMMANDS) & filters.create(_leech_text_pending))
 async def handle_text_input(client, message):
     """Handle text inputs for settings flow."""
+    from leechbot.utility.preferences import snapshot as preference_snapshot, persist_global_changes
+    before_preferences = preference_snapshot()
+
+    # Metadata fields use the same bounded, private text-input flow as the
+    # existing settings prompts.  Keeping this here avoids a second handler
+    # competing with anime search for ordinary messages.
+    from media_utils import clean_display_metadata
+    for field in ("title", "author", "caption"):
+        flag = f"metadata_{field}"
+        if not getattr(BOT.State, flag, False):
+            continue
+        raw = (message.text or "").strip()
+        value = "" if raw.lower() in ("cancel", "/cancel") else clean_display_metadata(raw, 500)
+        setattr(BOT.Setting, flag, value)
+        setattr(BOT.Options, flag, value)
+        BOT.Setting.media_options_enabled = True
+        setattr(BOT.State, flag, False)
+        await message.reply_text(
+            f"<b>✅ Metadata {field} saved.</b>\n"
+            + ("<i>Empty values use the automatic filename or no value.</i>" if not value else "")
+        )
+        await message.delete()
+        await persist_global_changes(before_preferences)
+        return
 
     # Auto-delete delay
     if getattr(BOT.State, "setting_autodelete_delay", False):
@@ -353,3 +391,4 @@ async def handle_text_input(client, message):
             BOT.State.set_ss_watermark = False
             await message.reply_text(f"<b>✅ Watermark set to:</b> <code>{text}</code>")
         await message.delete()
+    await persist_global_changes(before_preferences)

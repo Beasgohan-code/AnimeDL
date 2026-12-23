@@ -1,4 +1,5 @@
 import logging
+import html
 from wzgram.enums import ParseMode
 from wzgram import Client
 import re
@@ -12,6 +13,7 @@ from animedl.core.utils import is_video_file
 from animedl.core.images import get_random_image
 from animedl.core.database import db
 from config import LOG_CHANNEL
+import uikit
 
 logger = logging.getLogger(__name__)
 
@@ -32,17 +34,24 @@ download_semaphore = asyncio.Semaphore(3)  # small instance safe: true concurren
 upload_semaphore = asyncio.Semaphore(1)
 
 
-def _make_progress_bar(percent: float, length: int = 10) -> str:
-    """Generate a visual progress bar string."""
-    filled = int(length * percent / 100)
-    empty = length - filled
-    bar = "●" * filled + "○" * empty
-    return f"[{bar}] {percent:.1f}%"
+def _make_progress_bar(percent: float, length: int = 16) -> str:
+    """Generate a bounded, Richgram-compatible visual progress bar."""
+    percent = uikit.clamp_percent(percent)
+    return f"<code>{uikit.bar(percent, length)}</code> <b>{percent:.1f}%</b>"
+
+
+async def _show_download_status(client, target, text: str, *, edit: bool = True,
+                                title: str = "📥 Download"):
+    """Deliver a status through Richgram, with the existing HTML fallback."""
+    from animedl.telegram.rich_cards import download_status_card, show_card
+    return await show_card(
+        client, target, download_status_card(text, title=title), edit=edit,
+    )
 
 
 async def run_episode_batch(client, message, episodes, quality, target_chat,
                             progress_msg=None, concurrency=2, name_override=None,
-                            allow_adult=None):
+                            allow_adult=None, request_user_id=None):
     """Download several episodes with bounded parallelism, preserving order.
 
     Two episode pipelines stay hot so the upload of one episode overlaps the
@@ -65,6 +74,8 @@ async def run_episode_batch(client, message, episodes, quality, target_chat,
                 }
                 if allow_adult is not None:
                     download_kwargs["allow_adult"] = allow_adult
+                if request_user_id is not None:
+                    download_kwargs["request_user_id"] = request_user_id
                 msgs, _new_status = await _handle_download(
                     client, message, ep['url'], progress_msg, **download_kwargs
                 )
@@ -98,7 +109,7 @@ async def run_episode_batch(client, message, episodes, quality, target_chat,
     return results, ok_n[0], fail_n[0]
 
 
-async def _handle_download(client: Client, message, url, status_msg, is_playlist=False, quality="auto", chat_id=None, name_override=None, season_override=None, ep_num_override=None, allow_adult=None):
+async def _handle_download(client: Client, message, url, status_msg, is_playlist=False, quality="auto", chat_id=None, name_override=None, season_override=None, ep_num_override=None, allow_adult=None, request_user_id=None):
     # Enforce the private catalog gate before starting a worker thread.  The
     # route repeats the check at extraction time; this early check also covers
     # series URLs used by batch/range callers and avoids any source lookup for
@@ -109,10 +120,11 @@ async def _handle_download(client: Client, message, url, status_msg, is_playlist
             catalog.adult_enabled() and (allow_adult is None or bool(allow_adult))):
         if status_msg is not None:
             try:
-                await status_msg.edit_text(
-                    "<blockquote>🔞 <b>18+ download denied.</b>\n"
+                await _show_download_status(
+                    client, status_msg,
+                    "<blockquote>🔞 <b>18+ download denied.</b><br>"
                     "Enable the owner switch and the required adult permission first.</blockquote>",
-                    parse_mode=ParseMode.HTML,
+                    title="🔞 Download denied",
                 )
             except Exception:
                 pass
@@ -123,6 +135,8 @@ async def _handle_download(client: Client, message, url, status_msg, is_playlist
 
     # The user's original chat for user-side progress
     user_chat_id = message.chat.id if message else (status_msg.chat.id if status_msg else None)
+    # Keep the original card when a separate log-channel status is created.
+    user_status_msg = status_msg
 
     # Progress is always reported in LOG_CHANNEL if set, otherwise we disable progress updates to avoid spamming target chats
     progress_chat_id = int(LOG_CHANNEL) if LOG_CHANNEL else None
@@ -131,9 +145,16 @@ async def _handle_download(client: Client, message, url, status_msg, is_playlist
     if progress_chat_id and getattr(status_msg, "chat", None) and getattr(status_msg.chat, "id", None) != progress_chat_id:
         try:
             from wzgram.errors import FloodWait
-            new_status_msg = await client.send_message(progress_chat_id, f"<blockquote>🔄 ꜱᴛᴀʀᴛɪɴɢ ᴘʀᴏᴄᴇꜱꜱ ғᴏʀ: {url}</blockquote>", parse_mode=ParseMode.HTML)
-            status_msg = new_status_msg
-            await asyncio.sleep(0.3)
+            new_status_msg = await _show_download_status(
+                client, progress_chat_id,
+                f"<blockquote>🔄 <b>Starting download</b><br>Source: {uikit.code(url)}</blockquote>",
+                edit=False, title="📥 Download started",
+            )
+            if new_status_msg is None:
+                progress_chat_id = None
+            else:
+                status_msg = new_status_msg
+                await asyncio.sleep(0.3)
         except FloodWait as e:
             logger.info(f"FloodWait on progress message: {e}. Suppressing.")
             progress_chat_id = None # Disable progress updates for this run if we hit floodwait
@@ -150,28 +171,50 @@ async def _handle_download(client: Client, message, url, status_msg, is_playlist
     if download_semaphore.locked():
         if progress_chat_id and hasattr(status_msg, "id"):
             try:
-                await client.edit_message_text(progress_chat_id, status_msg.id, f"<blockquote>⏳ **ᴡᴀɪᴛɪɴɢ ɪɴ ǫᴜᴇᴜᴇ...**\nᴀɴɪᴍᴇ: {name_override or url}\nǫᴜᴀʟɪᴛʏ: {quality}</blockquote>", parse_mode=ParseMode.HTML)
+                await _show_download_status(
+                    client, status_msg,
+                    f"<blockquote>⏳ <b>Waiting in queue</b><br>Anime: {uikit.code(name_override or url)}<br>Quality: {uikit.code(quality)}</blockquote>",
+                    title="⏳ Download queued",
+                )
             except Exception:
                 pass
         # user-side visibility too — they were left staring at "preparing…"
         try:
-            await status_msg.edit_text(
-                "<blockquote>⏳ <b>ᴡᴀɪᴛɪɴɢ ɪɴ ǫᴜᴇᴜᴇ...</b> (ᴀɴᴏᴛʜᴇʀ ᴅᴏᴡɴʟᴏᴀᴅ ɪꜱ ʀᴜɴɴɪɴɢ)</blockquote>",
-                parse_mode=ParseMode.HTML
-            )
+            user_status_msg = await _show_download_status(
+                client, user_status_msg,
+                "<blockquote>⏳ <b>Waiting in queue</b><br>Another download is running.</blockquote>",
+                title="⏳ Download queued",
+            ) or user_status_msg
         except Exception:
             pass
 
     async with download_semaphore:
         if progress_chat_id and hasattr(status_msg, "id"):
             try:
-                await client.edit_message_text(progress_chat_id, status_msg.id, f"<blockquote>🔄 **ᴘʀᴇᴘᴀʀɪɴɢ ꜱᴛᴀʀᴛᴇᴅ...**\nᴀɴɪᴍᴇ: {name_override or url}</blockquote>", parse_mode=ParseMode.HTML)
+                await _show_download_status(
+                    client, status_msg,
+                    f"<blockquote>🔄 <b>Preparing download</b><br>Anime: {uikit.code(name_override or url)}</blockquote>",
+                    title="🔄 Preparing download",
+                )
             except Exception:
                 pass
-        return await __handle_download_internal(client, message, url, status_msg, is_playlist, quality, chat_id, progress_chat_id, name_override, season_override, ep_num_override, user_chat_id, user_progress_msg, allow_adult)
+        try:
+            user_status_msg = await _show_download_status(
+                client, user_status_msg,
+                f"<blockquote>🔄 <b>Preparing download</b><br>Anime: {uikit.code(name_override or url)}</blockquote>",
+                title="🔄 Preparing download",
+            ) or user_status_msg
+        except Exception:
+            pass
+        return await __handle_download_internal(
+            client, message, url, status_msg, is_playlist, quality, chat_id,
+            progress_chat_id, name_override, season_override, ep_num_override,
+            user_chat_id, user_progress_msg, allow_adult,
+            user_status_msg=user_status_msg, request_user_id=request_user_id,
+        )
 
 
-async def __handle_download_internal(client: Client, message, url, status_msg, is_playlist, quality, chat_id, progress_chat_id, name_override, season_override, ep_num_override, user_chat_id, user_progress_msg, allow_adult=None):
+async def __handle_download_internal(client: Client, message, url, status_msg, is_playlist, quality, chat_id, progress_chat_id, name_override, season_override, ep_num_override, user_chat_id, user_progress_msg, allow_adult=None, user_status_msg=None, request_user_id=None):
     progress_q = Queue()
     upload_q = Queue()
     downloader = AnimeTVDownloader(progress_queue=progress_q,
@@ -197,6 +240,119 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
     uploaded_messages = []
     active_uploads = [0]
     error = [None]
+    if user_status_msg is None:
+        user_status_msg = status_msg
+
+    async def _edit_user_card(text: str, title: str = "📥 Transfer progress") -> None:
+        """Keep the requester's card current when LOG_CHANNEL is separate."""
+        nonlocal user_status_msg
+        if user_status_msg is None or user_status_msg is status_msg:
+            return
+        try:
+            updated = await _show_download_status(
+                client, user_status_msg, text, title=title,
+            )
+            if updated is not None:
+                user_status_msg = updated
+        except Exception:
+            pass
+
+    async def prepare_upload(filename, title):
+        """Apply only the requester's explicitly enabled media preferences.
+
+        The legacy anime pipeline used ``thumb.jpg`` and always sent a document.
+        Keep that behavior until the requester opts into the new settings.  A
+        temporary scope is used because the shared leech converters read
+        ``BOT``; it restores the owner's settings after every upload attempt.
+        """
+        legacy_thumb = "thumb.jpg" if os.path.exists("thumb.jpg") else None
+        try:
+            from leechbot.utility.variables import BOT
+            from leechbot.utility import preferences
+
+            requester = request_user_id
+            if requester is None:
+                requester = getattr(getattr(message, "from_user", None), "id", None)
+            if requester is None and message is not None:
+                requester = getattr(getattr(message, "chat", None), "id", None)
+            # Fetch without applying first.  In particular, a user with no
+            # saved document must not inherit the previous user's globals.
+            saved = await preferences.load_preferences(requester, apply=False)
+            personal_opt_in = preferences.media_options_requested(saved)
+            global_opt_in = bool(getattr(BOT.Setting, "media_options_enabled", False))
+        except Exception as exc:
+            logger.debug("Optional anime media settings unavailable: %s", exc)
+            return filename, legacy_thumb, html.escape(str(title), quote=False)
+
+        if not personal_opt_in and not global_opt_in:
+            return filename, legacy_thumb, html.escape(str(title), quote=False)
+
+        async def process_with_settings(filename, title):
+            from leechbot.utility.converters import videoConverter, metadataConverter
+            from leechbot.utility.helper import (
+                thumbMaintainer, custom_thumbnail_path, get_file_picture_mode,
+            )
+            from media_utils import upload_caption
+
+            setting, options = BOT.Setting, BOT.Options
+            mode = get_file_picture_mode()
+            apply_options = bool(
+                getattr(setting, "media_options_enabled", False)
+                or getattr(setting, "metadata_enabled", False)
+                or getattr(options, "metadata_enabled", False)
+                or getattr(setting, "thumbnail", False)
+                or mode != "Auto"
+                or str(getattr(setting, "video_out", "mp4")).lower() not in ("", "mp4", "auto")
+                or str(getattr(options, "video_out", "mp4")).lower() not in ("", "mp4", "auto")
+            )
+            if not apply_options:
+                return filename, legacy_thumb, html.escape(str(title), quote=False)
+
+            try:
+                if is_video_file(filename):
+                    if getattr(options, "convert_video", False):
+                        filename = await videoConverter(filename, update_status=False)
+                    filename = await metadataConverter(filename)
+
+                picture_configured = mode != "Auto" or bool(getattr(setting, "thumbnail", False))
+                if picture_configured:
+                    if is_video_file(filename):
+                        thumb_path, _ = thumbMaintainer(filename, original_name=title)
+                    else:
+                        thumb_path = custom_thumbnail_path()
+                else:
+                    thumb_path = legacy_thumb
+
+                metadata_enabled = bool(getattr(setting, "metadata_enabled", False))
+                if metadata_enabled and getattr(setting, "metadata_caption", ""):
+                    caption = upload_caption(
+                        filename=title,
+                        title=title,
+                        prefix=getattr(setting, "prefix", "") or "",
+                        suffix=getattr(setting, "suffix", "") or "",
+                        template=getattr(setting, "metadata_caption", ""),
+                        author=getattr(setting, "metadata_author", "") or "",
+                    )
+                else:
+                    try:
+                        from config import CAPTION
+                        caption = CAPTION.replace("{FORMAT}", title)
+                    except Exception:
+                        caption = title
+                return filename, thumb_path, html.escape(str(caption), quote=False)
+            except Exception as exc:
+                # Optional processing must never make a valid downloaded episode
+                # unsendable.  The original file remains the fallback.
+                logger.warning("Anime media preparation failed; using original: %s", exc)
+                return filename, legacy_thumb, html.escape(str(title), quote=False)
+
+        if personal_opt_in:
+            values = preferences.preference_values(requester, saved)
+            with preferences.temporary_values(values, opt_in=True):
+                return await process_with_settings(filename, title)
+        # An owner explicitly enabled the shared media pipeline; retain that
+        # legacy global-opt-in path without loading another user's document.
+        return await process_with_settings(filename, title)
 
     async def do_upload(filename, title):
         last_up_time = [time.time()]
@@ -231,19 +387,10 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
 
         try:
             async with upload_semaphore:
+                filename, thumb_path, file_caption = await prepare_upload(filename, title)
                 # Add explicit file_name so Telegram does not infer weird numeric names
                 ext = os.path.splitext(filename)[1] or ".mkv"
                 actual_file_name = f"{title}{ext}"
-
-                # Try to use CAPTION config format if possible
-                file_caption = ""
-                try:
-                    from config import CAPTION
-                    file_caption = CAPTION.replace("{FORMAT}", title)
-                except Exception:
-                    file_caption = title
-
-                thumb_path = "thumb.jpg" if os.path.exists("thumb.jpg") else None
 
                 up_msg = await client.send_document(
                     chat_id,
@@ -295,7 +442,14 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
 
             upload_q.put({'upload_error': str(e)})
             try:
-                await client.send_message(progress_chat_id, f"<blockquote>❌ ᴜᴘʟᴏᴀᴅ ғᴀɪʟᴇᴅ ғᴏʀ {title}: {str(e)}</blockquote>", parse_mode=ParseMode.HTML)
+                target = status_msg if hasattr(status_msg, "chat") else (
+                    progress_chat_id or user_chat_id or chat_id
+                )
+                await _show_download_status(
+                    client, target,
+                    f"<blockquote>❌ <b>Upload failed</b><br>{uikit.code(title)}<br>{uikit.code(str(e))}</blockquote>",
+                    edit=hasattr(target, "chat"), title="⚠️ Upload failed",
+                )
             except Exception:
                 pass
         finally:
@@ -433,13 +587,20 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                 except Empty:
                     break
 
+            if text:
+                text = uikit.neutralize_engines(text)
             now = time.time()
+            if (user_status_msg is not status_msg and text
+                    and text != last_text and (now - last_edit_time) > 2.5):
+                await _edit_user_card(text)
 
-            # Update LOG_CHANNEL
-
+            # Update LOG_CHANNEL through the same rich delivery path as the
+            # user's card.  Engine diagnostics remain in console_api only.
             if progress_chat_id and hasattr(status_msg, "id") and text and text != last_text and (now - last_edit_time) > 2.5:
                 try:
-                    await client.edit_message_text(progress_chat_id, status_msg.id, text, parse_mode=ParseMode.HTML)
+                    await _show_download_status(
+                        client, status_msg, text, title="📥 Transfer progress"
+                    )
                     last_text = text
                     last_edit_time = now
                 except Exception:
@@ -449,9 +610,8 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
             # download with no updates at all. Drive their own card instead.
             elif not progress_chat_id and text and text != last_text and (now - last_edit_time) > 2.5:
                 try:
-                    from animedl.telegram.rich_cards import download_status_card, show_card
-                    await show_card(
-                        client, status_msg, download_status_card(text), edit=True
+                    await _show_download_status(
+                        client, status_msg, text, title="📥 Transfer progress"
                     )
                     last_text = text
                     last_edit_time = now
@@ -472,12 +632,15 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
         so on a default install (no LOG_CHANNEL) it never resolved: the user
         kept seeing "preparing…" even after a fully successful download.
         """
+        text = uikit.neutralize_engines(text)
         if progress_chat_id and hasattr(status_msg, "id"):
             try:
-                await client.edit_message_text(
-                    progress_chat_id, status_msg.id, text, parse_mode=ParseMode.HTML)
+                await _show_download_status(
+                    client, status_msg, text, title="📥 Download complete"
+                )
             except Exception:
                 pass
+        await _edit_user_card(text, title="📥 Download complete")
         try:
             from animedl.telegram.rich_cards import download_status_card, show_card
             updated = await show_card(

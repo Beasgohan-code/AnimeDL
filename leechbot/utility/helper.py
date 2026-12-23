@@ -179,7 +179,7 @@ def detect_link_type(link: str) -> str:
     elif is_streamtape(link):
         return "🎬 StreamTape"
     elif is_ytdl_link(link):
-        return "🏮 YT-DLP"
+        return "📺 Video Link"
     elif is_terabox(link):
         return "🍑 Terabox"
     elif is_mega(link):
@@ -311,99 +311,133 @@ def getSize(path: str) -> int:
 # Video Extension Fix
 # =============================================================================
 def videoExtFix(file_path: str) -> str:
-    """Ensure video has .mp4 or .mkv extension for Telegram compatibility."""
-    _, f_name = ospath.split(file_path)
-    if f_name.endswith(".mp4") or f_name.endswith(".mkv"):
-        return file_path
-    new_path = file_path + ".mp4"
+    """Return a video path without relabelling its actual container.
+
+    Renaming ``.avi`` to ``.mp4`` only changed the suffix and could produce an
+    unplayable upload.  Use :func:`leechbot.utility.converters.videoConverter`
+    for container conversion; this compatibility helper deliberately leaves
+    the bytes and path untouched.
+    """
+    return file_path
+
+
+def get_file_picture_mode() -> str:
+    """Return the effective Auto/Custom/Off file-picture preference."""
+    from media_utils import normalize_picture_mode
+
+    setting = normalize_picture_mode(getattr(BOT.Setting, "file_picture_mode", "Auto"))
+    option = normalize_picture_mode(getattr(BOT.Options, "file_picture_mode", "Auto"))
+    # Callbacks keep both values synchronized.  The fallback also makes a
+    # direct runtime option change useful to older integrations and tests.
+    if setting == "Auto" and option != "Auto":
+        return option
+    return setting
+
+
+def custom_thumbnail_path():
+    """Return the saved custom image when it is enabled and readable."""
+    if get_file_picture_mode() == "Off":
+        return None
+    if not getattr(BOT.Setting, "thumbnail", False):
+        return None
+    path = Paths.THMB_PATH
+    if not path:
+        return None
     try:
-        os.rename(file_path, new_path)
-    except OSError:
-        return file_path
-    return new_path
+        return path if ospath.isfile(path) and ospath.getsize(path) > 0 else None
+    except (OSError, TypeError, ValueError):
+        return None
 
 # =============================================================================
 # Thumbnail Generation
 # =============================================================================
 def thumbMaintainer(file_path: str, original_name: str = None):
-    """
-    Generate or retrieve thumbnail for a video file.
+    """Return ``(thumbnail_path, duration)`` for a video upload.
 
-    Args:
-        file_path: actual file path on disk (may be renamed/shortened by
-            shortFileName). Used for ffprobe/ffmpeg operations.
-        original_name: original filename before renaming (the title yt-dlp
-            used when saving the thumbnail). When provided, the thumbnail
-            lookup uses this name. If None, falls back to file_path basename.
-
-    Returns:
-        tuple: (thumbnail_path, duration_seconds)
+    ``Auto`` uses a saved custom image first, then a downloaded/extracted
+    frame.  ``Custom`` uses only the saved image, while ``Off`` returns no
+    picture.  Duration probing still happens in Off mode because Telegram uses
+    it for the video message even when no thumbnail is supplied.
     """
+    import math
     import subprocess
 
-    if ospath.exists(Paths.VIDEO_FRAME):
-        os.remove(Paths.VIDEO_FRAME)
+    mode = get_file_picture_mode()
+    custom = custom_thumbnail_path()
+    duration = 0.0
+    try:
+        result = subprocess.run(
+            ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", file_path],
+            capture_output=True, text=True, timeout=10,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            duration = float(result.stdout.strip())
+            if not math.isfinite(duration) or duration < 0:
+                duration = 0.0
+    except Exception:
+        duration = 0.0
+
+    if mode == "Off":
+        return None, duration
+    if custom:
+        return custom, duration
+    if mode == "Custom":
+        return None, duration
 
     try:
-        lookup_name = original_name if original_name else ospath.basename(file_path)
+        if ospath.exists(Paths.VIDEO_FRAME):
+            os.remove(Paths.VIDEO_FRAME)
+        lookup_name = original_name or ospath.basename(file_path)
         fname, _ = ospath.splitext(lookup_name)
-        # Check for thumbnail in multiple formats (yt-dlp saves as webp/jpg/png)
         ytdl_thmb = None
         for ext in (".webp", ".jpg", ".png", ".jpeg"):
             candidate = ospath.join(Paths.thumbnail_ytdl, f"{fname}{ext}")
-            if ospath.exists(candidate):
+            if ospath.isfile(candidate) and ospath.getsize(candidate) > 0:
                 ytdl_thmb = candidate
                 break
+        if ytdl_thmb:
+            converted = convertIMG(ytdl_thmb)
+            if converted and ospath.isfile(converted):
+                return converted, duration
 
-        # Get duration via ffprobe
-        duration = 0
-        try:
-            result = subprocess.run(
-                ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
-                 "-of", "default=noprint_wrappers=1:nokey=1", file_path],
-                capture_output=True, text=True, timeout=10,
-            )
-            if result.returncode == 0 and result.stdout.strip():
-                duration = float(result.stdout.strip())
-        except Exception:
-            pass
-
-        if ospath.exists(Paths.THMB_PATH):
-            return Paths.THMB_PATH, duration
-        elif ytdl_thmb and ospath.exists(ytdl_thmb):
-            return convertIMG(ytdl_thmb), duration
-        else:
-            # Extract frame at midpoint via ffmpeg
-            mid = max(int(duration / 2), 1)
-            subprocess.run(
-                ["ffmpeg", "-y", "-ss", str(mid), "-i", file_path,
-                 "-vframes", "1", "-q:v", "2", Paths.VIDEO_FRAME],
-                capture_output=True, timeout=15,
-            )
-            if ospath.exists(Paths.VIDEO_FRAME):
-                return Paths.VIDEO_FRAME, duration
+        mid = max(int(duration / 2), 1)
+        subprocess.run(
+            ["ffmpeg", "-y", "-ss", str(mid), "-i", file_path,
+             "-vframes", "1", "-q:v", "2", Paths.VIDEO_FRAME],
+            capture_output=True, timeout=15,
+        )
+        if ospath.isfile(Paths.VIDEO_FRAME) and ospath.getsize(Paths.VIDEO_FRAME) > 0:
+            return Paths.VIDEO_FRAME, duration
+        if Paths.HERO_IMAGE and ospath.isfile(Paths.HERO_IMAGE):
             return Paths.HERO_IMAGE, duration
-    except Exception as e:
-        logger.error(f"Thumbnail generation error: {e}")
-        if ospath.exists(Paths.THMB_PATH):
-            return Paths.THMB_PATH, 0
-        return Paths.HERO_IMAGE, 0
+    except Exception as exc:
+        logger.warning("Thumbnail generation failed: %s", exc)
+    return None, duration
 
 # =============================================================================
 # Set Thumbnail from User Photo
 # =============================================================================
 async def setThumbnail(message) -> bool:
     """Save user-sent image as the custom thumbnail."""
+    from leechbot.utility.preferences import snapshot as preference_snapshot
+    before_preferences = preference_snapshot()
     try:
+        thumbnail_dir = ospath.dirname(Paths.THMB_PATH)
+        if thumbnail_dir:
+            os.makedirs(thumbnail_dir, exist_ok=True)
         if ospath.exists(Paths.THMB_PATH):
             os.remove(Paths.THMB_PATH)
 
-        event_loop = get_running_loop()
-        await event_loop.create_task(
-            message.download(file_name=Paths.THMB_PATH)
-        )
+        await message.download(file_name=Paths.THMB_PATH)
+        if not ospath.isfile(Paths.THMB_PATH) or ospath.getsize(Paths.THMB_PATH) == 0:
+            raise OSError("the uploaded image was empty")
 
         BOT.Setting.thumbnail = True
+        BOT.Setting.media_options_enabled = True
+        BOT.Options.file_picture_mode = get_file_picture_mode()
+        from leechbot.utility.preferences import persist_global_changes
+        await persist_global_changes(before_preferences)
 
         if BOT.State.task_going and MSG.status_msg:
             await MSG.status_msg.edit_media(
@@ -662,7 +696,11 @@ async def send_settings(client, message, msg_id: int, is_command: bool):
         [
             uikit.btn("🎬 Video", callback_data="video", style="default"),
             uikit.btn("📝 Caption", callback_data="caption", style="default"),
-            uikit.btn("🖼️ Thumb", callback_data="thumb", style="default"),
+            uikit.btn("🖼️ Pictures", callback_data="thumb", style="default"),
+        ],
+        [
+            uikit.btn("🏷️ Metadata", callback_data="metadata", style="default"),
+            uikit.btn(f"🎬 Output: {str(BOT.Options.video_out).upper()}", callback_data="video", style="default"),
         ],
         [
             uikit.btn("➕ Prefix", callback_data="set-prefix", style="default"),
@@ -689,7 +727,7 @@ async def send_settings(client, message, msg_id: int, is_command: bool):
                 uikit.btn(f"🌐 Source: {anime['source']}",
                           callback_data="toggle_active_source", style="default"),
             ],
-            [uikit.btn("🎬 YT-DLP Quality", callback_data="open_fmt", style="default")],
+            [uikit.btn("🎬 Video Quality", callback_data="open_fmt", style="default")],
         ]
         rows += [
             [
@@ -709,6 +747,9 @@ async def send_settings(client, message, msg_id: int, is_command: bool):
             ("📤 Upload mode", uikit.code(BOT.Setting.stream_upload)),
             ("✂️ Split", uikit.code(BOT.Setting.split_video)),
             ("🔄 Convert", uikit.code(f"{BOT.Setting.convert_video} ({BOT.Setting.convert_quality})")),
+            ("🎬 Output", uikit.code(str(BOT.Options.video_out).upper())),
+            ("🏷️ Metadata", uikit.code(on_off(BOT.Setting.metadata_enabled))),
+            ("🖼️ File pictures", uikit.code(BOT.Setting.file_picture_mode)),
             ("📝 Caption", uikit.code(BOT.Setting.caption)),
             ("➕ Prefix", uikit.code("set" if BOT.Setting.prefix else "none")),
             ("➕ Suffix", uikit.code("set" if BOT.Setting.suffix else "none")),
@@ -754,7 +795,6 @@ async def status_bar(down_msg: str, speed: str, percentage: float, eta: str,
           ⏳  **ETA**        →  `10s`
           📦  **Processed**  →  `156 / 208 MB`
           ⏱️  **Elapsed**    →  `30s`
-          🔧  **Engine**     →  `yt-dlp`
         └───────────────────────────────┘
 
     System info (CPU / RAM / disk / network / uptime) is always
@@ -781,19 +821,22 @@ async def status_bar(down_msg: str, speed: str, percentage: float, eta: str,
     except Exception:
         pass
 
-    text = uikit.progress_panel("", percentage, speed, eta, done, left, engine)
+    # ``down_msg`` is the worker's display header.  Use it directly instead of
+    # dropping it and rebuilding a potentially different header from globals.
+    # Engine names stay in the console hook above, never in this card.
+    header = down_msg or _strip_sysinfo(Messages.task_msg + Messages.status_head)
+    text = uikit.progress_panel(header, percentage, speed, eta, done, left, engine)
     text += f"\n<b>⏱️ Elapsed:</b> <code>{elapsed}</code>"
 
     # Append system info
     text += sysINFO_full()
+    text = uikit.neutralize_engines(text)
 
     try:
         if isTimeOver():
-            # Always strip from full prefix to prevent duplicate sysinfo blocks
-            full_prefix = _strip_sysinfo(Messages.task_msg + Messages.status_head)
             await uikit.edit_where(
                 app, MSG.status_msg.chat.id, MSG.status_msg.id,
-                full_prefix + text,
+                text,
                 reply_markup=status_keyboard(),
             )
     except BadRequest:
@@ -844,8 +887,8 @@ def _format_label(fmt: str) -> str:
         return "🗑️ Smallest file"
     for needle, label in _FORMAT_LABELS:
         if needle in text:
-            return f"{label} — <code>{text}</code>"
-    return f"⚙️ Custom — <code>{text}</code>"
+            return label
+    return "⚙️ Custom quality"
 
 
 def format_panel_html() -> str:
@@ -868,13 +911,18 @@ def format_panel_html() -> str:
         ],
         [uikit.btn("🎵 Audio Only", callback_data="fmt-bestaudio/best")],
         [
+            uikit.btn("MP4 output", callback_data="mp4"),
+            uikit.btn("MKV output", callback_data="mkv"),
+            uikit.btn("🏷️ Metadata", callback_data="metadata"),
+        ],
+        [
             uikit.btn("❰ Back", callback_data="settings_menu", style="link"),
             uikit.btn("🔒 Close", callback_data="close", style="danger"),
         ],
     ]
     body = (
         uikit.kv([("📌 Current", uikit.code(_format_label(current)))])
-        + uikit.note("Quality used for yt-dlp anime downloads. Lower = faster & smaller.")
+        + uikit.note("Quality used for video downloads. Lower = faster & smaller. Output container and metadata are configured below.")
         + uikit.buttons(*rows)
     )
     return uikit.panel("🎬 Video Quality", body, level=3, with_footer=False)

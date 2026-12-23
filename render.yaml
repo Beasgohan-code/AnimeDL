@@ -25,9 +25,8 @@ services:
       # Recommended: protect the public console/API with a bearer token.
       - key: WEB_TOKEN
         sync: false
-      # Keep the container and Render health checks on the same port.
-      - key: PORT
-        value: "8080"
+      # Render supplies PORT for web services.  Do not override it here:
+      # main.py, the /live health check, and the console all use that value.
       # Fiona-style public /live self-ping. Render supplies RENDER_EXTERNAL_URL.
       - key: KEEP_ALIVE_ENABLED
         value: "true"

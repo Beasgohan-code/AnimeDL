@@ -43,7 +43,22 @@ class BOT:
         prefix: str = ""
         suffix: str = ""
         thumbnail: bool = False
+        # File pictures are independent from photo gallery batching.  Auto
+        # prefers a saved custom image and otherwise uses a video frame;
+        # Custom requires the saved image; Off suppresses every thumbnail.
+        file_picture_mode: str = "Auto"
         photo_mode: str = "Group"  # "Group" (batch of 10) or "Single" (one by one)
+        # Output container and optional metadata preferences.  Options mirrors
+        # these for the active task; callbacks keep both classes in sync.
+        video_out: str = "mp4"
+        metadata_enabled: bool = False
+        metadata_title: str = ""
+        metadata_author: str = ""
+        metadata_caption: str = ""
+        # The anime pipeline predates these leech preferences.  This opt-in
+        # flag lets explicitly configured options apply there without changing
+        # the default anime output/container behavior.
+        media_options_enabled: bool = False
         auto_delete: bool = False
         auto_delete_delay: int = 30
         autorename_template: str = ""
@@ -65,6 +80,11 @@ class BOT:
         is_split: bool = True
         caption: str = "code"
         video_out: str = "mp4"
+        file_picture_mode: str = "Auto"
+        metadata_enabled: bool = False
+        metadata_title: str = ""
+        metadata_author: str = ""
+        metadata_caption: str = ""
         custom_name: str = ""
         file_name: str = ""
         zip_pswd: str = ""
@@ -87,11 +107,16 @@ class BOT:
         suffix: bool = False
         setting_autodelete_delay: bool = False
         set_ss_watermark: bool = False
+        metadata_title: bool = False
+        metadata_author: bool = False
+        metadata_caption: bool = False
         shutting_down: bool = False  # Set True when SIGINT/SIGTERM received — blocks new long tasks
         # Wall-clock start of the running task. Only ever assigned by the task
         # lifecycle, but it belongs here so the model of what the bot tracks is
         # complete — an undeclared attribute is invisible to every reader.
         started_at = None
+        # Telegram user whose preferences belong to the active/queued task.
+        request_user_id = None
 
 
 # =============================================================================
@@ -108,7 +133,7 @@ class DownloadQueue:
         self._current = None
 
     def add(self, links: list, mode: str = "leech", upload_type: str = "normal",
-            name: str = ""):
+            name: str = "", user_id: int | None = None):
         """Add a batch of links to the queue.
 
         ``name`` is the human label the UI shows for the item; it is derived
@@ -123,6 +148,7 @@ class DownloadQueue:
             "mode": mode,
             "type": upload_type,
             "name": name,
+            "user_id": user_id,
             "added_at": datetime.now(),
         })
 

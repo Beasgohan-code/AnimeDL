@@ -109,7 +109,7 @@ async def ytdl_upload_command(client, message):
     BOT.Mode.ytdl = True
     BOT.Mode.gallery = False
 
-    text = """<b>🏮 Send YT-DLP Link(s)</b> 🔗
+    text = """<b>🏮 Send video link(s)</b> 🔗
 
 📋 <b>Follow The Pattern Below:</b>
 

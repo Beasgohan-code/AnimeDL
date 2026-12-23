@@ -14,6 +14,7 @@ import os
 import glob
 import logging
 import asyncio
+import html
 from datetime import datetime
 from asyncio import sleep
 from os import makedirs, path as ospath
@@ -189,7 +190,7 @@ async def gallery_download(url: str, num: int):
             error_msg = "\n".join(stderr_lines[-5:]) if stderr_lines else "Unknown error"
             error_msg = error_msg[:300]
             logger.error(f"gallery-dl error: {error_msg}")
-            raise Exception(f"gallery-dl failed (code {process.returncode}): {error_msg}")
+            raise Exception(f"Gallery download failed (code {process.returncode}): {error_msg}")
 
         # Final count
         files = _get_files(gallery_dir)
@@ -210,7 +211,7 @@ async def gallery_download(url: str, num: int):
 
     except FileNotFoundError as exc:
         logger.error("gallery-dl not installed. Run: pip install gallery-dl")
-        raise RuntimeError("gallery-dl not installed") from exc
+        raise RuntimeError("Gallery downloads are unavailable on this deployment") from exc
     except Exception as e:
         logger.error(f"gallery-dl error: {e}")
         raise
@@ -263,14 +264,20 @@ async def list_gallery_content(url: str) -> str:
         )
         stdout, stderr = await process.communicate()
 
+        import uikit
         if process.returncode == 0:
             output = stdout.decode().strip()
-            # Truncate for Telegram
+            # Truncate for Telegram and keep worker diagnostics out of the
+            # user-facing listing while retaining them in the process log.
             if len(output) > 3000:
                 output = output[:3000] + "\n... (truncated)"
-            return f"<code>\n{output}\n</code>"
+            output = uikit.neutralize_engines(output)
+            return f"<code>\n{html.escape(output, quote=False)}\n</code>"
         else:
-            return f"<b>❌ Error:</b> <code>{stderr.decode().strip()[:200]}</code>"
+            message = uikit.neutralize_engines(stderr.decode().strip()[:200])
+            return f"<b>❌ Error:</b> <code>{html.escape(message, quote=False)}</code>"
 
     except Exception as e:
-        return f"<b>❌ Error:</b> <code>{e}</code>"
+        import uikit
+        message = uikit.neutralize_engines(str(e))
+        return f"<b>❌ Error:</b> <code>{html.escape(message, quote=False)}</code>"

@@ -1,71 +1,35 @@
 import logging
+
 from wzgram import Client
 from wzgram.types import BotCommand
 
+from animedl.telegram.command_catalog import all_commands
+
 logger = logging.getLogger(__name__)
 
+
+def bot_command_inventory() -> list[BotCommand]:
+    """Build Telegram's command menu from the complete in-chat catalog.
+
+    Telegram accepts at most 100 commands and descriptions are limited to 100
+    characters.  Argument placeholders belong in /help, not command names.
+    """
+    commands = []
+    for _group, command, description in all_commands():
+        name = command.split()[0].lstrip("/")
+        commands.append(BotCommand(name, description[:100]))
+    return commands
+
+
 async def set_bot_commands(client: Client):
-    """Automatically register the unified AnimeDL command menu
-    (anime downloader core + leech engine) on startup."""
-    commands = [
-        # ── Anime core ──
-        BotCommand("start", "🚀 Sᴛᴀʀᴛ ᴛʜᴇ ʙᴏᴛ"),
-        BotCommand("help", "📖 Hᴇʟᴘ ᴀɴᴅ ғᴇᴀᴛᴜʀᴇs"),
-        BotCommand("favorites", "❤ Vɪᴇᴡ ʏᴏᴜʀ ғᴀᴠᴏʀɪᴛᴇ ᴀɴɪᴍᴇ (Aᴅᴍɪɴ)"),
-        BotCommand("ongoing", "📆 Vɪᴇᴡ ᴛᴏᴅᴀʏ's ᴀɴɪᴍᴇ sᴄʜᴇᴅᴜʟᴇ"),
-        BotCommand("autodel", "🕒 Sᴇᴛ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ ᴛɪᴍᴇ (Aᴅᴍɪɴ)"),
-        BotCommand("source_health", "🩺 Cʜᴇᴄᴋ ᴡʜɪᴄʜ ᴀɴɪᴍᴇ ꜱᴏᴜʀᴄᴇꜱ ᴀʀᴇ ᴀʟɪᴠᴇ (Aᴅᴍɪɴ)"),
-        BotCommand("diag", "🔬 Tᴇꜱᴛ ᴛʜᴇ ғᴜʟʟ ᴅᴏᴡɴʟᴏᴀᴅ ᴘɪᴘᴇʟɪɴᴇ (Aᴅᴍɪɴ)"),
-        BotCommand("manage", "⚙️ Mᴀɴᴀɢᴇ ʙᴏᴛ sᴇᴛᴛɪɴɢs (Aᴅᴍɪɴ)"),
-        BotCommand("stats", "📊 Aɴɪᴍᴇ ʙᴏᴛ sᴛᴀᴛɪsᴛɪᴄs (Aᴅᴍɪɴ)"),
-        BotCommand("maplist", "📋 Vɪᴇᴡ ᴀɴɪᴍᴇ ᴍᴀᴘᴘɪɴɢs (Aᴅᴍɪɴ)"),
-        BotCommand("setmap", "📍 Sᴇᴛ ᴀɴɪᴍᴇ ᴍᴀᴘᴘɪɴɢ (Aᴅᴍɪɴ)"),
-        BotCommand("unmap", "❌ Rᴇᴍᴏᴠᴇ ᴀɴɪᴍᴇ ᴍᴀᴘᴘɪɴɢ (Aᴅᴍɪɴ)"),
-        BotCommand("admins", "🛡️ Vɪᴇᴡ ʙᴏᴛ ᴀᴅᴍɪɴɪsᴛʀᴀᴛᴏʀs (Aᴅᴍɪɴ)"),
-        BotCommand("users", "👥 Vɪᴇᴡ ᴛᴏᴛᴀʟ ᴜsᴇʀs (Aᴅᴍɪɴ)"),
-        # ── Anime catalog ──
-        BotCommand("search", "🎬 Sᴇᴀʀᴄʜ 127+ Aɴɪᴍᴇ Sᴏᴜʀᴄᴇꜱ"),
-        BotCommand("sources", "🌐 Bʀᴏᴡꜱᴇ Aɴɪᴍᴇ Sᴏᴜʀᴄᴇꜱ (Aᴅᴍɪɴ)"),
-        BotCommand("adult", "🔞 Tᴜʀɴ 18+ Sᴏᴜʀᴄᴇꜱ ᴏɴ/ᴏꜰꜰ (Aᴅᴍɪɴ)"),
-        BotCommand("engines", "⚙️ Cʜᴇᴄᴋ Aʀɪᴀ2ᴄ / yᴛ-ᴅʟᴘ / Fꜰᴍᴘᴇɢ"),
-        # ── Leech engine ──
-        BotCommand("tupload", "📥 Lᴇᴇᴄʜ ᴀ ʟɪɴᴋ ᴛᴏ Tᴇʟᴇɢʀᴀᴍ"),
-        BotCommand("gdupload", "♻️ Mɪʀʀᴏʀ ᴛᴏ Gᴏᴏɢʟᴇ Dʀɪᴠᴇ"),
-        BotCommand("drupload", "📁 Uᴘʟᴏᴀᴅ ᴀ ʟᴏᴄᴀʟ ᴅɪʀᴇᴄᴛᴏʀʏ"),
-        BotCommand("ytupload", "🏮 Dᴏᴡɴʟᴏᴀᴅ ᴡɪᴛʜ YT-DLP"),
-        BotCommand("glupload", "📸 Dᴏᴡɴʟᴏᴀᴅ ɪᴍᴀɢᴇ ɢᴀʟʟᴇʀɪᴇs"),
-        BotCommand("formats", "🎞️ Lɪsᴛ ғᴏʀᴍᴀᴛs ғᴏʀ ᴀ URL"),
-        BotCommand("preview", "👁️ Pʀᴇᴠɪᴇᴡ ᴀ ɢᴀʟʟᴇʀʏ (ᴅʀʏ ʀᴜɴ)"),
-        BotCommand("settings", "⚙️ Aʟʟ sᴇᴛᴛɪɴɢs — ᴀɴɪᴍᴇ + ʟᴇᴇᴄʜ"),
-        BotCommand("setname", "✏️ Sᴇᴛ ᴄᴜsᴛᴏᴍ ғɪʟᴇɴᴀᴍᴇ"),
-        BotCommand("autorename", "🏷️ Aᴜᴛᴏ-ʀᴇɴᴀᴍᴇ ᴛᴇᴍᴘʟᴀᴛᴇ"),
-        BotCommand("alias", "🔀 Cʀᴇᴀᴛᴇ ᴄᴏᴍᴍᴀɴᴅ ᴀʟɪᴀs"),
-        BotCommand("aliases", "📋 Lɪsᴛ ᴄᴏᴍᴍᴀɴᴅ ᴀʟɪᴀsᴇs"),
-        BotCommand("unalias", "❌ Rᴇᴍᴏᴠᴇ ᴄᴏᴍᴍᴀɴᴅ ᴀʟɪᴀs"),
-        BotCommand("format", "🎬 Sᴇᴛ YT-DLP Qᴜᴀʟɪᴛʏ"),
-        BotCommand("speed", "⚡ Sᴇᴛ ʙᴀɴᴅᴡɪᴅᴛʜ ʟɪᴍɪᴛ"),
-        BotCommand("queue", "📋 Vɪᴇᴡ ᴅᴏᴡɴʟᴏᴀᴅ ǫᴜᴇᴜᴇ"),
-        BotCommand("cancel", "🚫 Cᴀɴᴄᴇʟ ᴄᴜʀʀᴇɴᴛ ʟᴇᴇᴄʜ ᴛᴀsᴋ"),
-        BotCommand("cancel_all", "🗑️ Cᴀɴᴄᴇʟ & ᴄʟᴇᴀʀ ǫᴜᴇᴜᴇ"),
-        BotCommand("sysstats", "📊 Sʏsᴛᴇᴍ sᴛᴀᴛɪsᴛɪᴄs"),
-        BotCommand("status", "📡 Aᴄᴛɪᴠᴇ ʟᴇᴇᴄʜ ᴛᴀsᴋ + Qᴜᴇᴜᴇ"),
-        BotCommand("screenshot", "📸 Sᴄʀᴇᴇɴsʜᴏᴛ ᴛᴏᴏʟ"),
-        BotCommand("rss_add", "📰 Aᴅᴅ RSS ᴀᴜᴛᴏ-ᴅᴏᴡɴʟᴏᴀᴅ ғᴇᴇᴅ"),
-        BotCommand("rss_list", "📋 Lɪsᴛ RSS ғᴇᴇᴅs"),
-        BotCommand("rss_remove", "❌ Rᴇᴍᴏᴠᴇ RSS ғᴇᴇᴅ"),
-        BotCommand("rss_check", "🔍 Cʜᴇᴄᴋ RSS ғᴇᴇᴅs ɴᴏᴡ"),
-        # ── Owner / maintenance ──
-        BotCommand("ping", "🏓 Cʜᴇᴄᴋ ʙᴏᴛ ʟᴀᴛᴇɴᴄʏ"),
-        BotCommand("anime", "📺 Aɴɪᴍᴇ ɪɴғᴏ ᴄᴀʀᴅ (AɴɪLɪsᴛ)"),
-        BotCommand("nextep", "⏰ Nᴇxᴛ ᴇᴘɪsᴏᴅᴇ ᴄᴏᴜɴᴛᴅᴏᴡɴ"),
-        BotCommand("history", "🕘 Cᴏɴᴛɪɴᴜᴇ ᴡᴀᴛᴄʜɪɴɢ"),
-        BotCommand("health", "❇️ Fᴜʟʟ ʀᴇʟɪᴀʙɪʟɪᴛʏ ᴅᴀꜱʜʙᴏᴀʀᴅ (Aᴅᴍɪɴ)"),
-        BotCommand("setrestart", "⏰ Sᴄʜᴇᴅᴜʟᴇ ᴅᴀɪʟʏ ʀᴇsᴛᴀʀᴛ (Oᴡɴᴇʀ)"),
-        BotCommand("restart", "🔄 Rᴇsᴛᴀʀᴛ ᴛʜᴇ ʙᴏᴛ (Aᴅᴍɪɴ)"),
-        BotCommand("broadcast", "📡 Bʀᴏᴀᴅᴄᴀsᴛ ᴀ ᴍᴇssᴀɢᴇ (Aᴅᴍɪɴ)"),
-    ]
+    """Register every unified AnimeDL/leech command on bot startup."""
+    commands = bot_command_inventory()
+    if len(commands) > 100:
+        raise ValueError("Telegram supports at most 100 bot commands")
     try:
         await client.set_bot_commands(commands)
-        logger.info("Bot commands setup successfully!")
-    except Exception as e:
-        logger.warning(f"Failed to setup bot commands: {e}")
+        logger.info("Registered %d bot commands", len(commands))
+    except Exception as exc:
+        # A BotFather/menu failure must not prevent the bot from starting or
+        # expose credentials/provider responses in the user-facing console.
+        logger.warning("Failed to setup bot commands: %s", exc)

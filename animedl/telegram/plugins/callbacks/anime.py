@@ -263,7 +263,9 @@ async def on_anime_select(client: Client, callback_query):
         }
         return await show_episodes_page(client, callback_query, 0)
 
-    active_source = await db.get_user_setting(0, "active_source", "hianime")
+    active_source = await db.get_user_setting(callback_query.from_user.id, "active_source", None)
+    if active_source is None:
+        active_source = await db.get_user_setting(0, "active_source", "hianime")
     if active_source == "animetsu":
         url = f"https://animetsu.live/anime/{anime_id}"
         from animedl.scraper.animetsu import AnimetsuScraper
@@ -701,7 +703,8 @@ async def on_start_range_dl(client: Client, callback_query):
     from animedl.core.utils import sort_qualities
     qualities = sort_qualities(qualities)
 
-    target_chat = int(TARGET_CHAT_ID) if TARGET_CHAT_ID else callback_query.message.chat.id
+    # Range files go to the requesting chat; channel publication is separate.
+    target_chat = callback_query.message.chat.id
     status_msg = await show_card(
         client, callback_query.message.chat.id,
         download_status_card(
@@ -728,6 +731,7 @@ async def on_start_range_dl(client: Client, callback_query):
             results_list, ok_n, fail_n = await run_episode_batch(
                 client, None, ep_chunk, q, target_chat, progress_msg=status_msg,
                 allow_adult=allow_adult,
+                request_user_id=callback_query.from_user.id,
             )
             range_ok += ok_n
             range_fail += fail_n
@@ -742,7 +746,10 @@ async def on_start_range_dl(client: Client, callback_query):
                 quality_map[q_label] = str(first_id) if first_id == last_id else f"{first_id}-{last_id}"
 
         if all_chunk_msgs:
-            await post_to_main_channel(client, ep_chunk[0]['url'], all_chunk_msgs, quality_map, batch_ep_range=ep_range_str)
+            await post_to_main_channel(
+                client, ep_chunk[0]['url'], all_chunk_msgs, quality_map,
+                batch_ep_range=ep_range_str, user_id=callback_query.from_user.id,
+            )
 
     _took = int(time.time() - range_t0)
     try:
@@ -1010,11 +1017,12 @@ async def on_watch_next(client: Client, callback_query):
     )
     if status_msg is None:
         return
-    target_chat = int(TARGET_CHAT_ID) if TARGET_CHAT_ID else callback_query.message.chat.id
+    target_chat = callback_query.message.chat.id
     await _handle_download(
         client, callback_query.message, urls[idx],
         status_msg, quality="auto", chat_id=target_chat,
         allow_adult=allow_adult,
+        request_user_id=callback_query.from_user.id,
     )
 
 
@@ -1056,7 +1064,9 @@ async def on_ani_search(client: Client, callback_query):
 
     from animedl.scraper import catalog
     from animedl.core.database import db as _db
-    active_source = await _db.get_user_setting(0, "active_source", "all")
+    active_source = await _db.get_user_setting(callback_query.from_user.id, "active_source", None)
+    if active_source is None:
+        active_source = await _db.get_user_setting(0, "active_source", "all")
     valid_keys = {row["key"] for row in catalog.source_rows()}
     keys = None if active_source in (None, "", "all") else [active_source]
     if keys and not set(keys) & valid_keys:

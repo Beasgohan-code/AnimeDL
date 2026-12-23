@@ -12,7 +12,7 @@ import re
 
 logger = logging.getLogger(__name__)
 
-async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages: list, quality_map: dict, batch_ep_range: str = None, season_override: str = "1", ep_num_override: str = "1"):
+async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages: list, quality_map: dict, batch_ep_range: str = None, season_override: str = "1", ep_num_override: str = "1", user_id: int | None = None):
     """
     Creates a post in the MAIN_CHANNEL with AniList metadata and quality buttons.
     uploaded_messages: list of Pyrogram Message objects that were uploaded to TARGET_CHAT_ID.
@@ -121,7 +121,9 @@ async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages
     # 3. But mapping channel m har episode ki single post ho or ek settings me toggle button add Krna h ki mapping channels channel me single ki episode post create hogi ya batch me hi upload trke de like 1-12 batch function
 
     if mapped_channel_id:
-        batch_mode = await db.get_user_setting(0, "mapping_batch_mode", True)
+        batch_mode = await db.get_user_setting(user_id, "mapping_batch_mode", None) if user_id is not None else None
+        if batch_mode is None:
+            batch_mode = await db.get_user_setting(0, "mapping_batch_mode", True)
 
         # 4b. Post to Mapped Channel (With Quality Buttons)
         mapped_channel_id_int = int(mapped_channel_id)

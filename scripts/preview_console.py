@@ -38,31 +38,25 @@ SOURCES = [
     ("animesalt", "AnimeSalt", "animesalt.to", True, 372),
 ]
 
+# Keep the demo console's command reference identical to Telegram and the
+# production API.  The catalog itself has no Telegram/Database dependencies.
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from animedl.telegram.command_catalog import COMMAND_GROUPS
+
 COMMANDS = [
-    {"name": "Anime", "items": [
-        {"cmd": "/start", "desc": "Open the main menu"},
-        {"cmd": "<anime name>", "desc": "Search & download, multi-quality"},
-        {"cmd": "/anime <name>", "desc": "AniList info card"},
-        {"cmd": "/nextep <name>", "desc": "Next episode countdown (sub/dub)"},
-        {"cmd": "/history", "desc": "Continue watching"},
-        {"cmd": "/ongoing", "desc": "Today's airing schedule"},
-        {"cmd": "/sources", "desc": "Which sources are alive", "admin": True},
-        {"cmd": "/manage", "desc": "Anime bot settings", "admin": True},
-    ]},
-    {"name": "Downloads", "items": [
-        {"cmd": "/tupload", "desc": "Upload files to Telegram"},
-        {"cmd": "/gdupload", "desc": "Mirror files to Google Drive"},
-        {"cmd": "/ytupload", "desc": "Download via yt-dlp"},
-        {"cmd": "/glupload", "desc": "Download image galleries via gallery-dl"},
-        {"cmd": "/setname <name>", "desc": "Set custom filename"},
-        {"cmd": "/format", "desc": "Choose yt-dlp quality"},
-    ]},
-    {"name": "Anime catalog", "items": [
-        {"cmd": "/search <name>", "desc": "Search the unified anime catalog"},
-        {"cmd": "/sources", "desc": "Browse anime and adult sources", "admin": True},
-        {"cmd": "/adult on", "desc": "Enable adult sources (admin)", "admin": True},
-        {"cmd": "/engines", "desc": "Check Aria2c, yt-dlp and FFmpeg"},
-    ]},
+    {
+        "name": name,
+        "items": [
+            {
+                "cmd": command,
+                "desc": description,
+                **({"admin": True} if description.startswith(("Admin:", "Owner:")) else {}),
+            }
+            for command, description in entries
+        ],
+    }
+    for name, entries in COMMAND_GROUPS
 ]
 
 def link_preview(url: str = "https://example.com/anime/frieren") -> dict:
@@ -142,7 +136,7 @@ ACTIVITY = [
     ("Queue cleared by owner via /cancel_all", "warn"),
     ("New ongoing episode detected: One Piece E1082", "info"),
     ("Source probe: 9/10 reachable", "ok"),
-    ("yt-dlp extraction finished in 14.2s", "info"),
+    ("Video extraction finished in 14.2s", "info"),
     ("Watchdog: memory at 71% — gc ran, cache trimmed", "warn"),
 ]
 
@@ -174,7 +168,7 @@ def status() -> dict:
         "uptime_s": int(t) + 41040,
         "started_at": "2025-12-04 21:14 UTC",
         "task": {
-            "active": True, "mode": "leech", "type": "normal", "engine": "aria2 / direct",
+            "active": True, "mode": "leech", "type": "normal", "engine": "transfer",
             "name": "[S01-E12] Frieren Beyond Journeys End [1080p] [Dual Audio].mkv",
             "percent": pct, "speed": "18.4 MB/s", "eta": "1m 12s",
             "downloaded": "1.09 GB", "total": "1.24 GB", "elapsed_human": "1m 58s",
@@ -217,8 +211,10 @@ def status() -> dict:
             if os.getenv("DEMO_BAD_CONFIG") else
             {"ok": True, "problems": [], "missing": [], "version": "7.21.0"}
         ),
-        "settings": {"stream_upload": "media", "convert_video": "Yes", "split_video": "Split",
-                     "caption": "Regular", "prefix": "", "suffix": "", "thumbnail": True,
+        "settings": {"stream_upload": "media", "convert_video": "Yes", "video_out": "mp4",
+                     "split_video": "Split", "caption": "Regular", "prefix": "", "suffix": "",
+                     "thumbnail": True, "file_picture_mode": "Auto", "metadata_enabled": False,
+                     "metadata_title": "", "metadata_author": "", "metadata_caption": "",
                      "photo_mode": "Group", "auto_delete": True, "auto_delete_delay": 120,
                      "bandwidth_limit": "unlimited"},
         "keepalive": {"enabled": True, "interval": 300,
@@ -232,14 +228,7 @@ def status() -> dict:
         "telegram": {"connected": True, "username": "AnimeDLBot",
                      "framework": "WZGram", "framework_version": "3.1.8",
                      "workers": 100, "sleep_threshold": 60},
-        "engines": [
-            {"name": "N_m3u8DL-RE", "ok": True, "note": "HLS downloader"},
-            {"name": "ffmpeg", "ok": True, "note": "muxing & conversion"},
-            {"name": "yt-dlp", "ok": True, "note": "2000+ sites"},
-            {"name": "gallery-dl", "ok": True, "note": "image galleries"},
-            {"name": "aria2", "ok": True, "note": "multi-connection"},
-            {"name": "pymongo", "ok": True, "note": "database driver"},
-        ],
+        "service_health": {"ready": 6, "total": 6, "ok": True},
         "catalog": {"sources": len(sources), "installed": True, "health": source_health},
         "sources": sources,
         "source_health": source_health,
@@ -258,7 +247,7 @@ LOGS = [
     {"ts": "2025-12-06 21:03:40", "level": "warning", "text": "anime_sources.gogo - circuit breaker OPEN — host unreachable, skipping for 900s"},
     {"ts": "2025-12-06 21:04:02", "level": "info", "text": "animedl.download - 📥 Downloading: Frieren [1080p]"},
     {"ts": "2025-12-06 21:05:18", "level": "info", "text": "leechbot.uploader - Uploaded Frieren - 11.mkv (1.1 GB)"},
-    {"ts": "2025-12-06 21:06:31", "level": "error", "text": "leechbot.downloader - aria2 exited with code 3, retrying (1/3)"},
+    {"ts": "2025-12-06 21:06:31", "level": "error", "text": "leechbot.downloader - download worker exited with code 3, retrying (1/3)"},
     {"ts": "2025-12-06 21:06:58", "level": "info", "text": "leechbot.downloader - retry 1 succeeded"},
 ]
 

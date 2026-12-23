@@ -9,6 +9,7 @@ All /command handlers for the bot.
 
 import logging
 import os
+import html
 import signal
 import sys
 from datetime import datetime
@@ -69,8 +70,10 @@ async def formats_command(client, message):
         text = await list_formats(url)
         await status.edit_text(text, link_preview_options=types.LinkPreviewOptions(is_disabled=True))
     except Exception as e:
+        import uikit
         logger.exception("formats_command failed")
-        await status.edit_text(f"<b>❌ Failed to fetch formats:</b> <code>{e}</code>")
+        message = html.escape(uikit.neutralize_engines(str(e)), quote=False)
+        await status.edit_text(f"<b>❌ Failed to fetch formats:</b> <code>{message}</code>")
     await message_deleter(message, status)
 
 # =============================================================================
@@ -98,8 +101,10 @@ async def preview_command(client, message):
         text = await list_gallery_content(url)
         await status.edit_text(text, link_preview_options=types.LinkPreviewOptions(is_disabled=True))
     except Exception as e:
+        import uikit
         logger.exception("preview_command failed")
-        await status.edit_text(f"<b>❌ Preview failed:</b> <code>{e}</code>")
+        message = html.escape(uikit.neutralize_engines(str(e)), quote=False)
+        await status.edit_text(f"<b>❌ Preview failed:</b> <code>{message}</code>")
     await message_deleter(message, status)
 
 # =============================================================================

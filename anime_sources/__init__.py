@@ -45,6 +45,14 @@ _DNS_MARKERS = (
     "name or service not known", "failed to resolve", "no address associated",
     "temporary failure in name resolution", "getaddrinfo failed",
 )
+# TLS and transport failures need the same cooldown as DNS failures.  HTTP
+# 403/404 responses are intentionally excluded: they often mean a provider is
+# reachable but rejecting this server, and should remain retryable.
+_TRANSPORT_MARKERS = (
+    "ssl", "certificate", "connecttimeout", "connectiontimeout", "timed out",
+    "connectionbroken", "connection error", "remoteendclosed",
+    "max retries exceeded", "network is unreachable",
+)
 
 
 def breaker_open(provider_id: str) -> bool:
@@ -65,17 +73,20 @@ def breaker_trip(provider_id: str, ttl: int = BREAKER_TTL) -> None:
 
 def _is_network_dead(exc: Exception) -> bool:
     text = str(exc).lower()
-    return any(m in text for m in _DNS_MARKERS)
+    return any(m in text for m in _DNS_MARKERS + _TRANSPORT_MARKERS)
 
 
 def search_provider(provider_id: str, query: str) -> list:
     """Search one provider; returns dicts shaped like the legacy scrapers'
     results so the Telegram layer needs no special casing."""
-    if breaker_open(provider_id):
+    already_open = breaker_open(provider_id)
+    if already_open:
         logger.info("%s: breaker open — search skipped", provider_id)
         return []
     try:
         provider = get_provider(provider_id)
+        if hasattr(provider, "enabled") and not provider.enabled:
+            return []
         return [
             {
                 "title": r.title,
@@ -88,7 +99,7 @@ def search_provider(provider_id: str, query: str) -> list:
         ]
     except Exception as e:
         logger.warning("search on %s failed: %s", provider_id, e)
-        if _is_network_dead(e):
+        if _is_network_dead(e) and not already_open:
             breaker_trip(provider_id)
         return []
 

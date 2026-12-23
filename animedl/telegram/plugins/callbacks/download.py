@@ -55,13 +55,16 @@ async def show_quality_selection(client: Client, callback_query):
             InlineKeyboardButton("❌ ᴄᴀɴᴄᴇʟ", callback_data="adl_cancel")
         ]
     ]
+    episode_count = len(user_episodes[user_id].get("episodes") or [])
+    title = "📥 Batch download" if episode_count > 1 else "📥 Download"
+    note = (
+        "Select one or more qualities, then tap Done."
+        if episode_count > 1 else
+        "Choose a quality, then tap Done."
+    )
     await show_card(
         client, callback_query,
-        uikit.panel(
-            "📥 Batch download",
-            uikit.note("Select the qualities you want to download."),
-            level=3,
-        ),
+        uikit.panel(title, uikit.note(note), level=3),
         InlineKeyboardMarkup(buttons),
     )
 
@@ -86,11 +89,12 @@ async def on_toggle_quality(client: Client, callback_query):
 
 @Client.on_callback_query(filters.regex("start_batch_dl"))
 async def on_start_batch_dl(client: Client, callback_query):
-    if not await check_fsub(client, callback_query.from_user.id):
+    user_id = callback_query.from_user.id
+    direct_link = user_episodes.get(user_id, {}).get("direct_link", False)
+    if not direct_link and not await check_fsub(client, user_id):
         await callback_query.answer("🔒 ᴘʟᴇᴀꜱᴇ ᴊᴏɪɴ ᴛʜᴇ ᴄʜᴀɴɴᴇʟ ꜰɪʀꜱᴛ!", show_alert=True)
         return await send_fsub_prompt(client, callback_query.message)
 
-    user_id = callback_query.from_user.id
     if user_id not in user_episodes:
         await callback_query.answer("❌ ꜱᴇꜱꜱɪᴏɴ ᴇxᴘɪʀᴇᴅ.")
         return
@@ -114,7 +118,9 @@ async def on_start_batch_dl(client: Client, callback_query):
     from animedl.core.utils import sort_qualities
     selected_qualities = sort_qualities(selected_qualities)
 
-    target_chat = int(TARGET_CHAT_ID) if TARGET_CHAT_ID else callback_query.message.chat.id
+    # Interactive downloads belong to the requesting chat.  Channel copies are
+    # still handled by post_to_main_channel after the file is delivered here.
+    target_chat = callback_query.message.chat.id
     status_msg = await show_card(
         client, callback_query.message.chat.id,
         download_status_card(
@@ -147,6 +153,7 @@ async def on_start_batch_dl(client: Client, callback_query):
                 progress_msg=status_msg,
                 name_override=user_episodes[user_id].get('anime_title'),
                 allow_adult=allow_adult,
+                request_user_id=user_id,
             )
             batch_ok += ok_n
             batch_fail += fail_n
@@ -167,7 +174,10 @@ async def on_start_batch_dl(client: Client, callback_query):
 
         if all_chunk_msgs:
             ep_url = ep_chunk[0]['url']
-            await post_to_main_channel(client, ep_url, all_chunk_msgs, quality_map, batch_ep_range=ep_range_str)
+            await post_to_main_channel(
+                client, ep_url, all_chunk_msgs, quality_map,
+                batch_ep_range=ep_range_str, user_id=callback_query.from_user.id,
+            )
 
     _took = int(time.time() - batch_t0)
     try:
@@ -230,7 +240,7 @@ async def on_download_quality(client: Client, callback_query):
     )
     if status_msg is None:
         return
-    target_chat   = int(TARGET_CHAT_ID) if TARGET_CHAT_ID else callback_query.message.chat.id
+    target_chat = callback_query.message.chat.id
     uploaded_msgs, _ = await _handle_download(
         client, callback_query.message, ep_url,
         status_msg, quality=quality, chat_id=target_chat,
@@ -238,6 +248,7 @@ async def on_download_quality(client: Client, callback_query):
         # cross-source-recovery name when the source API is throttled
         name_override=user_episodes[user_id].get('anime_title'),
         allow_adult=allow_adult,
+        request_user_id=user_id,
     )
 
     if uploaded_msgs:
@@ -248,7 +259,10 @@ async def on_download_quality(client: Client, callback_query):
                 quality_map[match.group(1)] = msg.id
             else:
                 quality_map[quality] = msg.id
-        await post_to_main_channel(client, ep_url, uploaded_msgs, quality_map)
+        await post_to_main_channel(
+            client, ep_url, uploaded_msgs, quality_map,
+            user_id=callback_query.from_user.id,
+        )
     else:
         # silent-death fix: without this the user's "preparing download…"
         # message sat forever on total failure

@@ -4,7 +4,7 @@
  * ---------------------------------------------------------------------------
  * Boots public/index.html + public/app.js against a running console server and
  * asserts that every view paints, no JS error is thrown, the first-paint
- * skeleton clears, and the System -> Framework card is populated.
+ * skeleton clears, and the System -> Client connection card is populated.
  *
  *   python3 scripts/preview_console.py --port 8099     # demo server
  *   npm i jsdom && node tests/web/console_smoke.js 8099
@@ -79,6 +79,10 @@ function get(path) {
 
   checks["complete source inventory"] =
     d.querySelectorAll("#sourceList .source-row").length === (api.sources || []).length;
+  checks["aggregate service health"] = /6\/6 services ready/.test(text("#serviceList"));
+  checks["download engines hidden"] = !/(yt-dlp|yt_dlp|aria2|ffmpeg|gallery-dl|N_m3u8DL-RE)/i.test(
+    `${text("#view-overview")} ${text("#view-sources")} ${text("#view-commands")}`
+  );
   checks["source health controls"] = !!d.querySelector("#sourceSearch") && !!d.querySelector("#sourceFilter");
   checks["link preview form"] = !!d.querySelector("#linkPreviewForm") && !!d.querySelector("#linkUrl");
 
@@ -154,12 +158,14 @@ function get(path) {
   checks["shortcut hint is platform aware"] =
     /^(⌘K|Ctrl K)$/.test(d.querySelector("#paletteOpen kbd")?.textContent || "");
 
-  // System view renders on navigation only — check the framework card now.
-  const frameworkText = text("#fwChip");
-  const expectedFrameworkVersion = api.telegram?.framework_version || "";
-  checks["framework chip"] = /wzgram/i.test(frameworkText) &&
-    (!expectedFrameworkVersion || frameworkText.includes(expectedFrameworkVersion));
-  checks["framework rows"] = (d.querySelectorAll("#fwBody .kv-row, #fwBody tr, #fwBody > *").length >= 4);
+  // System view renders on navigation only — diagnostics stay in the API,
+  // while the visible card uses product-neutral client language.
+  const clientText = text("#fwChip");
+  checks["client connection chip"] = /connected|connecting/i.test(clientText);
+  checks["client connection rows"] = (d.querySelectorAll("#fwBody .kv-row, #fwBody tr, #fwBody > *").length >= 4);
+  checks["client card hides framework names"] = !/wzgram|framework|warpcrypto/i.test(`${clientText} ${text("#fwBody")}`);
+  checks["diagnostic framework fields retained"] = !!api.telegram && Object.prototype.hasOwnProperty.call(api.telegram, "framework");
+  checks["media settings exposed"] = /mp4/i.test(text("#botSettings")) && /metadata/i.test(text("#botSettings"));
   checks["no window.scrollTo spam"] = true;
 
   // The connection readout must describe the transport that is really in use.

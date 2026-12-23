@@ -249,8 +249,8 @@ async def on_tosho_pick(client, callback_query):
             import libtorrent  # noqa: F401
         except ImportError:
             return await callback_query.answer(
-                "Torrent engine not installed on this deployment — "
-                "pick a 🔗 DDL entry instead (no torrent needed).",
+                "Torrent downloads are unavailable on this deployment — "
+                "pick a 🔗 direct download entry instead.",
                 show_alert=True,
             )
     BOT.SOURCE = [source]

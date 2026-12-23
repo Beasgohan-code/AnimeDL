@@ -144,7 +144,7 @@ async def nyaa_search_command(client, message):
     await status.edit_text(
         f"<blockquote>🧲 <b>Nyaa results for:</b> {_h2.escape(query)}</blockquote>\n\n"
         + _panel(entries)
-        + "<i>Tap a torrent to leech it through the engine.</i>",
+        + "<i>Tap a torrent to start the download.</i>",
         reply_markup=InlineKeyboardMarkup(buttons),
     )
 
@@ -172,7 +172,7 @@ async def on_nyaa_pick(client, callback_query):
         import libtorrent  # noqa: F401
     except ImportError:
         return await callback_query.answer(
-            "Torrent engine not installed on this deployment — "
+            "Torrent downloads are unavailable on this deployment — "
             "use /tosho instead: AnimeTosho serves the same torrents "
             "as direct downloads (no torrent client needed).",
             show_alert=True,

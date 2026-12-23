@@ -171,7 +171,7 @@ async def megadl(link: str, num: int):
     save_path = str(Paths.down_path)
     is_folder = _is_folder_link(link)
     link_hint = _extract_link_name(link)
-    source_label = "Folder 📁" if is_folder else "Mega 💾"
+    source_label = "Folder 📁" if is_folder else "Download 💾"
 
     # Build megadl command
     command = [
@@ -184,7 +184,7 @@ async def megadl(link: str, num: int):
     logger.info(f"Starting Mega download: {'folder' if is_folder else 'file'} — {link[:80]}")
 
     # Set initial status
-    display_name = link_hint or ("Mega Folder" if is_folder else "Mega Download")
+    display_name = link_hint or ("Folder" if is_folder else "Download")
     Messages.download_name = display_name
     Messages.status_head = (
         f"<b>📥 Downloading</b> <code>Link {str(num).zfill(2)}</code>\n\n"

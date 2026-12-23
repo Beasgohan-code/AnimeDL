@@ -11,6 +11,7 @@ Supports format selection (best, 720p, 480p, audio-only).
 """
 
 import logging
+import html
 import yt_dlp
 from asyncio import sleep
 from threading import Thread
@@ -364,6 +365,7 @@ async def list_formats(link: str) -> str:
     Returns:
         str: formatted list of available formats
     """
+    import uikit
     try:
         opts = {
             "quiet": True,
@@ -378,7 +380,8 @@ async def list_formats(link: str) -> str:
             if not formats:
                 return "<b>⚠️ No formats found</b>"
 
-            text = f"<b>🎬 Available Formats for:</b>\n<code>{info.get('title', 'Unknown')}</code>\n\n"
+            title = html.escape(str(info.get('title', 'Unknown')), quote=False)
+            text = f"<b>🎬 Available Formats for:</b>\n<code>{title}</code>\n\n"
 
             seen = set()
             for f in formats:
@@ -396,13 +399,14 @@ async def list_formats(link: str) -> str:
                 size_str = sizeUnit(filesize) if filesize else "N/A"
                 height_str = f"{height}p" if height else "audio"
 
-                text += f"• `{fmt_id}` — {height_str} ({ext}) — {size_str}\n"
+                text += f"• `{html.escape(str(fmt_id), quote=False)}` — {height_str} ({html.escape(str(ext), quote=False)}) — {size_str}\n"
 
                 if len(text) > 3500:
                     text += "\n... (truncated)"
                     break
 
-            return text
+            return uikit.neutralize_engines(text)
 
     except Exception as e:
-        return f"<b>❌ Error:</b> <code>{e}</code>"
+        message = uikit.neutralize_engines(str(e))
+        return f"<b>❌ Error:</b> <code>{html.escape(message, quote=False)}</code>"

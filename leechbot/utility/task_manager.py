@@ -53,6 +53,7 @@ async def task_starter(message, text: str):
         await msg.delete()
         return None
 
+    BOT.State.request_user_id = getattr(getattr(message, "from_user", None), "id", None) or OWNER
     BOT.State.started = True
     return await message.reply_text(text)
 
@@ -72,6 +73,12 @@ async def taskScheduler():
     kept the stale status message.
     """
     from leechbot.utility.variables import BOT as _BOT
+    from leechbot.utility.preferences import load_global_preferences
+
+    # The owner-oriented leech panel has its own global document.  Load it at
+    # execution time so a restart-safe panel choice reaches the pipeline without
+    # borrowing a personal /usettings document from another Telegram user.
+    await load_global_preferences()
 
     if _BOT.State.started_at is None:
         _BOT.State.started_at = asyncio.get_running_loop().time()
@@ -147,6 +154,7 @@ async def _start_next_queued() -> None:
     BOT.Mode.mode = item.get("mode") or "leech"
     BOT.Mode.type = item.get("type") or "normal"
     BOT.Mode.gallery = False
+    BOT.State.request_user_id = item.get("user_id") or OWNER
 
     summary = f"<b>📋 Queued task starting</b>\n\n<blockquote>{len(links)} link(s) • "
     summary += f"{BOT.Mode.mode.capitalize()} as {BOT.Mode.type}</blockquote>"

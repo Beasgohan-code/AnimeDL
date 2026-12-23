@@ -212,9 +212,9 @@ async def cookies_command(client, message):
 
     auth_lines = []
     if pot_installed:
-        auth_lines.append("✅ <b>PO Token Plugin</b> — auto-generating tokens (primary)")
+        auth_lines.append("✅ <b>Automatic authentication</b> — active")
     else:
-        auth_lines.append("❌ <b>PO Token Plugin</b> — not installed")
+        auth_lines.append("❌ <b>Automatic authentication</b> — unavailable")
 
     if file_ok:
         auth_lines.append(f"✅ <b>Cookies file</b> (env) — <code>{cookies_file}</code>")
@@ -225,13 +225,13 @@ async def cookies_command(client, message):
 
     status = "\n".join(auth_lines)
 
-    text = f"""<b>🍪 YT-DLP Authentication Status</b>
+    text = f"""<b>🍪 Video Site Authentication Status</b>
 
 {status}
 
 <b>─── How It Works ───</b>
-• <b>PO Token Plugin</b> (auto) — generates tokens in background
-• <b>Cookies</b> (manual fallback) — only needed if PO tokens fail
+• <b>Automatic authentication</b> — runs in the background
+• <b>Cookies</b> (manual fallback) — only needed if automatic authentication fails
 
 <b>If YouTube Still Fails:</b>
 Upload a <code>cookies.txt</code> file here as a backup:
@@ -239,7 +239,7 @@ Upload a <code>cookies.txt</code> file here as a backup:
 2. Go to <code>youtube.com</code> • click extension • <b>Export</b>
 3. Send the file here
 
-📖 <a href="https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide">PO Token Guide</a>"""
+Automatic authentication will retry when it is available."""
 
     msg = await message.reply_text(text, link_preview_options=types.LinkPreviewOptions(is_disabled=True))
     await message_deleter(message, msg)

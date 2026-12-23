@@ -312,7 +312,9 @@ MAX_CONCURRENT_TRANSMISSIONS = _env_int("MAX_CONCURRENT_TRANSMISSIONS", 10, mini
 FLOOD_SLEEP_THRESHOLD = _env_int("FLOOD_SLEEP_THRESHOLD", 60, minimum=0)
 
 # ─── Health/dashboard web server ───
-WEB_PORT = _env_int("WEB_PORT", 8081, minimum=1, maximum=65535)  # dashboard port (health server uses PORT, default 8080)
+# Optional port for directly running leechbot.web.server locally.  The normal
+# entry point serves the console and all API aliases on PORT/KEEP_ALIVE_PORT.
+WEB_PORT = _env_int("WEB_PORT", 8081, minimum=1, maximum=65535)
 WEB_TOKEN = os.getenv("WEB_TOKEN", "")
 
 # ─── Google Drive mirror (optional) ───

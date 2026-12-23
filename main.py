@@ -160,8 +160,8 @@ async def start_health_server():
     #   /            → the console SPA (public/index.html)
     #   /assets/*    → its stylesheet + script
     #   /api/v1/*    → aggregated JSON (status / logs / cancel / probe …)
-    # The 8081 standalone server stays up for local debugging and mounts the
-    # same API, so either port works.
+    # The optional standalone server can be started directly for local
+    # debugging.  Production always uses this single primary listener.
     import console_api
     console_api.register_routes(web_app)
     # Mirror WARNING+ logs into the console activity feed (once, globally).
@@ -325,17 +325,11 @@ async def run():
     except Exception as e:
         logger.warning("RSS poller failed to start: %s", e)
 
-    # Leech engine: web dashboard (separate port from the health server)
-    try:
-        import secrets
-        from leechbot.web.server import start_web_server
-        dash_port = config.WEB_PORT
-        dash_token = config.WEB_TOKEN or secrets.token_urlsafe(32)
-        await start_web_server(port=dash_port, token=dash_token)
-        logger.info("🌐 Dashboard: http://0.0.0.0:%d/dashboard", dash_port)
-        logger.info("🔑 Dashboard token: %s…", dash_token[:8])
-    except Exception as e:
-        logger.warning("Web dashboard failed to start: %s", e)
+    # The primary health/console server mounts the dashboard, v1 API, WebSocket,
+    # and legacy API aliases.  Never open a second listener on Render: its
+    # health check and public route both target the port supplied in PORT.
+    primary_port = int(os.getenv("KEEP_ALIVE_PORT") or os.getenv("PORT", "8080"))
+    logger.info("🌐 Dashboard available on primary port %d/dashboard", primary_port)
 
     # Ongoing-episode auto-download scheduler (anime core)
     from animedl.telegram.ongoing import ongoing_task

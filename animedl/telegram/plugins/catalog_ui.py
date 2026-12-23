@@ -159,8 +159,19 @@ async def engines_command(client: Client, message):
     if not await _authorized(message):
         return await ui.send(client, message.chat.id, ui.note("❌ <b>Admins only.</b>"))
     rows = catalog.engine_status()
-    text = (ui.head("⚙️ Download engines")
-            + ui.table(["Engine", "Status", "Use"], [[
-                row["name"], "✅ installed" if row["installed"] else "— not found", row["mode"]
-            ] for row in rows]))
+    ready = sum(bool(row.get("installed")) for row in rows)
+    total = len(rows)
+    # Keep the detailed inventory in catalog.engine_status() for diagnostics,
+    # but do not turn it into a user-facing list of technologies.
+    text = (
+        ui.head("⚙️ Download service health")
+        + ui.note(
+            f"<b>{ready}/{total}</b> internal services are ready.<br>"
+            "Downloads use automatic fallback when a service is unavailable."
+        )
+        + ui.kv([
+            ("Status", "✅ Ready" if total and ready == total else "⚠️ Degraded"),
+            ("Recovery", "Automatic"),
+        ])
+    )
     await ui.send(client, message.chat.id, text)

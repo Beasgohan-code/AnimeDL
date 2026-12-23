@@ -57,17 +57,17 @@ MODULES = [
         {"cmd": "/gdupload", "desc": "Mirror files to Google Drive"},
         {"cmd": "/drupload", "desc": "Upload a local directory to Telegram"},
     ]},
-    {"id": "ytdl", "name": "YT-DLP", "desc": "Download from YouTube, Facebook, and 2000+ sites.", "cat": "Downloads", "cmds": [
-        {"cmd": "/ytupload", "desc": "Download via yt-dlp (YouTube, etc.)"},
+    {"id": "ytdl", "name": "Video links", "desc": "Download videos from supported sites.", "cat": "Downloads", "cmds": [
+        {"cmd": "/ytupload", "desc": "Download a video link"},
         {"cmd": "/formats <url>", "desc": "List available formats for a video URL"},
-        {"cmd": "/preview <url>", "desc": "Dry-run a gallery URL to see what would be downloaded"},
+        {"cmd": "/preview <url>", "desc": "Preview what a link would download"},
     ]},
-    {"id": "gallery", "name": "Gallery", "desc": "Download image galleries from 100+ sites.", "cat": "Downloads", "cmds": [
-        {"cmd": "/glupload", "desc": "Download image galleries via gallery-dl"},
+    {"id": "gallery", "name": "Gallery", "desc": "Download image galleries from supported sites.", "cat": "Downloads", "cmds": [
+        {"cmd": "/glupload", "desc": "Download an image gallery"},
     ]},
     {"id": "options", "name": "Options", "desc": "Quick download option toggles.", "cat": "Downloads", "cmds": [
         {"cmd": "/setname <name>", "desc": "Set custom filename for next download"},
-        {"cmd": "/format", "desc": "Choose yt-dlp quality (1080p/720p/480p/audio)"},
+        {"cmd": "/format", "desc": "Choose video quality (1080p/720p/480p/audio)"},
         {"cmd": "/speed", "desc": "Set bandwidth limit"},
     ]},
     # ── Files ──
@@ -105,7 +105,7 @@ MODULES = [
         {"cmd": "/logs [N]", "desc": "Show the last N log lines (default 30)"},
     ]},
     # ── Auth ──
-    {"id": "cookies", "name": "Cookies", "desc": "YouTube authentication via cookies or PO tokens.", "cat": "Auth", "cmds": [
+    {"id": "cookies", "name": "Cookies", "desc": "YouTube authentication via cookies or automatic authentication.", "cat": "Auth", "cmds": [
         {"cmd": "/cookies", "desc": "Check YouTube auth status"},
         {"cmd": "/setcookies", "desc": "Upload a cookies.txt file"},
         {"cmd": "/clearcookies", "desc": "Delete stored cookies file"},
@@ -132,10 +132,10 @@ MODULES = [
 ]
 
 CATEGORIES = [
-    {"id": "Downloads", "name": "Downloads", "desc": "Upload, mirror, yt-dlp, gallery, options.", "emoji": "📥"},
+    {"id": "Downloads", "name": "Downloads", "desc": "Upload, mirror, videos, galleries and options.", "emoji": "📥"},
     {"id": "Files", "name": "Files", "desc": "Archive handling, queue, task control, and auto-rename.", "emoji": "🗂"},
     {"id": "Settings", "name": "Settings", "desc": "Bot configuration, status, and system management.", "emoji": "⚙️"},
-    {"id": "Auth", "name": "Auth", "desc": "YouTube authentication via cookies or PO tokens.", "emoji": "🍪"},
+    {"id": "Auth", "name": "Auth", "desc": "YouTube authentication via cookies or automatic authentication.", "emoji": "🍪"},
     {"id": "Tools", "name": "Tools", "desc": "Screenshot generation and watermarking.", "emoji": "🛠"},
     {"id": "Admin", "name": "Admin", "desc": "User management, broadcast, and RSS feeds.", "emoji": "👤"},
 ]
@@ -157,7 +157,7 @@ WELCOME_HTML = (
         ("🎬 Anime", "Search & download episodes"),
         ("📥 Leech", "2000+ sources → Telegram / Drive"),
         ("☁️ Mirror", "Google Drive supported"),
-        ("⚡ Engine", "yt-dlp · aria2 · N_m3u8DL-RE"),
+        ("🛠️ Downloads", "Anime, videos, galleries and files"),
     ])
     + uikit.note("Send any link or anime name to begin.")
     + uikit.buttons(
@@ -192,33 +192,19 @@ def _start_keyboard():
 
 
 async def _send_welcome(client, message, edit: bool = False):
-    """Show the welcome panel through the shared rich delivery path."""
-    if edit:
-        sent = await show_card(client, message, WELCOME_HTML, edit=True)
-        if sent is not None:
-            return
+    """Keep legacy Back-to-start navigation on the current simple menu."""
+    from animedl.telegram.rich_cards import start_card, start_keyboard
+
+    target = message
+    if edit and hasattr(message, "from_user") and getattr(message.from_user, "is_bot", False):
+        # The message being edited belongs to the bot.  Callback navigation is
+        # handled elsewhere; this fallback must not personalize with the bot.
+        user = None
     else:
-        try:
-            await message.delete()
-        except Exception:
-            pass
-    # Send to the chat rather than replying to a deleted command message.  If
-    # an in-place edit failed, this also provides a replacement card.
-    sent = await show_card(client, message.chat.id, WELCOME_HTML)
-    if edit and sent is not None:
-        try:
-            await message.delete()
-        except Exception:
-            pass
-    if sent is None:
-        # Last-resort classic text for clients without Richgram support.
-        await client.send_message(
-            message.chat.id,
-            WELCOME_TEXT,
-            reply_markup=_start_keyboard(),
-            parse_mode="html",
-            link_preview_options=types.LinkPreviewOptions(is_disabled=True),
-        )
+        user = getattr(message, "from_user", None)
+    return await show_card(
+        client, target, start_card(user), start_keyboard(), edit=edit,
+    )
 
 
 # NOTE (merged bot): the /start and /help *commands* below are DISABLED —
@@ -376,8 +362,15 @@ async def _edit_media_with_photo(client, message, text, keyboard):
 
 
 async def _handle_help_all(client, callback_query, page: int):
-    text, keyboard = _build_all_page(page)
-    await _edit_media_with_photo(client, callback_query.message, text, keyboard)
+    """Open the shared, complete command reference from legacy buttons too."""
+    from animedl.telegram.rich_cards import help_keyboard, help_pages
+
+    pages = help_pages(callback_query.from_user)
+    page = max(0, min(int(page or 0), len(pages) - 1))
+    await show_card(
+        client, callback_query, pages[page], help_keyboard(page, len(pages)),
+        edit=True,
+    )
     await _safe_answer(callback_query)
 
 

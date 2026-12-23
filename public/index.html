@@ -52,7 +52,7 @@
   <form class="gate-card" id="gateForm" autocomplete="off">
     <div class="brand-mark"><svg aria-hidden="true"><use href="#i-star"/></svg></div>
     <h2>Console locked</h2>
-    <p>This dashboard is protected by <code>WEB_TOKEN</code>. Paste the token printed in the bot logs to continue.</p>
+    <p>This dashboard is protected by <code>WEB_TOKEN</code>. Enter the token configured by the bot owner to continue.</p>
     <div class="gate-form">
       <input type="password" id="gateInput" placeholder="Dashboard token" aria-label="Dashboard token" required>
       <button class="btn primary" type="submit">Unlock</button>
@@ -89,8 +89,8 @@
       </a>
     </nav>
 
-    <div class="nav-label">Engine</div>
-    <nav class="nav" aria-label="Engine">
+    <div class="nav-label">Library</div>
+    <nav class="nav" aria-label="Library">
       <a class="nav-item" href="#/anime" data-view="anime" aria-label="Anime search" title="Anime search">
         <svg aria-hidden="true"><use href="#i-search"/></svg><span>Anime search</span>
       </a>
@@ -287,7 +287,7 @@
             <div class="kv" id="rtBody"></div>
           </article>
           <article class="card">
-            <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-fork"/></svg> Framework</div>
+            <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-fork"/></svg> Client connection</div>
               <div class="card-actions"><span class="chip acc" id="fwChip">—</span></div></div>
             <div class="kv" id="fwBody"></div>
           </article>
@@ -344,8 +344,8 @@
 
         <div class="grid cols-2">
           <article class="card">
-            <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-star"/></svg> Engines</div></div>
-            <div class="list" id="engineList"></div>
+            <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-star"/></svg> Service health</div></div>
+            <div class="list" id="serviceList"></div>
           </article>
           <article class="card">
             <div class="card-head"><div class="card-title"><svg aria-hidden="true"><use href="#i-key"/></svg> Configuration</div></div>
@@ -459,7 +459,7 @@
               <div class="card-actions"><span class="chip" id="settingsChip">read-only</span></div>
             </div>
             <div class="kv" id="botSettings"></div>
-            <div class="card-hint">Change these inside Telegram: /settings · /format · /autorename · /speed</div>
+            <div class="card-hint">Personal choices: /usettings · Owner controls: /settings · /format · /autorename · /speed</div>
           </article>
         </div>
 
