@@ -958,16 +958,23 @@ def register_routes(app: web.Application, *, include_console: bool = True,
         # Bare filenames as well: index.html is reachable at "/" and some
         # reverse proxies strip the prefix, which used to 404 the stylesheet
         # and script and render the console completely unstyled.
+        def _asset_handler(path):
+            async def _asset(_request):
+                return web.FileResponse(path)
+            return _asset
+
         for asset in ("styles.css", "app.js"):
             if (public / asset).is_file():
-                add("GET", f"/{asset}",
-                    lambda _r, _p=public / asset: web.FileResponse(_p))
+                add("GET", f"/{asset}", _asset_handler(public / asset))
 
         async def _console(_request):
             return web.FileResponse(public / "index.html")
 
         for route in ("/dashboard", "/console", "/"):
             add("GET", route, _console)
+            # aiohttp's add_route() does not implicitly add HEAD. Render and
+            # uptime probes use HEAD, so mirror the console routes explicitly.
+            add("HEAD", route, _console)
 
 
 def auth_token() -> str:
