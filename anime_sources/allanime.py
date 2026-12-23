@@ -304,7 +304,7 @@ class AllAnimeSource(BaseProvider):
         try:
             resp = http_session().get(
                 API, params={"variables": variables, "extensions": ext},
-                headers={"Referer": "https://allmanga.to",
+                headers={"Referer": "https://allanime.to",
                          "Origin": "https://youtu-chan.com",
                          "User-Agent": UA},
                 timeout=(6, 15))

@@ -126,7 +126,7 @@ class ActivityLogHandler(logging.Handler):
     noisy access logs are ignored.
     """
 
-    SKIP = ("aiohttp.access", "pyrogram", "asyncio", "urllib3", "httpx")
+    SKIP = ("aiohttp.access", "wzgram", "asyncio", "urllib3", "httpx")
 
     def __init__(self, level: int = logging.WARNING) -> None:
         super().__init__(level=level)
@@ -491,7 +491,7 @@ def _config_health() -> dict:
 
 
 def _telegram() -> dict:
-    out = {"connected": False, "username": "", "framework": "Pyrogram",
+    out = {"connected": False, "username": "", "framework": "Wzgram",
            "framework_version": "?"}
     try:
         from shared import app
@@ -550,10 +550,10 @@ def _engines() -> list:
     return engines
 
 
-def _manga() -> dict:
-    out = {"sources": 35, "installed": False}
+def _catalog() -> dict:
+    out = {"sources": 133, "installed": False}
     try:
-        out["installed"] = (REPO_ROOT / "mangarepo").is_dir()
+        out["installed"] = (REPO_ROOT / "animedl" / "scraper" / "sites").is_dir()
     except Exception:
         pass
     return out
@@ -570,15 +570,11 @@ def _commands() -> list:
             {"cmd": "/nextep <name>", "desc": "Next episode countdown (sub/dub)"},
             {"cmd": "/history", "desc": "Continue watching"},
             {"cmd": "/ongoing", "desc": "Today's airing schedule"},
-            {"cmd": "/sources", "desc": "Check which sources are alive", "admin": True},
+            {"cmd": "/sources", "desc": "Browse the anime catalog", "admin": True},
+            {"cmd": "/source_health", "desc": "Check which legacy sources are alive", "admin": True},
+            {"cmd": "/engines", "desc": "Check Aria2c, yt-dlp and FFmpeg"},
             {"cmd": "/manage", "desc": "Anime bot settings", "admin": True},
             {"cmd": "/autodel", "desc": "Auto-delete timer for posted files", "admin": True},
-        ]},
-        {"name": "Manga", "items": [
-            {"cmd": "/search <name>", "desc": "Search all 35 manga sources"},
-            {"cmd": "/list", "desc": "Your tracked series"},
-            {"cmd": "/check", "desc": "Force a chapter check now"},
-            {"cmd": "/msettings", "desc": "Quality · interval · watermark · promo"},
         ]},
     ]
     try:
@@ -709,7 +705,7 @@ def snapshot() -> dict:
         "watchdog": watchdog,
         "telegram": _telegram(),
         "engines": _engines(),
-        "manga": _manga(),
+        "catalog": _catalog(),
         "sources": _source_cache["items"],
         "commands": _commands(),
         "activity": activity,

@@ -13,8 +13,9 @@ import glob
 import logging
 import os
 import random
-from pyrogram import filters, types
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
+from wzgram import filters, types
+from wzgram.types import InlineKeyboardMarkup, InputMediaPhoto
+from animedl.button import Button as InlineKeyboardButton
 from leechbot import app
 from leechbot.utility.variables import Paths
 from leechbot.utility.helper import message_deleter
@@ -163,7 +164,7 @@ WELCOME_HTML = (
             uikit.btn("📖 Help", callback_data="help_all_0", style="primary"),
             uikit.btn("ℹ️ About", callback_data="about", style="default"),
         ],
-        [uikit.btn("⚙️ Settings", callback_data="settings_menu", style="success")],
+        [uikit.btn("⚙️ Settings", callback_data="settings_menu", style="primary")],
         [
             uikit.btn("📂 GitHub", url=getattr(config, "BOT_REPO", _SUPPORT_URL), style="link"),
             uikit.btn("💬 Support", url=_SUPPORT_URL, style="link"),

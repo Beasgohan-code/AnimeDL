@@ -2,7 +2,7 @@
 #  AnimeDL — Unified Configuration
 # ============================================================================
 #  Single configuration module for the merged bot:
-#    • anime downloader core  (cantarella/)
+#    • anime downloader core  (animedl/)
 #    • leech engine           (leechbot/)
 #
 #  All settings come from environment variables (or a .env file) with sane
@@ -106,6 +106,13 @@ def _env_str(name: str, default: str = "") -> str:
     return default if raw is None else str(raw).strip()
 
 
+def as_bool(value) -> bool:
+    """Strictly read a stored boolean, failing closed for unknown values."""
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return value is True or value == 1
+
+
 # ============================================================================
 # Version
 # ============================================================================
@@ -170,7 +177,7 @@ def channel_url() -> str:
     return f"https://t.me/{raw.lstrip('@')}"
 
 # ============================================================================
-# Anime core — cantarella/
+# Anime core — animedl/
 # ============================================================================
 MONGO_URL = os.getenv("MONGO_URL", "")
 MONGO_NAME = os.getenv("MONGO_NAME", "animedl")
@@ -216,6 +223,16 @@ PROGRESS_BAR = os.getenv(
 KEEP_ALIVE_ENABLED = _env_bool("KEEP_ALIVE_ENABLED", True)
 KEEP_ALIVE_INTERVAL = _env_int("KEEP_ALIVE_INTERVAL", 600, minimum=30)      # seconds
 KEEP_ALIVE_URL = os.getenv("KEEP_ALIVE_URL", "").strip() or None        # external URL to ping
+# Fiona-style public liveness controls.  The old KEEP_ALIVE_URL setting remains
+# a full-URL override; Render's automatic URL is converted to /live below.
+KEEP_ALIVE_SELF_PING = _env_bool("KEEP_ALIVE_SELF_PING", True)
+KEEP_ALIVE_SELF_PING_INTERVAL = _env_int(
+    "KEEP_ALIVE_SELF_PING_INTERVAL", KEEP_ALIVE_INTERVAL, minimum=30)
+KEEP_ALIVE_PING_TIMEOUT = _env_int("KEEP_ALIVE_PING_TIMEOUT", 10, minimum=1, maximum=60)
+KEEP_ALIVE_SELF_PING_START_DELAY = min(300, _env_float(
+    "KEEP_ALIVE_SELF_PING_START_DELAY", 25, minimum=0))
+KEEP_ALIVE_PING_URL = os.getenv("KEEP_ALIVE_PING_URL", "").strip() or None
+KEEP_ALIVE_HOST = os.getenv("KEEP_ALIVE_HOST", "0.0.0.0").strip() or "0.0.0.0"
 
 # Watchdog (stall / memory / disk / connection / scheduled restart)
 WATCHDOG_ENABLED = _env_bool("WATCHDOG_ENABLED", True)
@@ -325,3 +342,17 @@ def missing_required() -> list:
     if not MONGO_URL:
         missing.append("MONGO_URL")
     return missing
+
+# ============================================================================
+# Anime catalog, Richgram and download engines
+# ============================================================================
+ROOT = Path(__file__).resolve().parent
+DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "anime_data")))
+DOWNLOAD_DIR = Path(os.getenv("DOWNLOAD_DIR", str(DATA_DIR / "downloads")))
+SEARCH_LANES = _env_int("SEARCH_LANES", 12, minimum=1, maximum=64)
+ARIA2_THREADS = _env_int("ARIA2_THREADS", 8, minimum=1, maximum=32)
+# Global switch for the optional 18+ catalog. Regular users must also have
+# Premium and opt in through /usettings; owner/admins can test after enabling it.
+ALLOW_ADULT = _env_bool("ALLOW_ADULT", False)
+PREMIUM_EMOJI = _env_bool("PREMIUM_EMOJI", True)
+RICH_UI = _env_bool("RICH_UI", True)

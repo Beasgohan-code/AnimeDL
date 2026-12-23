@@ -12,8 +12,8 @@ for clarity, testability, and maintainability.
 
 import logging
 
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-from pyrogram import filters
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from wzgram import filters
 from leechbot import app
 from leechbot.utility.variables import BOT, MSG, BotTimes, Paths
 from leechbot.utility.handler import cancelTask
@@ -213,7 +213,7 @@ async def handle_callback(client, callback_query):
             await safe_answer(callback_query, f"Auto-delete: {'ON' if BOT.Setting.auto_delete else 'OFF'}")
 
         elif data == "set_autodelete_delay":
-            from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+            from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
             await callback_query.message.edit_text(
                 "<b>⏱️ Set Auto-Delete Delay</b>\n\n"
                 "Send a number between 5 and 300.\n"
@@ -311,7 +311,7 @@ async def handle_callback(client, callback_query):
             await safe_answer(callback_query)
 
         elif data == "set_ss_watermark":
-            from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+            from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
             await callback_query.message.edit_text(
                 "<b>💬 Set Watermark Text</b>\n\n"
                 "Send your watermark text now.\n"

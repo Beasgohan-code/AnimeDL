@@ -10,7 +10,7 @@
 #                         GogoAnime (anitaku.pe), AnimePahe (.com),
 #                         Zangetsu, TokyoInsider
 #  Sources (remote):     Consumet-compatible & Aniwatch-API REST servers
-#  Legacy sources:       Animetsu & AniWatch (cantarella scrapers, unchanged)
+#  Legacy sources:       Animetsu & AniWatch (animedl scrapers, unchanged)
 # ============================================================================
 
 import logging
@@ -275,7 +275,7 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
                               title_fallback: str = None,
                               ep_num_fallback: str = None) -> bool:
     """Resolve + download one episode from any provider, emitting the
-    progress-queue contract used by cantarella's upload pipeline.
+    progress-queue contract used by animedl's upload pipeline.
 
     Returns True when at least one file was handed to the queue.
     """

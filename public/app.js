@@ -117,13 +117,14 @@
   }
 
   /* -------------------------------------------------------------- theme/acc */
-  const ACCENTS = ["violet", "cyan", "sakura", "emerald", "ember"];
+  const ACCENTS = ["violet", "cyan", "sakura", "emerald", "ember", "gold"];
   const ACCENT_SWATCH = {
     violet: "linear-gradient(135deg,#7c5cff,#22d3ee)",
     cyan: "linear-gradient(135deg,#22d3ee,#7c5cff)",
     sakura: "linear-gradient(135deg,#ff6fae,#a78bfa)",
     emerald: "linear-gradient(135deg,#2fd07f,#22d3ee)",
     ember: "linear-gradient(135deg,#ff8a4c,#ff5470)",
+    gold: "linear-gradient(135deg,#f2c14e,#ff9f43)",
   };
 
   function applyTheme() {
@@ -140,6 +141,17 @@
       b.setAttribute("aria-pressed", String(b.dataset.theme === state.theme)));
     $$("#accentSel .swatch").forEach((b) =>
       b.setAttribute("aria-pressed", String(b.dataset.accent === state.accent)));
+  }
+
+  function updateShortcutHints() {
+    const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent || "");
+    const shortcut = isMac ? "⌘K" : "Ctrl K";
+    const key = $("#paletteOpen kbd");
+    if (key) key.textContent = shortcut;
+    const tip = $("#sidebarNote code");
+    if (tip) tip.textContent = shortcut;
+    const search = $("#paletteOpen");
+    if (search) search.setAttribute("aria-label", `Search console (${shortcut})`);
   }
 
   matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
@@ -552,11 +564,11 @@
     ]);
 
     const tg = d.telegram || {};
-    setChip($("#fwChip"), "acc", `${tg.framework || "Pyrogram"} ${tg.framework_version || ""}`.trim());
+    setChip($("#fwChip"), "acc", `${tg.framework || "Wzgram"} ${tg.framework_version || ""}`.trim());
     $("#fwBody").innerHTML = kvRows([
-      ["Framework", `${esc(tg.framework || "Pyrogram")} <span class="dim-t">${esc(tg.framework_version || "")}</span>`],
-      ["Module", `<code>pyrogram</code> <span class="dim-t">(compat import)</span>`],
-      ["Crypto core", tg.framework === "WZGram" ? "warpcrypto" : "tgcrypto"],
+      ["Framework", `${esc(tg.framework || "Wzgram")} <span class="dim-t">${esc(tg.framework_version || "")}</span>`],
+      ["Module", `<code>wzgram</code> <span class="dim-t">(direct import)</span>`],
+      ["Crypto core", "warpcrypto"],
       ["Client workers", esc(tg.workers || "—")],
       ["FloodWait auto-sleep", tg.sleep_threshold ? `${esc(tg.sleep_threshold)}s` : "off"],
       ["Session", tg.connected ? `<span class="ok-t">connected</span>` : `<span class="warn-t">connecting…</span>`],
@@ -613,7 +625,7 @@
 
     $("#configBody").innerHTML = kvRowsInner([
       ["Anime sources", esc(sources.filter((s) => s.ok).length) + " / " + esc(sources.length)],
-      ["Manga sources", esc(d.manga?.sources ?? "35")],
+      ["Anime catalog", esc(d.catalog?.sources ?? "133")],
       ["Mongo", d.session?.mongo ? `<span class="ok-t">connected</span>` : `<span class="warn-t">unknown</span>`],
       ["Upload mode", esc(d.settings?.stream_upload || "media")],
       ["Convert video", esc(d.settings?.convert_video ?? "—")],
@@ -1003,9 +1015,15 @@
     window.addEventListener("hashchange", () => navigate(routeFromHash(), { push: false }));
 
     $("#btnRefresh").addEventListener("click", async () => {
-      $("#btnRefresh").disabled = true;
-      await refresh({ silent: false });
-      $("#btnRefresh").disabled = false;
+      const button = $("#btnRefresh");
+      button.disabled = true;
+      button.setAttribute("aria-busy", "true");
+      try {
+        await refresh({ silent: false });
+      } finally {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+      }
     });
     $("#btnTheme").addEventListener("click", () => {
       const cur = document.documentElement.dataset.theme;
@@ -1019,12 +1037,16 @@
     $("#btnQueueRefresh").addEventListener("click", async () => {
       const b = $("#btnQueueRefresh");
       b.disabled = true;
+      b.setAttribute("aria-busy", "true");
       try {
         await Promise.all([
           refresh({ silent: false }),
           state.route === "logs" ? loadLogs() : Promise.resolve(),
         ]);
-      } finally { b.disabled = false; }
+      } finally {
+        b.disabled = false;
+        b.removeAttribute("aria-busy");
+      }
     });
     $("#btnSourcePing")?.addEventListener("click", probeSources);
     $("#btnLogRefresh")?.addEventListener("click", loadLogs);
@@ -1138,6 +1160,7 @@
     state.live = store.get("live", true);
     $("#toggleLive").setAttribute("aria-checked", String(state.live));
     applyTheme();
+    updateShortcutHints();
 
     state.token = store.get("token", "") || "";
     tokenFromURL();

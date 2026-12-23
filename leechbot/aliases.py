@@ -23,7 +23,7 @@ import logging
 import os
 from pathlib import Path
 
-from pyrogram import filters
+from wzgram import filters
 
 from leechbot import app, OWNER
 import config

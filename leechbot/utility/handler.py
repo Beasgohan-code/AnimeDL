@@ -19,8 +19,8 @@ from natsort import natsorted
 from datetime import datetime
 from os import makedirs, path as ospath
 from leechbot.uploader.telegram import upload_file, upload_photos_batch  # Added import
-from pyrogram import types
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
+from wzgram import types
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 from leechbot.utility.variables import BOT, MSG, BotTimes, Messages, Paths, Transfer
 from leechbot.utility.converters import archive, extract, videoConverter, sizeChecker
 from leechbot.utility.helper import fileType, getSize, getTime, keyboard, shortFileName, sizeUnit, sysINFO, _strip_sysinfo

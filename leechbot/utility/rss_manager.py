@@ -27,7 +27,7 @@ from types import SimpleNamespace
 import aiohttp
 import feedparser
 
-from pyrogram import types
+from wzgram import types
 from leechbot import OWNER, app
 from leechbot.utility.helper import extract_links
 from leechbot.utility.variables import BOT, MSG, BotTimes

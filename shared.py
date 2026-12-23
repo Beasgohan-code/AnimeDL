@@ -1,61 +1,28 @@
-# AnimeDL — shared bot client
-# Single Telegram client shared by the anime downloader (cantarella/) and the
-# leech engine (leechbot/). Both register their handlers on this one instance,
-# so the whole bot runs as a single Telegram session / single process.
-#
-# Framework: **WZGram** (github.com/rjriajul/wzgram) — a high-performance
-# Pyrogram fork. It still imports as ``pyrogram`` (so every existing import in
-# this repo keeps working) but ships a much faster MTProto crypto core
-# (warpcrypto), newer Telegram layers, sqlite-backed sessions and extra
-# Bot API helpers. We import ``wzgram`` first so it is explicit, and fall back
-# to a plain ``pyrogram`` install for older environments.
-#
-# License: GPL-3.0 (anime core), MIT (leech core) — see LICENSE and LICENSES/.
-
+# AnimeDL — shared Wzgram bot client
+# One Telegram session is shared by the anime core and leech engine.
 from __future__ import annotations
 
 import logging
+import wzgram
+import wzgram.utils as wz_utils
 
-try:  # WZGram (preferred) — provides the ``pyrogram`` module name
-    import wzgram  # noqa: F401
-except Exception:  # pragma: no cover - legacy Pyrogram/Kurigram install
-    pass
+if hasattr(wz_utils, "MIN_CHANNEL_ID"):
+    wz_utils.MIN_CHANNEL_ID = -100999999999999
 
-import pyrogram.utils as pyro_utils
 
-# WZGram 3.x dropped the old ``MIN_CHANNEL_ID`` monkey-patch helper: 64-bit
-# channel ids are supported natively. Keep the patch only when it still exists
-# so both 2.x (Kurigram) and 3.x (WZGram) installs behave correctly.
-if hasattr(pyro_utils, "MIN_CHANNEL_ID"):
-    pyro_utils.MIN_CHANNEL_ID = -100999999999999
-
-# ---------------------------------------------------------------------------
-# Upgrade-integrity guard
-# ---------------------------------------------------------------------------
-# Mixing an old Kurigram install with WZGram leaves a stale ``pyrogram/utils/``
-# *package* next to WZGram's ``pyrogram/utils.py`` *module*. Imports then
-# resolve to the wrong one and every ``@Client.on_*`` decorator dies with
-#     AttributeError: module 'pyrogram.utils' has no attribute 'unbound_handler_args'
-# Detect that exact state up-front and fail with an actionable message instead
-# of a confusing traceback somewhere deep in a plugin.
 def _verify_framework_integrity() -> None:
-    import pyrogram.utils as _pu
-    if hasattr(_pu, "unbound_handler_args"):
-        return
-    raise RuntimeError(
-        "Broken Telegram framework install: pyrogram.utils is a stale package "
-        f"({getattr(_pu, '__file__', '?')}). A leftover Kurigram install is "
-        "shadowing WZGram. Fix it with:\n\n"
-        "    pip uninstall -y kurigram pyrogram wzgram\n"
-        "    pip install --force-reinstall --no-cache-dir 'wzgram>=3.1.7'\n"
-        "    pip install 'wzgram>=3.1.7'"
-    )
+    if not hasattr(wz_utils, "unbound_handler_args"):
+        raise RuntimeError(
+            "Broken Wzgram install. Reinstall with:\n"
+            "pip uninstall -y wzgram\n"
+            "pip install --force-reinstall --no-cache-dir 'wzgram>=3.1.7'"
+        )
 
 
 _verify_framework_integrity()
 
-from pyrogram import Client
-from pyrogram.enums import ParseMode
+from wzgram import Client
+from wzgram.enums import ParseMode
 
 import config
 
@@ -73,10 +40,10 @@ client_kwargs = dict(
         getattr(config, "MAX_CONCURRENT_TRANSMISSIONS", 10) or 10),
     # Anime command/callback plugins are auto-loaded from this package;
     # the leech module registers its handlers explicitly at import time.
-    plugins=dict(root="cantarella.telegram.plugins"),
+    plugins=dict(root="animedl.telegram.plugins"),
 )
 
-# WZGram-only niceties (ignored by Pyrogram 2.x if unsupported).
+# Optional Wzgram client settings; unsupported options are removed on retry.
 for key, value in (
     ("link_preview_options", None),          # handled per-call by uikit
     ("max_listeners", 0),                    # 0 = unlimited pending listeners
@@ -95,16 +62,7 @@ except TypeError as exc:  # pragma: no cover - unknown kwarg on older forks
     app = Client(**client_kwargs)
 
 def _detect_framework() -> str:
-    """True when the installed ``pyrogram`` package is the WZGram fork.
-
-    WZGram ships its fast crypto core as the ``warpcrypto`` dependency, which
-    stock Pyrogram does not have — a reliable, cheap probe.
-    """
-    try:
-        import warpcrypto  # noqa: F401
-        return "WZGram"
-    except Exception:
-        return "Pyrogram"
+    return "Wzgram"
 
 
 logger.info("Shared AnimeDL client created — framework=%s",
@@ -116,7 +74,7 @@ def anime_admin_pending(user_id) -> bool:
     (ban/unban/add-channel prompts). Used by the leech URL filter so admin
     link inputs are not hijacked by the leech downloader."""
     try:
-        from cantarella.telegram.plugins.callbacks.admin import admin_states
+        from animedl.telegram.plugins.callbacks.admin import admin_states
         return user_id in admin_states
     except Exception:
         return False
@@ -132,20 +90,20 @@ def _framework_name() -> str:
 
 def _framework_version() -> str:
     try:
-        import pyrogram
-        return str(getattr(pyrogram, "__version__", "?"))
+        import wzgram
+        return str(getattr(wzgram, "__version__", "?"))
     except Exception:
         return "?"
 
 
 def framework_info() -> dict:
     """Small dict for status/health surfaces."""
-    import pyrogram
+    import wzgram
     return {
         "name": _framework_name(),
-        "module": "pyrogram",
+        "module": "wzgram",
         "version": _framework_version(),
-        "path": getattr(pyrogram, "__file__", ""),
+        "path": getattr(wzgram, "__file__", ""),
     }
 
 
@@ -216,7 +174,7 @@ async def _on_handler_error(client, exception, update_handler, update,
 
     # Clear the user's spinner with something they can act on.
     try:
-        from pyrogram.raw.types import InputMessageCallbackQuery
+        from wzgram.raw.types import InputMessageCallbackQuery
         if isinstance(update, InputMessageCallbackQuery):
             await client.answer_callback_query(
                 update.query_id,
@@ -230,9 +188,9 @@ async def _on_handler_error(client, exception, update_handler, update,
 def install_error_handler() -> bool:
     """Register the global error handler on the shared client (idempotent)."""
     try:
-        from pyrogram.errors import FloodWait, RPCError
+        from wzgram.errors import FloodWait, RPCError
         app.add_handler(
-            __import__("pyrogram.handlers", fromlist=["ErrorHandler"]).ErrorHandler(
+            __import__("wzgram.handlers", fromlist=["ErrorHandler"]).ErrorHandler(
                 _on_handler_error, exceptions=[Exception]
             ),
             group=-1,                      # runs before user groups

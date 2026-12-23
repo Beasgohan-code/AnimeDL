@@ -382,7 +382,7 @@ def test_card_clamping():
 def test_bounded_state():
     """Per-user session dicts must be capped, or they leak forever."""
     print("\n-- bounded state guard --")
-    from cantarella.core import state
+    from animedl.core import state
 
     names = ["current_urls", "user_episodes", "user_search_results",
              "user_range_data", "user_watch_next", "user_ani_search",
@@ -697,7 +697,7 @@ def test_user_card_resolves():
     print("\n-- user card resolution guard --")
     import inspect
 
-    import cantarella.telegram.download as dl
+    import animedl.telegram.download as dl
 
     src = inspect.getsource(dl)
     check("a _finish helper exists in the download path", "_finish" in src)
@@ -1169,12 +1169,12 @@ def test_callback_data_fits_and_resolves():
     check("no callback payload is truncated", not truncators, str(truncators))
 
     search_src = open(os.path.join(
-        root, "cantarella/telegram/plugins/search.py"), encoding="utf-8").read()
+        root, "animedl/telegram/plugins/search.py"), encoding="utf-8").read()
     check("search uses index callbacks", "anime_ix_" in search_src)
     check("search titles are escaped", "_esc_query(res['title'])" in search_src)
 
     anime_src = open(os.path.join(
-        root, "cantarella/telegram/plugins/callbacks/anime.py"),
+        root, "animedl/telegram/plugins/callbacks/anime.py"),
         encoding="utf-8").read()
     check("handler resolves index callbacks", "anime_ix_" in anime_src)
     check("handler still resolves legacy id callbacks", '"anime_ix_" in data' in anime_src
@@ -1208,7 +1208,7 @@ def test_anilist_metadata_is_normalised():
     import importlib
     import inspect
 
-    anilist = importlib.import_module("cantarella.core.anilist")
+    anilist = importlib.import_module("animedl.core.anilist")
 
     raw = {
         "id": 21,
@@ -1270,7 +1270,7 @@ def test_anilist_metadata_is_normalised():
     check("giving up returns empty metadata, not a crash", data == {})
 
     # the caption must not print "None" for a null episode count
-    pages_src = inspect.getsource(importlib.import_module("cantarella.telegram.pages"))
+    pages_src = inspect.getsource(importlib.import_module("animedl.telegram.pages"))
     check("caption handles a null episode count", "Ongoing" in pages_src)
 
 
@@ -1475,7 +1475,7 @@ def test_help_menu_matches_reality():
         for h in handlers:
             collect(getattr(h, "filters", None))
 
-    # Commands owned by the anime core (cantarella) rather than the leech
+    # Commands owned by the anime core (animedl) rather than the leech
     # module: /start, /help, /stats, /restart and /ping are registered there,
     # and /nyaa is an alias of the leech module's own /nyaasearch.
     anime_core = {"restart", "ping", "start", "help", "stats"}
@@ -1741,7 +1741,7 @@ def test_plugins_import():
         import importlib
         import pkgutil
 
-        root = "cantarella.telegram.plugins"
+        root = "animedl.telegram.plugins"
         names = [i.name for i in pkgutil.walk_packages(
             [str(ROOT / root.replace(".", "/"))], prefix=root + ".")]
         broken = []
@@ -1759,7 +1759,7 @@ def test_plugins_import():
 def test_db_indexes():
     print("\n-- database index guard --")
     try:
-        from cantarella.core.database import Database
+        from animedl.core.database import Database
 
         db = Database("")
         check("index plan exists", isinstance(getattr(db, "_index_plan", None), list))
@@ -1770,7 +1770,7 @@ def test_db_indexes():
         plan = db2._index_plan
         names = [c.name for c, _, _ in plan]
         check("hot collections covered", len(plan) >= 4, f"{len(plan)} indexes")
-        for coll in ("favorites", "watch_history", "fsub", "manga_subs"):
+        for coll in ("favorites", "watch_history", "fsub", "mapped_channels"):
             check(f"{coll} indexed", coll in names)
         check("every index declares keys",
               all(isinstance(k, list) and k for _, k, _ in plan))
@@ -1800,7 +1800,7 @@ def test_quality_ordering_and_ranges():
           hazard == ["720", "1080", "480"], f"{hazard}")
 
     # 2. the shared helper orders low -> high, auto last, and dedupes
-    from cantarella.core.utils import sort_qualities, parse_episode_range
+    from animedl.core.utils import sort_qualities, parse_episode_range
 
     check("qualities order low to high",
           sort_qualities(["1080", "480", "auto", "360", "720"])
@@ -1815,8 +1815,8 @@ def test_quality_ordering_and_ranges():
 
     # 3. no module may re-declare its own priority dict
     offenders = []
-    for rel in ("cantarella/telegram/plugins/callbacks/anime.py",
-                "cantarella/telegram/plugins/callbacks/download.py"):
+    for rel in ("animedl/telegram/plugins/callbacks/anime.py",
+                "animedl/telegram/plugins/callbacks/download.py"):
         src = open(os.path.join(root, rel), encoding="utf-8").read()
         if "quality_priority" in src or ".get(q, 99)" in src:
             offenders.append(rel)
@@ -1844,7 +1844,7 @@ def test_quality_ordering_and_ranges():
     #    must run the code, not read it)
     import asyncio
 
-    from cantarella.telegram.plugins.callbacks import download as dl_mod
+    from animedl.telegram.plugins.callbacks import download as dl_mod
 
     used_order = []
     orig_batch = dl_mod.run_episode_batch
@@ -1886,7 +1886,7 @@ def test_quality_ordering_and_ranges():
             return None
 
     # the handler records /history on the way out; no Mongo in the test env
-    from cantarella.core import database as _dbmod
+    from animedl.core import database as _dbmod
 
     async def fake_history(*a, **kw):
         return None
@@ -1920,8 +1920,8 @@ def test_quality_ordering_and_ranges():
     #    (a provider that yields 480 was neither offered nor ordered sanely).
     #    Each module has its own callback prefixes, so check per module.
     kb_expect = {
-        "cantarella/telegram/plugins/callbacks/anime.py": ("dl_480_", "trq_480"),
-        "cantarella/telegram/plugins/callbacks/download.py": ("tq_480",),
+        "animedl/telegram/plugins/callbacks/anime.py": ("dl_480_", "trq_480"),
+        "animedl/telegram/plugins/callbacks/download.py": ("tq_480",),
     }
     for rel, needles in kb_expect.items():
         src = open(os.path.join(root, rel), encoding="utf-8").read()
@@ -1935,7 +1935,7 @@ def test_quality_ordering_and_ranges():
           'quality in ("360", "720", "1080")' not in eng)
 
     # 8. the handler actually uses it (not just the helper existing)
-    src = open(os.path.join(root, "cantarella/telegram/plugins/callbacks/anime.py"),
+    src = open(os.path.join(root, "animedl/telegram/plugins/callbacks/anime.py"),
                encoding="utf-8").read()
     check("range handler calls parse_episode_range",
           "parse_episode_range(text, total)" in src)
@@ -1963,8 +1963,8 @@ def test_upstream_metadata_failures_degrade():
     print("\n-- upstream metadata degradation guard --")
     import asyncio
 
-    from cantarella.core import airschedule
-    from cantarella.core.anilist import AniLister
+    from animedl.core import airschedule
+    from animedl.core.anilist import AniLister
 
     # 1a. the hazard: a naive timestamp cannot be subtracted from an aware now
     from datetime import datetime, timezone
@@ -1996,7 +1996,7 @@ def test_upstream_metadata_failures_degrade():
     check("garbage is '?' not a crash", airschedule.fmt_countdown("nope") == "?")
 
     # 1c. lookup() keeps the countdown when the page is scrapeable
-    import cantarella.core.airschedule as A
+    import animedl.core.airschedule as A
 
     class _Resp:
         status_code = 200
@@ -2048,7 +2048,7 @@ def test_upstream_metadata_failures_degrade():
         async def __aexit__(self, *a):
             return False
 
-    import cantarella.core.anilist as AL
+    import animedl.core.anilist as AL
 
     orig_sess, orig_sleep = AL.ClientSession, AL.asleep
     AL.ClientSession = lambda *a, **kw: _Sess()
@@ -2064,7 +2064,7 @@ def test_upstream_metadata_failures_degrade():
 
     # 2b. the retriable set covers the transient 5xx family
     src = open(os.path.join(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))), "cantarella/core/anilist.py"), encoding="utf-8").read()
+        os.path.abspath(__file__))), "animedl/core/anilist.py"), encoding="utf-8").read()
     for code in ("500", "502", "503", "504"):
         check(f"HTTP {code} is retriable", code in src)
 
@@ -2085,10 +2085,10 @@ def test_failed_lookups_are_not_answers():
     print("\n-- failed-lookup vs empty-answer guard --")
     import asyncio
 
-    from cantarella.telegram import ongoing as O
+    from animedl.telegram import ongoing as O
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    src = open(os.path.join(root, "cantarella/telegram/ongoing.py"), encoding="utf-8").read()
+    src = open(os.path.join(root, "animedl/telegram/ongoing.py"), encoding="utf-8").read()
 
     # 1. the two answers must be distinguishable at the source
     check("a failed schedule fetch returns None, not []",
@@ -2138,12 +2138,12 @@ def test_failed_lookups_are_not_answers():
 
     saved = {}
     for name in ("db", "fetch_recently_updated", "fetch_schedule_list",
-                 "cantarellatvDownloader", "TextEditor", "_handle_download",
+                 "AnimeTVDownloader", "TextEditor", "_handle_download",
                  "post_to_main_channel"):
         saved[name] = getattr(O, name)
 
     try:
-        O.cantarellatvDownloader = _DL
+        O.AnimeTVDownloader = _DL
         O.TextEditor = _TE
         O.fetch_recently_updated = lambda: batch
         O._handle_download = _fake_handle
@@ -2172,7 +2172,7 @@ def test_failed_lookups_are_not_answers():
             setattr(O, name, value)
 
     # 3. premium must fail closed on an unreadable expiry
-    from cantarella.core.database import Database
+    from animedl.core.database import Database
 
     class _Coll:
         def __init__(self, until):
@@ -2190,7 +2190,7 @@ def test_failed_lookups_are_not_answers():
     # 3b. the freshness window must not depend on an assumed timestamp unit
     import time as _time
 
-    from cantarella.telegram import ongoing as O2
+    from animedl.telegram import ongoing as O2
 
     now = _time.time()
     now_ms = now * 1000
@@ -2209,7 +2209,7 @@ def test_failed_lookups_are_not_answers():
         def fetch_recently_updated(self, per_page=20):
             return self.data
 
-    import cantarella.scraper.animetsu as AM
+    import animedl.scraper.animetsu as AM
 
     orig_scraper = AM.AnimetsuScraper
     AM.AnimetsuScraper = lambda *a, **kw: _Scraper(rows)

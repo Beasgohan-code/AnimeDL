@@ -1,0 +1,571 @@
+"""Unified anime search, episode lookup and download facade.
+
+The per-site implementations live in :mod:`anime_sites`.  This module keeps
+that catalog separate from Telegram and from the legacy Anikoto/AnimeSalt
+scrapers, while giving the bot one consistent result shape.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import quote, unquote, urljoin, urlsplit
+
+import requests
+
+from . import site_registry as _site_registry  # loads each individual scraper module
+from . import anime_sites
+from .upstream_adapter import install_upstream
+
+# Add the newer video adapters after the individual 127-site registry is loaded.
+install_upstream()
+
+log = logging.getLogger(__name__)
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+HEADERS = {"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"}
+ALLANIME_API = "https://api.allanime.day/api"
+ALLANIME_WEB_BASE = "https://allanime.day"
+SEARCH_LANES = 12
+SEARCH_TIMEOUT = 8.0
+SEARCH_DEADLINE = 12.0
+
+
+def _clean(value: Any) -> str:
+    return " ".join(str(value or "").split())
+
+
+def _result(row: dict[str, Any], key: str | None = None) -> dict[str, Any] | None:
+    if not isinstance(row, dict) or not row.get("title") or not row.get("id"):
+        return None
+    sid = str(row["id"])
+    prefix = sid.split(":", 1)[0] if ":" in sid else key or "allanime"
+    return {
+        **row,
+        "id": sid,
+        "title": _clean(row.get("title"))[:160],
+        "url": str(row.get("url") or row.get("id") or ""),
+        "cover": str(row.get("cover") or row.get("poster") or ""),
+        "source": _clean(row.get("source") or key or prefix),
+        "site": prefix,
+        "adult": bool(row.get("adult") or (
+            anime_sites.SITES.get(prefix) and anime_sites.SITES[prefix].adult)),
+        "type": "ANIME",
+        "catalog": True,
+    }
+
+
+def _allanime_gql(query: str, variables: dict[str, Any]) -> dict | None:
+    search_query = """
+    query($search: SearchInput, $limit: Int, $page: Int) {
+      shows(search: $search, limit: $limit, page: $page) {
+        edges { _id name thumbnail availableEpisodes }
+      }
+    }"""
+    show_query = """
+    query($showId: String!) {
+      show(_id: $showId) { _id name thumbnail availableEpisodesDetail }
+    }"""
+    episode_query = """
+    query($showId: String!, $episodeString: String!) {
+      episode(showId: $showId, episodeString: $episodeString) {
+        episodeString sourceUrls { sourceName sourceUrl }
+      }
+    }"""
+    statement = {"search": search_query, "show": show_query, "episode": episode_query}[query]
+    try:
+        response = requests.get(ALLANIME_API, params={"variables": json.dumps(variables), "query": statement},
+                                headers={**HEADERS, "Accept": "application/json"}, timeout=18)
+        if response.status_code != 200:
+            return None
+        return response.json()
+    except Exception as exc:
+        log.debug("AllAnime request failed: %r", exc)
+        return None
+
+
+def _allanime_search(query: str) -> list[dict[str, Any]]:
+    data = _allanime_gql("search", {"search": {"allowAdult": False, "allowUnknown": False, "query": query},
+                                    "limit": 15, "page": 1})
+    edges = (((data or {}).get("data") or {}).get("shows") or {}).get("edges") or []
+    out = []
+    for show in edges:
+        if not isinstance(show, dict) or not show.get("_id"):
+            continue
+        sid = str(show["_id"])
+        out.append(_result({"id": sid, "title": show.get("name") or sid,
+                            "url": f"{ALLANIME_WEB_BASE}/anime/{sid}",
+                            "cover": show.get("thumbnail") or "", "source": "AllAnime"}, "allanime"))
+    return [row for row in out if row]
+
+
+def _allanime_series(sid: str) -> dict[str, Any] | None:
+    data = _allanime_gql("show", {"showId": sid})
+    show = (((data or {}).get("data") or {}).get("show") or {})
+    if not show:
+        return None
+    detail = show.get("availableEpisodesDetail") or {}
+    numbers = detail.get("sub") or detail.get("dub") or detail.get("raw") or []
+    try:
+        numbers = sorted(numbers, key=lambda value: float(value))
+    except (TypeError, ValueError):
+        numbers = sorted(numbers, key=str)
+    return {"id": sid, "title": _clean(show.get("name") or sid),
+            "cover": show.get("thumbnail") or "",
+            "episodes": [{"num": str(number), "title": f"Episode {number}",
+                          "url": f"{ALLANIME_WEB_BASE}/watch/{sid}/{number}"} for number in numbers]}
+
+
+def _allanime_sources(sid: str, episode: str) -> list[str]:
+    data = _allanime_gql("episode", {"showId": sid, "episodeString": str(episode)})
+    item = (((data or {}).get("data") or {}).get("episode") or {})
+    out = []
+    for source in item.get("sourceUrls") or []:
+        if not isinstance(source, dict):
+            continue
+        raw = str(source.get("sourceUrl") or "")
+        if raw.startswith("--"):
+            try:
+                raw = bytes.fromhex(raw[2:]).decode("utf-8", "ignore")
+            except ValueError:
+                pass
+        if raw.startswith("http") and raw not in out:
+            out.append(raw)
+    page = f"{ALLANIME_WEB_BASE}/watch/{sid}/{episode}"
+    return out or [page]
+
+
+def _pahe_search(query: str) -> list[dict[str, Any]]:
+    try:
+        response = requests.get("https://animepahe.ru/api", params={"m": "search", "q": query},
+                                headers={**HEADERS, "Referer": "https://animepahe.ru/", "Cookie": "__ddg2_=1"},
+                                timeout=15)
+        data = response.json() if response.status_code == 200 else {}
+    except Exception:
+        return []
+    out = []
+    for item in (data.get("data") or [])[:15]:
+        session = item.get("session")
+        if not session:
+            continue
+        row = _result({"id": f"pahe:{session}", "title": item.get("title") or session,
+                       "url": f"https://animepahe.ru/anime/{session}", "cover": item.get("poster") or "",
+                       "source": "AnimePahe"}, "animepahe")
+        if row:
+            out.append(row)
+    return out
+
+
+def _pahe_series(session: str) -> dict[str, Any] | None:
+    episodes = []
+    title = ""
+    cover = ""
+    for page in range(1, 6):
+        try:
+            response = requests.get("https://animepahe.ru/api",
+                                    params={"m": "release", "id": session, "sort": "episode_asc", "page": page},
+                                    headers={**HEADERS, "Referer": "https://animepahe.ru/", "Cookie": "__ddg2_=1"},
+                                    timeout=15)
+            data = response.json() if response.status_code == 200 else {}
+        except Exception:
+            break
+        rows = data.get("data") or []
+        if not rows:
+            break
+        for item in rows:
+            title = title or _clean(item.get("anime_title") or item.get("animeTitle") or item.get("series_title"))
+            cover = cover or str(item.get("poster") or item.get("cover") or item.get("image") or "")
+            number = str(item.get("episode") or len(episodes) + 1)
+            episodes.append({"num": number, "title": f"Episode {number}",
+                             "url": f"https://animepahe.ru/play/{session}/{item.get('session') or session}"})
+        if page >= int(data.get("last_page") or 1):
+            break
+    return {"id": f"pahe:{session}", "title": title or session, "cover": cover, "episodes": episodes}
+
+
+def adult_enabled() -> bool:
+    """Return the global catalog switch, failing closed if config is unavailable."""
+    try:
+        import config
+        value = getattr(config, "ALLOW_ADULT", False)
+        reader = getattr(config, "as_bool", None)
+        if reader is not None:
+            return reader(value)
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "on"}
+        return value is True or value == 1
+    except Exception:
+        return False
+
+
+def _adult_permission(allow_adult: bool | None) -> bool:
+    """Combine the owner master switch with an optional user permission.
+
+    ``allow_adult`` is an additional restriction, not a way to override the
+    owner switch.  This matters for direct catalog callers as well as Telegram:
+    passing ``True`` must never re-enable adult sources while the master is off.
+    """
+    if not adult_enabled():
+        return False
+    return True if allow_adult is None else bool(allow_adult)
+
+
+async def search_site(key: str, query: str, allow_adult: bool | None = None) -> list[dict[str, Any]]:
+    """Search one source without allowing a bad site to break the others."""
+    query = _clean(query)
+    if not query:
+        return []
+    key = (key or "").strip()
+    site = anime_sites.SITES.get(key)
+    if site and site.adult and not _adult_permission(allow_adult):
+        return []
+    try:
+        if key == "allanime":
+            rows = await asyncio.to_thread(_allanime_search, query)
+        elif key == "animepahe":
+            rows = await asyncio.to_thread(_pahe_search, query)
+        elif site is not None:
+            rows = await anime_sites.search_site(key, query)
+        else:
+            return []
+    except Exception as exc:
+        log.debug("search %s failed: %r", key, exc)
+        if key in anime_sites.SITES:
+            anime_sites.mark_bad(key)
+        return []
+    out, seen = [], set()
+    for raw in rows or []:
+        row = _result(raw, key)
+        if not row:
+            continue
+        marker = (row["title"].lower(), row["source"].lower(), row["id"])
+        if marker not in seen:
+            seen.add(marker)
+            out.append(row)
+    if key in anime_sites.SITES:
+        if out:
+            anime_sites.mark_good(key)
+        else:
+            anime_sites.mark_bad(key)
+    return out[:40]
+
+
+async def search_all(query: str, keys: list[str] | None = None,
+                     deadline: float = SEARCH_DEADLINE,
+                     allow_adult: bool | None = None) -> list[dict[str, Any]]:
+    """Search selected anime sources concurrently and return partial results."""
+    enabled = _adult_permission(allow_adult)
+    available = ["allanime", "animepahe"] + [
+        key for key, site in anime_sites.SITES.items() if enabled or not site.adult
+    ]
+    wanted = set(keys) if keys else set(available)
+    wanted &= set(available)
+    gate = asyncio.Semaphore(SEARCH_LANES)
+
+    async def one(key: str):
+        async with gate:
+            try:
+                return await asyncio.wait_for(search_site(key, query, allow_adult=enabled), SEARCH_TIMEOUT)
+            except Exception:
+                return []
+
+    tasks = {key: asyncio.create_task(one(key)) for key in wanted}
+    out, seen = [], set()
+    loop = asyncio.get_running_loop()
+    end = loop.time() + max(0.1, deadline)
+    pending = set(tasks.values())
+    try:
+        while pending:
+            left = end - loop.time()
+            if left <= 0:
+                break
+            finished, pending = await asyncio.wait(pending, timeout=left,
+                                                   return_when=asyncio.FIRST_COMPLETED)
+            for task in finished:
+                for row in task.result() or []:
+                    marker = (row["title"].lower(), row["source"].lower(), row["id"])
+                    if marker not in seen:
+                        seen.add(marker)
+                        out.append(row)
+    finally:
+        for task in tasks.values():
+            if not task.done():
+                task.cancel()
+    query_key = _clean(query).lower()
+    def rank(row):
+        title = row["title"].lower()
+        score = 0 if title == query_key else 1 if title.startswith(query_key) else 2 if query_key in title else 3
+        return score, len(title), row["source"]
+    out.sort(key=rank)
+    return out[:150]
+
+
+async def series(sid: str, allow_adult: bool | None = None) -> dict[str, Any] | None:
+    """Resolve a source-qualified series id to title, cover and episodes.
+
+    Telegram callers pass the effective per-user permission after authorizing
+    the selection.  Other callers retain the global catalog kill switch.
+    """
+    if not sid:
+        return None
+    if sid == "allanime" or (":" not in sid and sid.isdigit()):
+        return await asyncio.to_thread(_allanime_series, sid)
+    if sid.startswith("pahe:"):
+        return await asyncio.to_thread(_pahe_series, sid[5:])
+    site = anime_sites.find_site(sid)
+    enabled = _adult_permission(allow_adult)
+    if site and site.adult and not enabled:
+        return None
+    info = await anime_sites.series_for(sid)
+    if not info:
+        return None
+    info = dict(info)
+    info["id"] = sid
+    if site:
+        info["adult"] = bool(info.get("adult") or site.adult)
+    info["episodes"] = [dict(row) for row in (info.get("episodes") or []) if row.get("url")]
+    return info
+
+
+async def episode_sources(sid: str, episode: str,
+                          allow_adult: bool | None = None) -> list[str]:
+    """Return direct media URLs and/or embed pages for one episode.
+
+    The adult check is repeated here, rather than only in search/series, so a
+    crafted catalog URL cannot bypass the global or per-user gate.
+    """
+    enabled = _adult_permission(allow_adult)
+    site = anime_sites.find_site(sid)
+    if site and site.adult and not enabled:
+        return []
+    if sid.startswith("pahe:"):
+        info = await series(sid, allow_adult=enabled)
+        match = next((row for row in (info or {}).get("episodes", [])
+                      if str(row.get("num")) == str(episode)), None)
+        return [match["url"]] if match and match.get("url") else []
+    if sid == "allanime" or (":" not in sid and sid.isdigit()):
+        return await asyncio.to_thread(_allanime_sources, sid, str(episode))
+    if site is None:
+        return []
+    found = await anime_sites.streams_for(sid, str(episode))
+    if found:
+        return [str(url) for url in found if str(url).startswith("http")]
+    info = await series(sid, allow_adult=enabled)
+    match = next((row for row in (info or {}).get("episodes", [])
+                  if str(row.get("num")) == str(episode)), None)
+    return [match["url"]] if match and match.get("url") else []
+
+
+def catalog_series_url(sid: str) -> str:
+    """A private routing URL for the series/episode browser."""
+    return f"catalog://{quote(str(sid), safe='')}"
+
+
+def catalog_url(sid: str, episode: str) -> str:
+    """A private routing URL understood by the legacy download facade."""
+    return f"catalog://{quote(str(sid), safe='')}/{quote(str(episode), safe='')}"
+
+
+def parse_catalog_url(value: str) -> tuple[str, str] | None:
+    if not isinstance(value, str) or not value.startswith("catalog://"):
+        return None
+    raw = value[len("catalog://"):]
+    sid, separator, episode = raw.partition("/")
+    if not separator:
+        return None
+    return unquote(sid), unquote(episode)
+
+
+def _quality_format(quality: str) -> str:
+    value = str(quality or "auto").lower()
+    if value in ("auto", "best", "all", ""):
+        return "bv*+ba/b"
+    digits = re.sub(r"\D", "", value)
+    height = int(digits) if digits else 720
+    return f"bv*[height<={height}]+ba/b[height<={height}]/b"
+
+
+def _is_direct_file(url: str) -> bool:
+    return urlsplit(url).path.lower().endswith((".mp4", ".webm", ".mkv", ".mov", ".avi"))
+
+
+def _aria2_download(url: str, folder: Path, headers: dict[str, str],
+                    progress: Callable[[dict], None] | None = None) -> Path | None:
+    """Segmented direct-file download through the system aria2c binary."""
+    executable = shutil.which("aria2c")
+    if not executable or not _is_direct_file(url):
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    suffix = Path(urlsplit(url).path).suffix or ".mp4"
+    output = folder / f"video{suffix}"
+    command = [
+        executable, "--continue=true", "--allow-overwrite=true",
+        "--auto-file-renaming=false", "--max-connection-per-server=8",
+        "--split=8", "--min-split-size=1M", "--console-log-level=warn",
+        "--dir", str(folder), "--out", output.name,
+    ]
+    for key, value in (headers or {}).items():
+        if value:
+            command.append(f"--header={key}: {value}")
+    command.append(url)
+    if progress:
+        progress({"status": "Aria2c is downloading with 8 connections", "title": url})
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=900)
+    except Exception as exc:
+        raise RuntimeError(f"aria2c failed: {exc}") from exc
+    if result.returncode != 0 or not output.exists() or output.stat().st_size <= 1024:
+        detail = result.stderr.decode("utf-8", "ignore")[-300:]
+        raise RuntimeError(f"aria2c could not download the file: {detail}")
+    if progress:
+        progress({"finished": True, "filename": str(output), "title": url})
+    return output
+
+
+def _ffmpeg_download(url: str, folder: Path) -> Path | None:
+    executable = shutil.which("ffmpeg")
+    if not executable or not any(marker in url.lower() for marker in (".m3u8", ".mpd")):
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    output = folder / "video.mp4"
+    result = subprocess.run([executable, "-y", "-loglevel", "error", "-i", url,
+                             "-c", "copy", str(output)], capture_output=True, timeout=900)
+    if result.returncode != 0 or not output.exists() or output.stat().st_size <= 1024:
+        raise RuntimeError("ffmpeg could not download the HLS stream")
+    return output
+
+
+def _download_blocking(url: str, folder: Path, quality: str, headers: dict[str, str],
+                       progress: Callable[[dict], None] | None = None) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    if _is_direct_file(url):
+        try:
+            direct = _aria2_download(url, folder, headers, progress)
+            if direct:
+                return direct
+        except Exception as exc:
+            log.debug("Aria2c direct download failed; trying yt-dlp: %r", exc)
+    if any(marker in url.lower() for marker in (".m3u8", ".mpd")):
+        try:
+            direct = _ffmpeg_download(url, folder)
+            if direct:
+                return direct
+        except Exception as exc:
+            log.debug("ffmpeg HLS download failed; trying yt-dlp: %r", exc)
+    try:
+        import yt_dlp
+    except ImportError as exc:
+        raise RuntimeError("yt-dlp is required for this stream") from exc
+
+    def hook(state):
+        if not progress:
+            return
+        if state.get("status") == "downloading":
+            total = state.get("total_bytes") or state.get("total_bytes_estimate") or 0
+            downloaded = state.get("downloaded_bytes") or 0
+            percent = (downloaded / total * 100) if total else 0
+            progress({"percent": f"{percent:.1f}%", "downloaded": str(downloaded),
+                      "total": str(total), "speed": state.get("speed") or "—",
+                      "title": state.get("title") or url})
+        elif state.get("status") == "finished":
+            progress({"finished": True, "filename": state.get("filename") or "",
+                      "title": state.get("title") or url})
+
+    options = {
+        "format": _quality_format(quality), "outtmpl": str(folder / "%(title).100s.%(ext)s"),
+        "quiet": True, "no_warnings": True, "noplaylist": True, "retries": 4,
+        "fragment_retries": 8, "concurrent_fragment_downloads": 8,
+        "http_headers": headers or HEADERS,
+        "merge_output_format": "mp4" if shutil.which("ffmpeg") else "mkv",
+        "progress_hooks": [hook],
+    }
+    if shutil.which("aria2c"):
+        options["external_downloader"] = "aria2c"
+        options["external_downloader_args"] = ["-x", "8", "-s", "8", "-k", "1M"]
+    with yt_dlp.YoutubeDL(options) as downloader:
+        downloader.download([url])
+    candidates = [p for p in folder.iterdir() if p.is_file() and p.stat().st_size > 1024
+                  and p.suffix.lower() not in (".part", ".ytdl", ".tmp")]
+    if not candidates:
+        raise RuntimeError("download produced no video")
+    return max(candidates, key=lambda p: p.stat().st_size)
+
+
+async def download_episode(sid: str, episode: str, quality: str = "auto", title: str = "",
+                           progress: Callable[[dict], None] | None = None,
+                           allow_adult: bool | None = None) -> Path:
+    """Download one episode, trying each extracted source until one works."""
+    sources = await episode_sources(sid, str(episode), allow_adult=allow_adult)
+    if not sources:
+        raise RuntimeError("no playable source found")
+    try:
+        import config
+        root = Path(config.DOWNLOAD_DIR)
+    except Exception:
+        root = Path("downloads")
+    folder = root / re.sub(r"[^A-Za-z0-9_.-]", "_", f"{sid}_{episode}")[:140]
+    errors = []
+    for url in sources[:8]:
+        try:
+            headers = dict(HEADERS)
+            headers["Referer"] = url if not urlsplit(url).path.endswith((".mp4", ".m3u8", ".webm")) else ""
+            return await asyncio.to_thread(_download_blocking, url, folder, quality, headers, progress)
+        except Exception as exc:
+            errors.append(str(exc))
+            log.debug("source failed for %s episode %s: %r", sid, episode, exc)
+    raise RuntimeError(errors[-1] if errors else "no playable source found")
+
+
+def engine_status() -> list[dict[str, Any]]:
+    """Installed download engines shown in the premium status menu."""
+    return [
+        {"name": "Aria2c", "installed": bool(shutil.which("aria2c")), "mode": "8-way segmented direct/HLS"},
+        {"name": "yt-dlp", "installed": bool(shutil.which("yt-dlp") or _python_module("yt_dlp")), "mode": "HLS, DASH and embed pages"},
+        {"name": "FFmpeg", "installed": bool(shutil.which("ffmpeg")), "mode": "HLS remux and MP4/MKV output"},
+        {"name": "N_m3u8DL-RE", "installed": Path("binary/N_m3u8DL-RE").exists(), "mode": "legacy scrapers"},
+    ]
+
+
+def _python_module(name: str) -> bool:
+    try:
+        __import__(name)
+        return True
+    except ImportError:
+        return False
+
+
+def is_adult_id(sid: str) -> bool:
+    """Whether a source-qualified catalog id belongs to an 18+ source."""
+    if not isinstance(sid, str):
+        return False
+    prefix = sid.split(":", 1)[0]
+    site = anime_sites.SITES.get(prefix)
+    return bool(site and site.adult)
+
+
+def is_adult_url(value: str) -> bool:
+    """Whether a private catalog series/episode URL targets an 18+ source."""
+    if not isinstance(value, str) or not value.startswith("catalog://"):
+        return False
+    raw = value[len("catalog://"):].strip("/")
+    sid = unquote(raw.split("/", 1)[0])
+    return is_adult_id(sid)
+
+
+def source_rows(include_adult: bool = True) -> list[dict[str, Any]]:
+    """Serializable source catalog for /sources and settings menus."""
+    rows = [
+        {"key": "allanime", "name": "AllAnime", "adult": False, "base_url": ALLANIME_WEB_BASE},
+        {"key": "animepahe", "name": "AnimePahe", "adult": False, "base_url": "https://animepahe.ru"},
+    ]
+    rows += [
+        {"key": key, "name": site.name, "adult": site.adult, "base_url": site.base_url}
+        for key, site in anime_sites.SITES.items() if include_adult or not site.adult
+    ]
+    return rows

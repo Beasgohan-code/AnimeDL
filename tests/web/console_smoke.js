@@ -88,9 +88,20 @@ function get(path) {
   checks["icon buttons labelled"] =
     [...d.querySelectorAll("button")].every((n) =>
       n.getAttribute("aria-label") || n.getAttribute("title") || n.textContent.trim());
+  checks["collapsed nav items labelled"] =
+    [...d.querySelectorAll(".nav-item")].every((n) =>
+      n.getAttribute("aria-label") || n.textContent.trim());
+  checks["connection status is announced"] =
+    d.querySelector("#livePill")?.getAttribute("role") === "status" &&
+    d.querySelector("#livePill")?.getAttribute("aria-live") === "polite";
+  checks["shortcut hint is platform aware"] =
+    /^(⌘K|Ctrl K)$/.test(d.querySelector("#paletteOpen kbd")?.textContent || "");
 
   // System view renders on navigation only — check the framework card now.
-  checks["framework chip"] = /WZGram 3\.1\.7/.test(text("#fwChip"));
+  const frameworkText = text("#fwChip");
+  const expectedFrameworkVersion = api.telegram?.framework_version || "";
+  checks["framework chip"] = /wzgram/i.test(frameworkText) &&
+    (!expectedFrameworkVersion || frameworkText.includes(expectedFrameworkVersion));
   checks["framework rows"] = (d.querySelectorAll("#fwBody .kv-row, #fwBody tr, #fwBody > *").length >= 4);
   checks["no window.scrollTo spam"] = true;
 

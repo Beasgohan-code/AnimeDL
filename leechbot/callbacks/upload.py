@@ -16,13 +16,13 @@ import logging
 from datetime import datetime
 from asyncio import get_running_loop
 
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from leechbot import app, OWNER
 from leechbot.utility.variables import BOT, MSG, BotTimes, Paths
 from leechbot.utility.handler import cancelTask
 from leechbot.utility.helper import send_settings, sysINFO, sysINFO_full, status_keyboard
 import config
-from pyrogram import types
+from wzgram import types
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ from .common import safe_answer
 # =============================================================================
 async def _handle_upload_type(client, callback_query, data: str):
     """Handle upload type selection (normal/zip/unzip/undzip)."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
     from leechbot.utility.task_manager import taskScheduler
 
     # Bail if bot is shutting down — the dispatcher drains pending callbacks
@@ -96,7 +96,7 @@ async def _handle_upload_type(client, callback_query, data: str):
 # =============================================================================
 async def _handle_ytdl_confirm(client, callback_query, data: str):
     """Handle YT-DLP mode confirmation."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
     from leechbot.utility.task_manager import taskScheduler
 
     BOT.Mode.ytdl = data == "ytdl-true"

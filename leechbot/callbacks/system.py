@@ -12,8 +12,8 @@ for clarity, testability, and maintainability.
 
 import logging
 
-from pyrogram import types
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from wzgram import types
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from leechbot import app
 from leechbot.utility.variables import BOT, MSG, BotTimes, Paths
 from leechbot.utility.helper import send_settings, sysINFO, sysINFO_full, status_keyboard

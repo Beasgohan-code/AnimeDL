@@ -2,19 +2,19 @@
 #  AnimeDL — Unified Entry Point
 # ============================================================================
 #  Runs the merged bot:
-#    • anime downloader core  (cantarella/ — plugins auto-loaded at start)
+#    • anime downloader core  (animedl/ — plugins auto-loaded at start)
 #    • leech engine           (leechbot/  — handlers registered at import)
 #
-#  Both cores share ONE Pyrogram client (see shared.py) so the whole bot
+#  Both cores share ONE Wzgram client (see shared.py) so the whole bot
 #  runs as a single Telegram session in a single process.
 #
-#  Usage:  python main.py        (or: python -m cantarella)
+#  Usage:  python main.py        (or: python -m animedl)
 # ============================================================================
 
 import os
 import sys
 import asyncio
-from pyrogram.enums import ParseMode  # noqa: E402
+from wzgram.enums import ParseMode  # noqa: E402
 import logging
 
 # ---------------------------------------------------------------------------
@@ -25,7 +25,7 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
 )
-logging.getLogger("pyrogram").setLevel(logging.WARNING)
+logging.getLogger("wzgram").setLevel(logging.WARNING)
 logger = logging.getLogger("animedl")
 
 import config  # noqa: E402
@@ -82,11 +82,6 @@ import leechbot.commands  # noqa: E402,F401
 import leechbot.callbacks  # noqa: E402,F401
 import leechbot.handlers  # noqa: E402,F401
 
-# Vendored manga chapter-update engine (mangarepo/ — full external repo).
-# Handlers go on BEFORE the client starts; listener + scheduler after.
-from cantarella.telegram.mangabridge import install_manga_engine  # noqa: E402
-install_manga_engine(app)
-
 # ---------------------------------------------------------------------------
 # Health-check web server (also used by Heroku / containers)
 # ---------------------------------------------------------------------------
@@ -127,9 +122,38 @@ async def handle_health(request):
     return web.json_response(payload)
 
 
+async def handle_live(request):
+    """Cheap liveness endpoint for Render and Docker health checks.
+
+    Unlike /health, this deliberately does not depend on Telegram, MongoDB,
+    or the watchdog being ready, so a starting instance can still pass its
+    container/Render liveness probe.
+    """
+    try:
+        import reliability
+        keepalive = reliability.keepalive.stats()
+    except Exception:
+        keepalive = {}
+    return web.json_response({
+        "status": "ok",
+        "bot": "AnimeDL",
+        "version": config.VERSION,
+        "uptime_s": int((datetime.utcnow() - START_TIME).total_seconds()),
+        "keepalive": keepalive,
+    })
+
+
+async def handle_ping(request):
+    """Fiona-compatible alias for the lightweight liveness endpoint."""
+    return await handle_live(request)
+
+
 async def start_health_server():
     web_app = web.Application()
     web_app.router.add_get("/health", handle_health)
+    web_app.router.add_get("/live", handle_live)
+    web_app.router.add_get("/ping", handle_ping)
+    web_app.router.add_get("/ready", handle_health)
 
     # Console (dashboard) + v1 API live on the PRIMARY port — the only port
     # Render exposes publicly. console_api mounts:
@@ -146,8 +170,9 @@ async def start_health_server():
 
     runner = web.AppRunner(web_app)
     await runner.setup()
-    port = int(os.environ.get("PORT", "8080"))
-    site = web.TCPSite(runner, "0.0.0.0", port)
+    port = int(os.getenv("KEEP_ALIVE_PORT") or os.getenv("PORT", "8080"))
+    host = getattr(config, "KEEP_ALIVE_HOST", "0.0.0.0")
+    site = web.TCPSite(runner, host, port)
     await site.start()
     ext = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
     base = ext or f"http://0.0.0.0:{port}"
@@ -238,16 +263,28 @@ async def run():
     await app.start()
 
     # Unified bot-command menu (anime + leech)
-    from cantarella.telegram.utils import set_bot_commands
+    from animedl.telegram.utils import set_bot_commands
     await set_bot_commands(app)
 
     # Hot-path DB indexes (idempotent, non-fatal) — keeps ban/fsub/favourite
     # lookups off collection scans as the user base grows.
     try:
-        from cantarella.core.database import db
+        from animedl.core.database import db
         await db.ensure_indexes()
     except Exception as e:
         logger.debug("index setup skipped: %s", e)
+
+    # The admin /adult command persists its master switch in Mongo.  Restore
+    # it before any catalog route is used so a restart cannot silently change
+    # the effective global policy back to the environment default.
+    try:
+        from animedl.core.database import db
+        config.ALLOW_ADULT = config.as_bool(await db.get_user_setting(
+            0, "allow_adult", config.ALLOW_ADULT))
+    except Exception as e:
+        # Do not let an unreadable persisted policy re-enable 18+ sources.
+        config.ALLOW_ADULT = False
+        logger.warning("adult policy restore failed; adult sources disabled: %s", e)
 
     # Restore "restarted" marker (anime core)
     try:
@@ -255,7 +292,7 @@ async def run():
         restart_chat_id = await db.get_user_setting(config.OWNER_ID, "restart_chat_id")
         if restart_msg_id and restart_chat_id:
             try:
-                from pyrogram.enums import ParseMode
+                from wzgram.enums import ParseMode
                 await app.edit_message_text(
                     chat_id=restart_chat_id,
                     message_id=restart_msg_id,
@@ -288,13 +325,6 @@ async def run():
     except Exception as e:
         logger.warning("RSS poller failed to start: %s", e)
 
-    # Manga engine runtime: channel listener + chapter-check scheduler
-    try:
-        from cantarella.telegram.mangabridge import start_manga_engine
-        await start_manga_engine(app)
-    except Exception as e:
-        logger.warning("manga engine runtime failed to start: %s", e)
-
     # Leech engine: web dashboard (separate port from the health server)
     try:
         import secrets
@@ -308,7 +338,7 @@ async def run():
         logger.warning("Web dashboard failed to start: %s", e)
 
     # Ongoing-episode auto-download scheduler (anime core)
-    from cantarella.telegram.ongoing import ongoing_task
+    from animedl.telegram.ongoing import ongoing_task
     bg_tasks = [asyncio.create_task(ongoing_task(app))]
     logger.info("📺 Ongoing-episode auto-download scheduler started")
 
@@ -344,8 +374,8 @@ async def run():
         f"<blockquote>⏱ ᴜᴘᴛɪᴍᴇ ᴄʟᴏᴄᴋ ꜱᴛᴀʀᴛᴇᴅ · 💓 ᴋᴇᴇᴘ-ᴀʟɪᴠᴇ ᴀᴄᴛɪᴠᴇ</blockquote>"
         + (f"\n<blockquote>📊 <a href=\"{_dash}/dashboard\">ᴅᴀꜱʜʙᴏᴀʀᴅ</a></blockquote>" if _dash else "")
     )
-    import pyrogram
-    await pyrogram.idle()
+    import wzgram
+    await wzgram.idle()
 
     # Graceful shutdown — block new leech tasks before stopping the client
     try:

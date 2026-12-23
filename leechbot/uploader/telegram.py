@@ -16,9 +16,9 @@ from PIL import Image
 from asyncio import sleep
 from os import path as ospath
 from datetime import datetime
-from pyrogram import types
-from pyrogram.errors import FloodWait
-from pyrogram.types import InputMediaPhoto  # <--- Added for batch upload
+from wzgram import types
+from wzgram.errors import FloodWait
+from wzgram.types import InputMediaPhoto  # <--- Added for batch upload
 from leechbot.utility.variables import BOT, Transfer, BotTimes, Messages, MSG, Paths
 from leechbot.utility.helper import sizeUnit, fileType, getTime, status_bar, thumbMaintainer, videoExtFix
 

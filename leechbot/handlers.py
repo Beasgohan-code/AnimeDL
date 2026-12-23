@@ -8,7 +8,7 @@ Message handlers for replies, URLs, photos, and text input.
 """
 
 import logging
-from pyrogram import filters, types
+from wzgram import filters, types
 
 from leechbot import app, OWNER
 from leechbot.utility.variables import BOT, Paths, MSG, BotTimes, BotStats
@@ -70,7 +70,7 @@ async def handle_reply(client, message):
 # Link Handler
 # =============================================================================
 # URLs served by the anime core (search / episode listing) — not leechable links
-ANIME_URL_PATTERNS = ("hianime", "aniwatchtv", "animetsu.", "cantarella")
+ANIME_URL_PATTERNS = ("hianime", "aniwatchtv", "animetsu.", "animedl")
 
 def _leech_link_ok(_, __, m) -> bool:
     """Claim a URL message only if it belongs to the leech module:
@@ -97,7 +97,7 @@ async def handle_url(client, message):
     Handle URL messages for download processing.
     Parses options like custom name, zip password, and unzip password.
     """
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     # Disk-pressure guard — the watchdog refuses tasks when space is critical
     try:

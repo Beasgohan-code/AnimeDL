@@ -57,11 +57,11 @@ COMMANDS = [
         {"cmd": "/setname <name>", "desc": "Set custom filename"},
         {"cmd": "/format", "desc": "Choose yt-dlp quality"},
     ]},
-    {"name": "Manga", "items": [
-        {"cmd": "/search <name>", "desc": "Search all 35 manga sources"},
-        {"cmd": "/list", "desc": "Your tracked series"},
-        {"cmd": "/check", "desc": "Force a chapter check now"},
-        {"cmd": "/msettings", "desc": "Quality · interval · watermark · promo"},
+    {"name": "Anime catalog", "items": [
+        {"cmd": "/search <name>", "desc": "Search the unified anime catalog"},
+        {"cmd": "/sources", "desc": "Browse anime and adult sources", "admin": True},
+        {"cmd": "/adult on", "desc": "Enable adult sources (admin)", "admin": True},
+        {"cmd": "/engines", "desc": "Check Aria2c, yt-dlp and FFmpeg"},
     ]},
 ]
 
@@ -153,7 +153,7 @@ def status() -> dict:
                      "disk_pressure": False, "task_idle_s": 0.0, "stall_actions": 2,
                      "restarts": 0, "heartbeat_age_s": 12.4},
         "telegram": {"connected": True, "username": "AnimeDLBot",
-                     "framework": "WZGram", "framework_version": "3.1.7",
+                     "framework": "WZGram", "framework_version": "3.1.8",
                      "workers": 100, "sleep_threshold": 60},
         "engines": [
             {"name": "N_m3u8DL-RE", "ok": True, "note": "HLS downloader"},
@@ -163,7 +163,7 @@ def status() -> dict:
             {"name": "aria2", "ok": True, "note": "multi-connection"},
             {"name": "pymongo", "ok": True, "note": "database driver"},
         ],
-        "manga": {"sources": 35, "installed": True},
+        "catalog": {"sources": 133, "installed": True},
         "sources": sources,
         "commands": COMMANDS,
         "activity": activity,
@@ -177,7 +177,7 @@ LOGS = [
     {"ts": "2025-12-06 21:02:11", "level": "info", "text": "main - 🚀 AnimeDL v6.0.0 fully started"},
     {"ts": "2025-12-06 21:02:12", "level": "info", "text": "reliability - 💓 Keep-alive active — self-ping every 300s"},
     {"ts": "2025-12-06 21:03:40", "level": "warning", "text": "anime_sources.gogo - circuit breaker OPEN — host unreachable, skipping for 900s"},
-    {"ts": "2025-12-06 21:04:02", "level": "info", "text": "cantarella.download - 📥 Downloading: Frieren [1080p]"},
+    {"ts": "2025-12-06 21:04:02", "level": "info", "text": "animedl.download - 📥 Downloading: Frieren [1080p]"},
     {"ts": "2025-12-06 21:05:18", "level": "info", "text": "leechbot.uploader - Uploaded Frieren - 11.mkv (1.1 GB)"},
     {"ts": "2025-12-06 21:06:31", "level": "error", "text": "leechbot.downloader - aria2 exited with code 3, retrying (1/3)"},
     {"ts": "2025-12-06 21:06:58", "level": "info", "text": "leechbot.downloader - retry 1 succeeded"},

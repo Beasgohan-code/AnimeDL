@@ -73,33 +73,33 @@
 
     <div class="nav-label">Monitor</div>
     <nav class="nav" aria-label="Main">
-      <a class="nav-item" href="#/overview" data-view="overview">
+      <a class="nav-item" href="#/overview" data-view="overview" aria-label="Overview" title="Overview">
         <svg aria-hidden="true"><use href="#i-grid"/></svg><span>Overview</span>
       </a>
-      <a class="nav-item" href="#/queue" data-view="queue">
+      <a class="nav-item" href="#/queue" data-view="queue" aria-label="Queue" title="Queue">
         <svg aria-hidden="true"><use href="#i-queue"/></svg><span>Queue</span>
         <em class="nav-badge" id="navQueueBadge" hidden>0</em>
       </a>
-      <a class="nav-item" href="#/activity" data-view="activity">
+      <a class="nav-item" href="#/activity" data-view="activity" aria-label="Activity" title="Activity">
         <svg aria-hidden="true"><use href="#i-scroll"/></svg><span>Activity</span>
       </a>
-      <a class="nav-item" href="#/system" data-view="system">
+      <a class="nav-item" href="#/system" data-view="system" aria-label="System" title="System">
         <svg aria-hidden="true"><use href="#i-pulse"/></svg><span>System</span>
       </a>
     </nav>
 
     <div class="nav-label">Engine</div>
     <nav class="nav" aria-label="Engine">
-      <a class="nav-item" href="#/sources" data-view="sources">
+      <a class="nav-item" href="#/sources" data-view="sources" aria-label="Sources" title="Sources">
         <svg aria-hidden="true"><use href="#i-layers"/></svg><span>Sources</span>
       </a>
-      <a class="nav-item" href="#/commands" data-view="commands">
+      <a class="nav-item" href="#/commands" data-view="commands" aria-label="Commands" title="Commands">
         <svg aria-hidden="true"><use href="#i-term"/></svg><span>Commands</span>
       </a>
-      <a class="nav-item" href="#/logs" data-view="logs">
+      <a class="nav-item" href="#/logs" data-view="logs" aria-label="Logs" title="Logs">
         <svg aria-hidden="true"><use href="#i-clip"/></svg><span>Logs</span>
       </a>
-      <a class="nav-item" href="#/settings" data-view="settings">
+      <a class="nav-item" href="#/settings" data-view="settings" aria-label="Settings" title="Settings">
         <svg aria-hidden="true"><use href="#i-sliders"/></svg><span>Settings</span>
       </a>
     </nav>
@@ -123,7 +123,7 @@
         <svg aria-hidden="true"><use href="#i-search"/></svg><span>Search or jump…</span><kbd>⌘K</kbd>
       </button>
 
-      <div class="live" id="livePill" data-state="offline" title="Connection status">
+      <div class="live" id="livePill" data-state="offline" title="Connection status" role="status" aria-live="polite">
         <i class="dot"></i><span id="liveText">connecting</span>
       </div>
 
@@ -295,7 +295,7 @@
         <article class="card">
           <div class="card-head">
             <div class="card-title"><svg aria-hidden="true"><use href="#i-layers"/></svg> Anime sources</div>
-            <div class="card-actions"><button type="button" class="btn sm" id="btnSourcePing"><svg aria-hidden="true"><use href="#i-plug"/></svg> Test now</button></div>
+            <div class="card-actions"><button type="button" class="btn sm success" id="btnSourcePing"><svg aria-hidden="true"><use href="#i-plug"/></svg> Test now</button></div>
           </div>
           <div class="list" id="sourceList"></div>
           <div class="card-hint">Each source is probed with a real search. A tripped circuit breaker is retried automatically every 15&nbsp;minutes.</div>
@@ -381,7 +381,7 @@
                 <div class="setting-name">Connection</div>
                 <div class="setting-desc" id="connDesc">—</div>
               </div>
-              <button type="button" class="btn sm" id="btnReconnect">Reconnect</button>
+              <button type="button" class="btn sm primary" id="btnReconnect">Reconnect</button>
             </div>
           </article>
 

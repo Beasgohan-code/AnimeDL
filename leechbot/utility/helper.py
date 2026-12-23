@@ -19,9 +19,9 @@ from asyncio import get_running_loop, sleep
 
 from leechbot import app
 import uikit
-from pyrogram import types
-from pyrogram.errors import BadRequest
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
+from wzgram import types
+from wzgram.errors import BadRequest
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 
 from leechbot.utility.variables import BOT, MSG, BotTimes, Messages, Paths
 
@@ -626,7 +626,7 @@ async def message_deleter(user_msg, bot_msg):
 # =============================================================================
 async def _dm_copy_flag() -> bool:
     try:
-        from cantarella.core.database import db as _adb
+        from animedl.core.database import db as _adb
         return await _adb.get_user_setting(0, "dm_copy", False)
     except Exception:
         return False
@@ -636,11 +636,11 @@ async def send_settings(client, message, msg_id: int, is_command: bool):
     """Send or edit the interactive settings menu (rich panel + styled buttons)."""
     on_off = lambda v: ("✅ On" if v else "❌ Off")
 
-    # Anime-engine settings (merged from the Cantarella repo) — hidden
+    # Anime-engine settings (merged from the Anime repo) — hidden
     # defensively if the anime core/db is unavailable.
     anime = None
     try:
-        from cantarella.core.database import db as _adb
+        from animedl.core.database import db as _adb
         from anime_sources.base import SOURCE_NAMES as _SN
         anime = {
             "ongoing": await _adb.get_user_setting(0, "ongoing_enabled", False),

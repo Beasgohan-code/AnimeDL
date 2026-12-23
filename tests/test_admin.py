@@ -56,7 +56,7 @@ class FakeCol:
                 out.append(d)
         return FakeFind(out)
 
-from cantarella.core.database import Database
+from animedl.core.database import Database
 pdb = Database.__new__(Database)
 pdb.ban_data = FakeCol()
 pdb.user_data = FakeCol()
@@ -107,11 +107,11 @@ ok("new user not banned", nu["ban_status"]["is_banned"] is False)
 
 # ══ 3. handler registration (ban / unban / premium admin / usettings) ══════
 print("— handler registration")
-import cantarella.telegram.plugins.admin_cmds as ac
-import cantarella.telegram.plugins.usettings as us
+import animedl.telegram.plugins.admin_cmds as ac
+import animedl.telegram.plugins.usettings as us
 
 def _cmd_names(obj, seen=None):
-    """walk a pyrogram filter tree and collect command names."""
+    """walk a wzgram filter tree and collect command names."""
     seen = seen or set()
     if id(obj) in seen:
         return set()
@@ -165,8 +165,8 @@ ok("no target", ac._target_id(Msg(["/ban"])) == (None, ""))
 
 # ══ 5. registry invariants ══════════════════════════════════════════════════
 print("— registry invariants")
-import mangarepo.sources as MSRC
-ok("engine sources import", hasattr(MSRC, "AsuraScansWebs"))
+from animedl.scraper import sites
+ok("127 individual anime modules", len(sites.MODULES) >= 127)
 ok("VERSION == 7.21.0", __import__("config").VERSION == "7.21.0")
 help_src = Path("Script.py").read_text()
 ok("help mentions /usettings + /premium", "/usettings" in help_src and "/premium" in help_src)

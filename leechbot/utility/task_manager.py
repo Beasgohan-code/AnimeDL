@@ -11,7 +11,7 @@ import random
 import logging
 from time import time
 from datetime import datetime
-from pyrogram import types
+from wzgram import types
 
 import config
 import asyncio

@@ -18,6 +18,8 @@ import html as _html
 
 import config
 import richgram
+from wzgram.enums import ButtonStyle
+from animedl.button import resolve_style
 from richgram import (
     RICH_AVAILABLE,
     rich_heading,
@@ -124,9 +126,27 @@ def bold(value) -> str:
 # ---------------------------------------------------------------------------
 # Buttons
 # ---------------------------------------------------------------------------
+_RICH_STYLE_NAMES = {
+    "default": "default", "neutral": "default", "secondary": "default",
+    "primary": "primary", "blue": "primary", "success": "success",
+    "green": "success", "premium": "success", "danger": "danger",
+    "red": "danger", "link": "link",
+}
+_NATIVE_STYLE_NAMES = {
+    ButtonStyle.DEFAULT: "default", ButtonStyle.PRIMARY: "primary",
+    ButtonStyle.SUCCESS: "success", ButtonStyle.DANGER: "danger",
+}
+
+
 def btn(label: str, callback_data: str = None, url: str = None,
-        style: str = "primary") -> str:
-    """One styled button fragment. style: primary|success|danger|link|default."""
+        style: str = None) -> str:
+    """One styled button fragment with the shared semantic colour palette."""
+    if style is None:
+        native = resolve_style(text=label, url=url is not None,
+                               callback_data=callback_data)
+        style = _NATIVE_STYLE_NAMES.get(native, "default")
+    else:
+        style = _RICH_STYLE_NAMES.get(str(style).casefold(), str(style))
     if callback_data is not None:
         return rich_button(label, callback_data=callback_data, style=style)
     return rich_button(label, url=url, style=style)

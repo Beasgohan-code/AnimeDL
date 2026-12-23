@@ -9,7 +9,7 @@ Owner-only commands for managing RSS auto-download feeds.
 
 import logging
 
-from pyrogram import filters, types
+from wzgram import filters, types
 
 from leechbot import app, OWNER
 from leechbot.utility.helper import message_deleter

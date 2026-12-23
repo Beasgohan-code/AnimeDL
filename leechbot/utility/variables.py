@@ -15,7 +15,7 @@ from time import time
 from datetime import datetime
 from pathlib import Path
 from collections import deque
-from pyrogram.types import Message
+from wzgram.types import Message
 
 
 # =============================================================================

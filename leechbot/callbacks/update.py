@@ -16,7 +16,7 @@ import logging
 from datetime import datetime
 from asyncio import get_running_loop
 
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from leechbot import app, OWNER
 from leechbot.utility.variables import BOT, MSG, BotTimes, Paths
 from leechbot.utility.handler import cancelTask

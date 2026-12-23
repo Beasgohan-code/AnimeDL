@@ -14,8 +14,8 @@ import os
 import asyncio
 import logging
 from os import path as ospath
-from pyrogram import filters
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from wzgram import filters
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from leechbot import app, OWNER
 from leechbot.utility.variables import BOT, Paths
 from leechbot.utility.helper import sizeUnit, sysINFO

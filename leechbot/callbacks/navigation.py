@@ -10,8 +10,8 @@ About and Start navigation callbacks with photo support.
 
 import logging
 
-from pyrogram import types
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
+from wzgram import types
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 from leechbot import app
 
 logger = logging.getLogger(__name__)
@@ -38,7 +38,7 @@ ABOUT_TEXT = """<b>ℹ️ About AnimeDL</b>
 
 <b>📊 Stats:</b>
 • Supports <b>2000+</b> download sources
-• <b>{framework}</b> (high-performance Pyrogram fork) + asyncio
+• <b>{framework}</b> (high-performance Wzgram client) + asyncio
 
 <b>🛠 Features:</b>
 • Telegram, Google Drive, direct-URL, YouTube, galleries

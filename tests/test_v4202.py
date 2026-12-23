@@ -369,7 +369,7 @@ os.environ.pop("ANIMEDL_SUBS", None)
 
 # ══ 7. animetsu junk guards ═════════════════════════════════════════════════
 print("— animetsu junk guards")
-from cantarella.scraper.animetsu import AnimetsuScraper
+from animedl.scraper.animetsu import AnimetsuScraper
 q6 = queue.Queue()
 sc = AnimetsuScraper(download_path=tmp, progress_queue=q6)
 sc.get_anime_info = lambda aid: "NOTADICT"

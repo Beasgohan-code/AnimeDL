@@ -4,15 +4,12 @@
 # ============================================================================
 
 # ── Core framework ──
-# WZGram 3.1.7+ — high-performance Pyrogram fork (warpcrypto MTProto core,
-# newer Telegram layers, sqlite sessions, extra Bot API helpers).
-# It installs the `pyrogram` module name, so all existing imports keep working.
-# NEVER install kurigram/pyrogram alongside it (stale files shadow utils.py).
+# Wzgram 3.1.7+ — direct Telegram client with warpcrypto and rich Bot API helpers.
+# Application code imports `wzgram`, not a compatibility package.
 wzgram>=3.1.7
 warpcrypto>=2.1.0
-richgram>=0.2.0
-# tgcrypto is Pyrogram's legacy crypto backend; WZGram uses warpcrypto
-# (installed automatically). Kept pinned to the last release for 3.11 wheels.
+# Richgram is vendored in ./richgram (see LICENSES/richgram-LICENSE).
+# Wzgram uses warpcrypto for its MTProto core.
 tgcrypto>=1.2.5
 
 # ── Configuration ──
@@ -24,7 +21,6 @@ cloudscraper>=1.2.71
 pycryptodome>=3.20.0
 beautifulsoup4>=4.12.3
 loguru>=0.7.0
-cloudscraper>=1.2.71
 motor>=3.6.0
 guessit>=3.8.0
 
@@ -65,6 +61,4 @@ GPUtil>=1.4.0
 #                     to fetch builds for other platforms.
 libtorrent>=2.0.8
 apscheduler>=3.10.4
-reportlab>=4.0.0
-pypdf>=4.0.0
 aiofiles>=23.2.1

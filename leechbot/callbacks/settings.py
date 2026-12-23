@@ -13,7 +13,7 @@ for clarity, testability, and maintainability.
 import os
 import logging
 
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from leechbot.utility.variables import BOT, Paths
 from leechbot.utility.helper import send_settings
 import config
@@ -29,7 +29,7 @@ from .common import safe_answer
 # =============================================================================
 async def _handle_video_settings(client, callback_query):
     """Show video settings submenu."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     keyboard = InlineKeyboardMarkup([
         [
@@ -66,7 +66,7 @@ async def _handle_video_settings(client, callback_query):
 # =============================================================================
 async def _handle_caption_settings(client, callback_query):
     """Show caption style submenu."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     keyboard = InlineKeyboardMarkup([
         [
@@ -97,7 +97,7 @@ async def _handle_caption_settings(client, callback_query):
 # =============================================================================
 async def _handle_thumb_settings(client, callback_query):
     """Show thumbnail settings submenu."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("🗑️ Delete Thumbnail", callback_data="del-thumb")],
@@ -129,7 +129,7 @@ async def _handle_delete_thumb(client, callback_query):
 # =============================================================================
 async def _handle_autodelete_menu(client, callback_query):
     """Show auto-delete settings submenu."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     keyboard = InlineKeyboardMarkup([
         [
@@ -155,7 +155,7 @@ async def _handle_autodelete_menu(client, callback_query):
 # =============================================================================
 async def _handle_photo_mode_menu(client, callback_query):
     """Show photo upload mode submenu."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     current = BOT.Setting.photo_mode
     keyboard = InlineKeyboardMarkup([
@@ -184,7 +184,7 @@ async def _handle_photo_mode_menu(client, callback_query):
 # =============================================================================
 async def _handle_screenshot_menu(client, callback_query):
     """Show auto-screenshot settings submenu."""
-    from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
     status = "✅ ON" if BOT.Setting.auto_screenshot else "❌ OFF"
     keyboard = InlineKeyboardMarkup([
