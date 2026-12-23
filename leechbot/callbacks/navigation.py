@@ -10,19 +10,14 @@ About and Start navigation callbacks with photo support.
 
 import logging
 
-from wzgram import types
-from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
+from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from leechbot import app
+import uikit
+from animedl.telegram.rich_cards import show_card
 
 logger = logging.getLogger(__name__)
 
 from .common import safe_answer
-
-try:
-    from ..commands.start_help import _get_random_photo
-except ImportError:
-    from leechbot.commands.start_help import _get_random_photo
-
 
 # =============================================================================
 # About
@@ -80,22 +75,10 @@ async def _handle_about(client, callback_query):
         [InlineKeyboardButton("⟵ Back", callback_data="start_back")],
     ])
 
-    photo = _get_random_photo()
-    if photo:
-        try:
-            await callback_query.message.edit_media(
-                InputMediaPhoto(photo, caption=text),
-                reply_markup=keyboard,
-            )
-            await safe_answer(callback_query)
-            return
-        except Exception:
-            pass
     try:
-        await callback_query.message.edit_text(
-            text=text,
-            reply_markup=keyboard,
-            link_preview_options=types.LinkPreviewOptions(is_disabled=True),
+        await show_card(
+            client, callback_query, uikit.panel("ℹ️ About AnimeDL", text, level=3),
+            keyboard,
         )
         await safe_answer(callback_query)
     except Exception as e:

@@ -2,9 +2,11 @@ import re
 import asyncio
 import time
 from wzgram import Client, filters
-from wzgram.enums import ParseMode
 from wzgram.types import InlineKeyboardMarkup
 from animedl.button import Button as InlineKeyboardButton
+import uikit
+from animedl.telegram.rich_cards import download_status_card, show_card
+from richgram import rich_thinking
 
 from animedl.core.state import user_episodes
 from animedl.telegram.download import _handle_download, run_episode_batch
@@ -53,10 +55,14 @@ async def show_quality_selection(client: Client, callback_query):
             InlineKeyboardButton("❌ ᴄᴀɴᴄᴇʟ", callback_data="adl_cancel")
         ]
     ]
-    await callback_query.edit_message_text(
-        "<blockquote>📥 <b>ʙᴀᴛᴄʜ ᴅᴏᴡɴʟᴏᴀᴅ</b>\nꜱᴇʟᴇᴄᴛ ᴛʜᴇ ǫᴜᴀʟɪᴛɪᴇꜱ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ:</blockquote>",
-        reply_markup=InlineKeyboardMarkup(buttons),
-        parse_mode=ParseMode.HTML
+    await show_card(
+        client, callback_query,
+        uikit.panel(
+            "📥 Batch download",
+            uikit.note("Select the qualities you want to download."),
+            level=3,
+        ),
+        InlineKeyboardMarkup(buttons),
     )
 
 
@@ -109,10 +115,16 @@ async def on_start_batch_dl(client: Client, callback_query):
     selected_qualities = sort_qualities(selected_qualities)
 
     target_chat = int(TARGET_CHAT_ID) if TARGET_CHAT_ID else callback_query.message.chat.id
-    status_msg  = await callback_query.message.reply(
-        f"<blockquote>🔄 <b>ʙᴀᴛᴄʜ ᴅᴏᴡɴʟᴏᴀᴅ ꜱᴛᴀʀᴛᴇᴅ</b>\nǫᴜᴀʟɪᴛɪᴇꜱ: {', '.join(selected_qualities)}\nᴇᴘɪꜱᴏᴅᴇꜱ: {len(episodes)}</blockquote>",
-        parse_mode=ParseMode.HTML
+    status_msg = await show_card(
+        client, callback_query.message.chat.id,
+        download_status_card(
+            f"<blockquote>🔄 <b>Batch download started</b>\n"
+            f"Qualities: {uikit.esc(', '.join(selected_qualities))}\n"
+            f"Episodes: {len(episodes)}</blockquote>"
+        ) + rich_thinking(),
     )
+    if status_msg is None:
+        return
     batch_t0 = time.time()
     batch_ok = 0
     batch_fail = 0
@@ -164,19 +176,18 @@ async def on_start_batch_dl(client: Client, callback_query):
     except Exception:
         _where = f"📍 ꜰɪʟᴇꜱ ɪɴ: <code>{target_chat}</code>"
     if batch_ok:
-        await status_msg.edit_text(
-            f"<blockquote>✅ <b>ʙᴀᴛᴄʜ ᴅᴏᴡɴʟᴏᴀᴅ ᴄᴏᴍᴘʟᴇᴛᴇ!</b>\n"
-            f"📦 ᴇᴘɪꜱᴏᴅᴇꜱ: ✅ {batch_ok}" + (f" · ❌ {batch_fail}" if batch_fail else "") +
-            f"\n⏱ ᴛᴏᴏᴋ: {_took//60}ᴍ {_took%60:02d}ꜱ\n{_where}</blockquote>",
-            parse_mode=ParseMode.HTML
+        card = download_status_card(
+            f"<blockquote>✅ <b>Batch download complete!</b>\n"
+            f"📦 Episodes: ✅ {batch_ok}" + (f" · ❌ {batch_fail}" if batch_fail else "") +
+            f"\n⏱ Took: {_took//60}m {_took%60:02d}s\n{_where}</blockquote>"
         )
     else:
-        await status_msg.edit_text(
-            f"<blockquote>❌ <b>ʙᴀᴛᴄʜ ꜰᴀɪʟᴇᴅ — ɴᴏᴛʜɪɴɢ ᴡᴀꜱ ᴜᴘʟᴏᴀᴅᴇᴅ.</b>\n"
-            f"⏱ ᴀғᴛᴇʀ {_took//60}ᴍ {_took%60:02d}ꜱ\n"
-            f"💡 ᴛʀʏ ᴀɢᴀɪɴ ᴏʀ ᴘɪᴄᴋ ᴀɴᴏᴛʜᴇʀ ꜱᴏᴜʀᴄᴇ ғʀᴏᴍ /settings</blockquote>",
-            parse_mode=ParseMode.HTML
+        card = download_status_card(
+            f"<blockquote>❌ <b>Batch failed — nothing was uploaded.</b>\n"
+            f"⏱ After {_took//60}m {_took%60:02d}s\n"
+            "💡 Try again or pick another source from /settings.</blockquote>"
         )
+    await show_card(client, status_msg, card, edit=True)
 
 # ─────────────────────────────────────────────
 #  Single episode download
@@ -188,13 +199,21 @@ async def on_download_quality(client: Client, callback_query):
         await callback_query.answer("🔒 ᴘʟᴇᴀꜱᴇ ᴊᴏɪɴ ᴛʜᴇ ᴄʜᴀɴɴᴇʟ ꜰɪʀꜱᴛ!", show_alert=True)
         return await send_fsub_prompt(client, callback_query.message)
 
-    parts   = callback_query.data.split("_")
-    quality = parts[1]
-    ep_idx  = int(parts[2])
+    parts = callback_query.data.split("_")
+    try:
+        quality = parts[1]
+        ep_idx = int(parts[2])
+    except (IndexError, TypeError, ValueError):
+        await callback_query.answer("❌ This download button is no longer valid.", show_alert=True)
+        return
     user_id = callback_query.from_user.id
 
     if user_id not in user_episodes:
         await callback_query.answer("❌ ꜱᴇꜱꜱɪᴏɴ ᴇxᴘɪʀᴇᴅ.")
+        return
+    entries = user_episodes[user_id].get("episodes") or []
+    if not 0 <= ep_idx < len(entries):
+        await callback_query.answer("❌ This episode is no longer available.", show_alert=True)
         return
 
     allow_adult = await adult_allowed(user_id)
@@ -204,10 +223,13 @@ async def on_download_quality(client: Client, callback_query):
         return
     ep_data = user_episodes[user_id]['episodes'][ep_idx]
     ep_url = ep_data['url']
-    status_msg = await callback_query.message.reply(
-        "<blockquote>🔄 ᴘʀᴇᴘᴀʀɪɴɢ ᴅᴏᴡɴʟᴏᴀᴅ...</blockquote>",
-        parse_mode=ParseMode.HTML
+    status_msg = await show_card(
+        client, callback_query.message,
+        download_status_card("<blockquote>🔄 Preparing download...</blockquote>")
+        + rich_thinking(),
     )
+    if status_msg is None:
+        return
     target_chat   = int(TARGET_CHAT_ID) if TARGET_CHAT_ID else callback_query.message.chat.id
     uploaded_msgs, _ = await _handle_download(
         client, callback_query.message, ep_url,
@@ -231,10 +253,13 @@ async def on_download_quality(client: Client, callback_query):
         # silent-death fix: without this the user's "preparing download…"
         # message sat forever on total failure
         try:
-            await status_msg.edit_text(
-                "<blockquote>❌ <b>ᴅᴏᴡɴʟᴏᴀᴅ ꜰᴀɪʟᴇᴅ.</b>\n"
-                "💡 ᴛʀʏ ᴀɴᴏᴛʜᴇʀ ǫᴜᴀʟɪᴛʏ/ꜱᴏᴜʀᴄᴇ ( /ꜱᴇᴛᴛɪɴɢꜱ ) ᴏʀ ʀᴇᴛʀʏ ɪɴ ᴀ ᴍɪɴᴜᴛᴇ.</blockquote>",
-                parse_mode=ParseMode.HTML
+            await show_card(
+                client, status_msg,
+                download_status_card(
+                    "<blockquote>❌ <b>Download failed.</b>\n"
+                    "💡 Try another quality/source from /settings or retry in a minute.</blockquote>"
+                ),
+                edit=True,
             )
         except Exception:
             pass

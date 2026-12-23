@@ -1,15 +1,19 @@
 from wzgram import Client, filters
 from wzgram.enums import ParseMode
-from wzgram.types import InlineKeyboardMarkup
-from animedl.button import Button as InlineKeyboardButton
+from animedl import ui
+from animedl.telegram.rich_cards import (
+    download_status_card, esc, result_keyboard, search_card, show_card,
+)
+from richgram import rich_thinking
 import asyncio
 import re
 
 from animedl.core.database import db
-from animedl.core.images import get_random_image
 from animedl.scraper.search import search_anime
 from animedl.scraper.animedltv import AnimeTVDownloader
-from animedl.core.state import current_urls, user_search_results, user_search_queries
+from animedl.core.state import (
+    current_urls, user_episodes, user_search_results, user_search_queries,
+)
 from animedl.scraper import catalog
 from animedl.telegram.download import _handle_download
 from animedl.telegram.adult import adult_allowed
@@ -36,18 +40,20 @@ async def handle_url(client: Client, message):
 
     if "hianime" not in url.lower() and "animedl" not in url.lower() and "aniwatchtv.to" not in url.lower() and not is_animetsu and not is_provider_link:
         # Treat as a search query
-        status_msg = await client.send_photo(
-            message.chat.id,
-            photo=get_random_image(),
-            caption=(
-                "<blockquote>🔍 <b>ꜱᴇᴀʀᴄʜɪɴɢ ᴀɴɪᴍᴇ, ᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ…</b>\n"
-                f"ᴍᴜʟᴛɪ-ꜱᴏᴜʀᴄᴇ ʀᴀᴄᴇ · <code>{_esc_query(url)}</code></blockquote>"
-            ),
-            parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(
-                [[InlineKeyboardButton("❌ ᴄᴀɴᴄᴇʟ", callback_data="adl_cancel")]]
-            ),
+        searching_card = (
+            ui.head("🔍 Searching anime", level=3)
+            + ui.note(
+                f"Multi-source race · <code>{_esc_query(url)}</code><br>"
+                "The best available sources will appear here."
+            )
+            + rich_thinking()
         )
+        status_msg = await show_card(
+            client, message, searching_card,
+            ui.kb([ui.btn("Cancel", "adl_cancel", icon="❌", color="danger")]),
+        )
+        if status_msg is None:
+            return
         active_source = await db.get_user_setting(0, "active_source", "all")
         valid_keys = {row["key"] for row in catalog.source_rows()}
         keys = None if active_source in (None, "", "all") else [active_source]
@@ -63,17 +69,25 @@ async def handle_url(client: Client, message):
                 f"{s}: {o}" for s, o in tried
             )
             import html as _html
-            await status_msg.edit_caption(
-                "<blockquote>❌ <b>ɴᴏ ᴀɴɪᴍᴇ ғᴏᴜɴᴅ ғᴏʀ ʏᴏᴜʀ ǫᴜᴇʀʏ.</b></blockquote>\n"
-                f"<blockquote>🔎 ꜱᴏᴜʀᴄᴇs ᴛʀɪᴇᴅ: {_html.escape(tried_line)}\n\n"
-                "💡 ᴛʜᴇ sɪᴛᴇs ᴍᴀʏ ʙᴇ ʙʟᴏᴄᴋɪɴɢ ᴛʜɪs sᴇʀᴠᴇʀ's ɪᴘ ᴏʀ ᴅᴏᴡɴ ʀɪɢʜᴛ ɴᴏᴡ.\n"
-                "ʀᴇᴛʀʏ ɪɴ ᴀ ᴍɪɴᴜᴛᴇ ᴏʀ ᴄʜᴀɴɢᴇ ᴛʜᴇ ꜱᴏᴜʀᴄᴇ ɪɴ /ꜱᴇᴛᴛɪɴɢꜱ.</blockquote>",
-                parse_mode=ParseMode.HTML,
-                # A dead end needs a way out: retry in place, or open settings.
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("🔁 ʀᴇᴛʀʏ", callback_data=f"retry_search_{message.id}")],
-                    [InlineKeyboardButton("⚙️ ꜱᴏᴜʀᴄᴇ ꜱᴇᴛᴛɪɴɢꜱ", callback_data="settings_menu")],
+            empty_card = (
+                ui.head("❌ No anime found", level=3)
+                + ui.note(
+                    f"Query: <code>{_esc_query(url)}</code><br>"
+                    f"Sources tried: {_html.escape(tried_line)}"
+                )
+                + ui.details(
+                    "💡 What to try",
+                    ui.note("The sites may be blocking this server or temporarily down. Retry in a minute or change the source in /settings."),
+                )
+                + rich_thinking()
+            )
+            await show_card(
+                client, status_msg, empty_card,
+                ui.kb([
+                    [ui.btn("Retry", f"retry_search_{message.id}", icon="🔁", color="primary")],
+                    [ui.btn("Source settings", "settings_menu", icon="⚙️", color="primary")],
                 ]),
+                edit=True,
             )
             # Remember the failed query so the retry button can replay it.
             try:
@@ -84,30 +98,24 @@ async def handle_url(client: Client, message):
             return
 
         user_search_results[message.from_user.id] = results
-        served_by = "AnimeDL catalog" if active_source == "all" else active_source
-
-        buttons = []
-        for _idx, res in enumerate(results):
-            # Index, not the provider id. Provider ids like
-            # "animetsu:long-slug-2024-season-2" push `anime_<id>` past
-            # Telegram's 64-byte callback_data limit, and truncating the middle
-            # of an id made the button look up an anime that does not exist —
-            # the tap then failed with "no episodes found". The result list is
-            # already stored per user, so the index is all we need.
-            cb_data = f"anime_ix_{_idx}"
-            # Titles are user/source-controlled: escape before they go into an
-            # HTML caption, or a title containing "<" makes Telegram reject it.
-            label = f"{_esc_query(res['title'])} ({_esc_query(res['type'])})"
-            buttons.append([InlineKeyboardButton(label, callback_data=cb_data)])
-
-        buttons.append([InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ", callback_data="adl_cancel")])
-
-        keyboard = InlineKeyboardMarkup(buttons)
-        await status_msg.edit_caption(
-            caption=f"<blockquote>📺 <b>ꜱᴇᴀʀᴄʜ ʀᴇꜱᴜʟᴛꜱ:</b>\nꜱᴇʀᴠᴇᴅ ʙʏ: {served_by}</blockquote>",
-            reply_markup=keyboard,
-            parse_mode=ParseMode.HTML
+        # Result buttons retain global indexes: existing anime_ix_* callbacks
+        # resolve them against this per-user, bounded result list.
+        keyboard = result_keyboard(results)
+        updated = await show_card(
+            client, status_msg, search_card(url, results), keyboard, edit=True
         )
+        if updated is None:
+            # Richgram is preferred, but classic Telegram must retain the same
+            # global indexes and safely escaped result titles.
+            buttons = []
+            for index, res in enumerate(results):
+                label = f"{_esc_query(res['title'])} ({esc(res['type'])})"
+                buttons.append([ui.btn(label, f"anime_ix_{index}")])
+            buttons.append([ui.btn("Close", "adl_cancel", icon="❌", color="danger")])
+            await status_msg.edit_text(
+                text=ui.note(f"Search results for <code>{_esc_query(url)}</code>"),
+                parse_mode=ParseMode.HTML, reply_markup=ui.kb(buttons),
+            )
         return
 
     is_episode = "ep=" in url or "episode-" in url or (is_animetsu and "/watch/" in url) or (
@@ -116,12 +124,13 @@ async def handle_url(client: Client, message):
 
     if is_episode:
         from animedl.telegram.pages import post_to_main_channel
-        status_msg = await client.send_photo(
-            message.chat.id,
-            photo=get_random_image(),
-            caption="<blockquote>🔄 <b>ᴘʀᴇᴘᴀʀɪɴɢ ᴅᴏᴡɴʟᴏᴀᴅ...</b></blockquote>",
-            parse_mode=ParseMode.HTML
+        status_msg = await show_card(
+            client, message,
+            download_status_card("<blockquote>🔄 <b>Preparing download...</b></blockquote>")
+            + rich_thinking(),
         )
+        if status_msg is None:
+            return
         target_chat = int(TARGET_CHAT_ID) if TARGET_CHAT_ID else message.chat.id
         uploaded_msgs, _ = await _handle_download(
             client, message, url, status_msg, is_playlist=False, quality="all",
@@ -147,36 +156,48 @@ async def handle_url(client: Client, message):
             entries = await asyncio.to_thread(AnimeTVDownloader().list_episodes, url)
 
         if not entries:
-            await client.send_photo(
-                message.chat.id,
-                photo=get_random_image(),
-                caption="<blockquote>❌ <b>ғᴀɪʟᴇᴅ ᴛᴏ ғᴇᴛᴄʜ ᴇᴘɪꜱᴏᴅᴇꜱ.</b></blockquote>",
-                parse_mode=ParseMode.HTML
+            await show_card(
+                client, message,
+                download_status_card("<blockquote>❌ <b>Could not fetch episodes.</b></blockquote>"),
+                ui.kb([[ui.btn("Back", "start", icon="⬅️")]]),
             )
             return
 
         count = len(entries)
         anime_title = entries[0].get('title', 'Unknown') if entries else 'Unknown'
-
-        text = f"<blockquote>📺 <b>ᴀɴɪᴍᴇ:</b> {anime_title}\n"
-        text += f"📼 <b>ᴛᴏᴛᴀʟ ᴇᴘɪꜱᴏᴅᴇꜱ:</b> {count}\n\n"
-        text += "<b>ᴇᴘɪꜱᴏᴅᴇꜱ:</b>\n"
-        for idx, entry in enumerate(entries, 1):
+        episode_rows = []
+        for index, entry in enumerate(entries, 1):
+            row = dict(entry)
+            number = str(row.get('ep_number') or row.get('number') or index)
+            row['ep_number'] = number
+            row['number'] = number
+            row.setdefault('title', f'Episode {number}')
+            episode_rows.append(row)
+        user_episodes[message.from_user.id] = {
+            'title': anime_title,
+            'anime_title': anime_title,
+            'episodes': episode_rows,
+            'url': url,
+            'page': 0,
+            'adult': bool(catalog.is_adult_url(url)),
+        }
+        rows = [(esc(anime_title), f"{count} episode(s)")]
+        for idx, entry in enumerate(entries[:40], 1):
             ep_title = entry.get('title', f'Episode {idx}')
-            text += f" {idx}. {ep_title}\n"
-        text += "</blockquote>"
-
-        await client.send_photo(
-            message.chat.id,
-            photo=get_random_image(),
-            caption=text,
-            parse_mode=ParseMode.HTML
+            rows.append((f"{idx}. {esc(ep_title)}", esc(entry.get('type') or "")))
+        card = (
+            ui.head("📺 Anime episodes", level=3)
+            + ui.note(f"<b>{count}</b> episode(s) found — choose a download option below.")
+            + ui.kv(rows)
+            + rich_thinking()
         )
-
-        keyboard = InlineKeyboardMarkup([
-            [InlineKeyboardButton("📥 ᴅᴏᴡɴʟᴏᴀᴅ ᴀʟʟ", callback_data="download_all_opts")],
-            [InlineKeyboardButton("❌ ᴄᴀɴᴄᴇʟ", callback_data="adl_cancel")]
+        keyboard = ui.kb([
+            [
+                ui.btn("Browse episodes", "ep_0", icon="📺", color="primary"),
+                ui.btn("Download all", "download_all_opts", icon="📥", color="success"),
+            ],
+            [ui.btn("Cancel", "adl_cancel", icon="❌", color="danger")],
         ])
-        await message.reply("<blockquote>ᴄʜᴏᴏꜱᴇ ᴀɴ ᴏᴘᴛɪᴏɴ:</blockquote>", reply_markup=keyboard, parse_mode=ParseMode.HTML)
+        await show_card(client, message, card, keyboard)
 
         current_urls[message.from_user.id] = url

@@ -241,9 +241,17 @@ def error_panel(context: str, err, hint: str = "") -> str:
 # Delivery (rich with automatic fallback — the ONLY sanctioned way to send
 # text that contains rich-only tags)
 # ---------------------------------------------------------------------------
+def _delivery_html(html_text: str) -> str:
+    """Apply the shared premium-emoji hook at the delivery boundary."""
+    from animedl.ui import premium
+    return premium(html_text)
+
+
 async def send(client, chat_id, html_text: str, **kwargs):
     limit = _limit_for(kwargs)
-    return await richgram.rich_send(client, chat_id, clamp_html(html_text, limit), **kwargs)
+    return await richgram.rich_send(
+        client, chat_id, _delivery_html(clamp_html(html_text, limit)), **kwargs
+    )
 
 
 def _limit_for(kwargs) -> int:
@@ -254,13 +262,14 @@ def _limit_for(kwargs) -> int:
 
 async def reply(message, html_text: str, client=None, quote: bool = True, **kwargs):
     return await richgram.rich_reply(
-        message, clamp_html(html_text, _limit_for(kwargs)),
+        message, _delivery_html(clamp_html(html_text, _limit_for(kwargs))),
         client=client, quote=quote, **kwargs)
 
 
 async def edit(target, html_text: str, client=None, **kwargs):
     return await richgram.rich_edit(
-        target, clamp_html(html_text, _limit_for(kwargs)), client=client, **kwargs)
+        target, _delivery_html(clamp_html(html_text, _limit_for(kwargs))),
+        client=client, **kwargs)
 
 
 async def edit_where(client, chat_id, message_id, html_text: str, **kwargs):
@@ -272,7 +281,9 @@ async def edit_where(client, chat_id, message_id, html_text: str, **kwargs):
     the caller passes a client.
     """
     target = _EditTarget(chat_id, message_id)
-    return await richgram.rich_edit(target, clamp_html(html_text), client=client, **kwargs)
+    return await richgram.rich_edit(
+        target, _delivery_html(clamp_html(html_text)), client=client, **kwargs
+    )
 
 
 class _EditTarget:

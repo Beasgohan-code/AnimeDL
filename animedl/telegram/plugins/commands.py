@@ -10,10 +10,10 @@ from animedl.core.database import db
 from animedl.core.state import user_watch_next, user_search_results
 from animedl.core.images import get_random_image
 from animedl.core.utils import decode_data, encode_data
-from config import OWNER_ID, START_PIC
+from config import OWNER_ID
 import uikit
+from richgram import rich_thinking
 import config
-from Script import Dead
 from animedl.telegram.decorators import check_ban, check_fsub
 
 logger = logging.getLogger(__name__)
@@ -100,31 +100,50 @@ async def handle_autodel(client: Client, message):
 async def handle_ongoing_schedule(client: Client, message):
     from animedl.telegram.ongoing import fetch_schedule_list
 
-    status_msg = await client.send_photo(
-        message.chat.id,
-        photo=get_random_image(),
-        caption="<blockquote>📆 <b>ғᴇᴛᴄʜɪɴɢ ᴛᴏᴅᴀʏ'ꜱ ᴀɴɪᴍᴇ ʀᴇʟᴇᴀꜱᴇ ꜱᴄʜᴇᴅᴜʟᴇ...</b></blockquote>",
-        parse_mode=ParseMode.HTML
+    status_msg = await uikit.reply(
+        message,
+        uikit.panel(
+            "📆 Fetching today's schedule",
+            uikit.note("Fetching the latest anime release schedule...")
+            + rich_thinking(),
+            level=3,
+        ),
+        client=client,
     )
+    if status_msg is None:
+        return
     active_source = await db.get_user_setting(0, "active_source", "hianime")
     schedule = await asyncio.to_thread(fetch_schedule_list, source=active_source)
 
     if not schedule:
-        await status_msg.edit_caption("<blockquote>❌ <b>ɴᴏ ᴀɴɪᴍᴇ ꜱᴄʜᴇᴅᴜʟᴇᴅ ғᴏʀ ᴛᴏᴅᴀʏ ᴏʀ ғᴀɪʟᴇᴅ ᴛᴏ ғᴇᴛᴄʜ.</b></blockquote>", parse_mode=ParseMode.HTML)
+        await uikit.edit(
+            status_msg,
+            uikit.panel(
+                "📆 Schedule unavailable",
+                uikit.note("No anime schedule was found for today, or the source could not be reached."),
+                level=3,
+            ),
+            client=client,
+        )
         return
 
     date_str = datetime.now().strftime("%d %b %Y")
-    text = f"<blockquote>📆 <b>ᴛᴏᴅᴀʏ'ꜱ ᴀɴɪᴍᴇ ʀᴇʟᴇᴀꜱᴇꜱ ꜱᴄʜᴇᴅᴜʟᴇ [{date_str}] [ɪꜱᴛ]</b>\n\n"
-
+    rows = []
     for item in schedule:
-        item_title = item['title']
-        entry = f"• <b>{item_title}</b>\n  🕒 ᴛɪᴍᴇ: {item['time']} ʜʀꜱ\n\n"
-        if len(text + entry + "</blockquote>") > 1024:
+        title = uikit.esc(item.get("title") or "Unknown title")
+        time = uikit.esc(item.get("time") or "?")
+        rows.append((title, f"🕒 {time} HRS"))
+        # Keep the card bounded even when a source returns a huge schedule.
+        if len(uikit.kv(rows)) > 2800:
+            rows.pop()
             break
-        text += entry
-    text += "</blockquote>"
-
-    await status_msg.edit_caption(text, parse_mode=ParseMode.HTML)
+    panel = uikit.panel(
+        "📆 Today's anime releases",
+        uikit.note(f"<b>{uikit.esc(date_str)}</b> · {uikit.esc(active_source)}"),
+        uikit.kv(rows),
+        level=3,
+    )
+    await uikit.edit(status_msg, panel, client=client)
 
 @Client.on_message(filters.private & filters.command("start"))
 @check_ban
@@ -192,43 +211,17 @@ async def handle_start(client: Client, message):
     # Record user
     await db.add_user(message.from_user.id)
 
-    buttons = []
+    from animedl.telegram.rich_cards import start_card, start_keyboard, show_card
+
     is_admin = await db.is_admin(message.from_user.id)
-    if is_admin or message.from_user.id == OWNER_ID:
-        buttons.append([
-            InlineKeyboardButton("ᴀᴅᴍɪɴ ᴘᴀɴᴇʟ", callback_data="admin_panel", style=ButtonStyle.PRIMARY),
-            InlineKeyboardButton("ᴛᴏɢɢʟᴇ ᴏɴɢᴏɪɴɢ", callback_data="toggle_ongoing", style=ButtonStyle.PRIMARY)
-        ])
-        buttons.append([
-            InlineKeyboardButton("❤ ғᴀᴠᴏʀɪᴛᴇꜱ", callback_data="favorites", style=ButtonStyle.SUCCESS)
-        ])
-
-    buttons.append([
-        InlineKeyboardButton("• ᴀʙᴏᴜᴛ", callback_data="adl_about", style=ButtonStyle.DEFAULT),
-        InlineKeyboardButton("Hᴇʟᴘ •", callback_data="help", style=ButtonStyle.PRIMARY)
-    ])
-
     # Public web console link (only when the deployment exposes one)
     _web = (_os.getenv("WEB_URL") or _os.getenv("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
-    if _web:
-        if not _web.startswith(("http://", "https://")):
-            _web = "https://" + _web
-        buttons.append([InlineKeyboardButton("📊 ᴡᴇʙ ᴄᴏɴsᴏʟᴇ", url=_web, style=ButtonStyle.PRIMARY)])
-
-    inline_buttons = InlineKeyboardMarkup(buttons)
+    if _web and not _web.startswith(("http://", "https://")):
+        _web = "https://" + _web
+    markup = start_keyboard(message.from_user.id, is_admin=is_admin, console_url=_web)
 
     try:
-        await message.reply_photo(
-            photo=START_PIC,
-            caption=Dead.START_MSG.format(
-                first=message.from_user.first_name,
-                last=message.from_user.last_name or "",
-                username="@" + message.from_user.username if message.from_user.username else None,
-                mention=message.from_user.mention,
-                id=message.from_user.id
-            ),
-            reply_markup=inline_buttons
-        )
+        await show_card(client, message, start_card(message.from_user), markup)
     except Exception as e:
         logger.error(f"Error in start_command: {e}")
         await message.reply_text("An error occurred while processing your request.")
@@ -241,7 +234,15 @@ async def handle_favorites(client: Client, message):
     favorites = await db.get_favorites(user_id)
 
     if not favorites:
-        return await message.reply("<blockquote>❤ <b>ʏᴏᴜʀ ғᴀᴠᴏʀɪᴛᴇꜱ ʟɪꜱᴛ ɪꜱ ᴇᴍᴘᴛʏ.</b>\nꜱᴇᴀʀᴄʜ ғᴏʀ ᴀɴ ᴀɴɪᴍᴇ ᴛᴏ ᴀᴅᴅ ɪᴛ ᴛᴏ ʏᴏᴜʀ ғᴀᴠᴏʀɪᴛᴇꜱ!</blockquote>", parse_mode=ParseMode.HTML)
+        return await uikit.reply(
+            message,
+            uikit.panel(
+                "❤️ Favorite anime",
+                uikit.note("Your favorites list is empty. Search for an anime to add it."),
+                level=3,
+            ),
+            client=client,
+        )
 
     from animedl.scraper import catalog
     buttons = []
@@ -252,41 +253,34 @@ async def handle_favorites(client: Client, message):
                                  "adult": bool(fav.get("adult") or catalog.is_adult_id(str(fav["id"])))})
         buttons.append([InlineKeyboardButton(fav['title'][:80], callback_data=f"anime_ix_{index}")])
     user_search_results[user_id] = favorite_results
+    from animedl.core.state import user_search_queries
+    user_search_queries[user_id] = "Favorites"
 
     buttons.append([InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ", callback_data="adl_close")])
 
-    await message.reply_photo(
-        photo=get_random_image(),
-        caption="<blockquote>❤ <b>ʏᴏᴜʀ ғᴀᴠᴏʀɪᴛᴇ ᴀɴɪᴍᴇꜱ:</b></blockquote>",
-        reply_markup=InlineKeyboardMarkup(buttons),
-        parse_mode=ParseMode.HTML
+    from animedl.telegram.rich_cards import show_card
+    card = uikit.panel(
+        "❤️ Your favorite anime",
+        uikit.note(f"{len(favorite_results)} saved title(s) — choose one to view episodes.")
+        + rich_thinking(),
+        level=3,
     )
+    await show_card(client, message, card, InlineKeyboardMarkup(buttons))
 
 @Client.on_message(filters.private & filters.command("help"))
 @check_ban
 @check_fsub
 async def handle_help(client: Client, message):
     await db.add_user(message.from_user.id)
-    inline_buttons = InlineKeyboardMarkup(
-        [
-            [
-                InlineKeyboardButton("• ʙᴀᴄᴋ", callback_data="start"),
-                InlineKeyboardButton("ᴄʟᴏꜱᴇ •", callback_data="adl_close")
-            ]
-        ]
-    )
+    from animedl import ui
+    from animedl.telegram.rich_cards import help_card, show_card
+
+    markup = ui.kb([
+        ui.btn("Back", "start", icon="⬅️"),
+        ui.btn("Close", "adl_close", icon="❌", color="danger"),
+    ])
     try:
-        await message.reply_photo(
-            photo=START_PIC,
-            caption=Dead.HELP_TXT.format(
-                first=message.from_user.first_name,
-                last=message.from_user.last_name or "",
-                username="@" + message.from_user.username if message.from_user.username else "ɴᴏɴᴇ",
-                mention=message.from_user.mention,
-                id=message.from_user.id
-            ),
-            reply_markup=inline_buttons
-        )
+        await show_card(client, message, help_card(message.from_user), markup)
     except Exception as e:
         logger.error(f"Error in help command: {e}")
         await message.reply_text("An error occurred while processing your request.")

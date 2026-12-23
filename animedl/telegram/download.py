@@ -79,11 +79,18 @@ async def run_episode_batch(client, message, episodes, quality, target_chat,
             done[0] += 1
             if progress_msg is not None:
                 try:
-                    await progress_msg.edit_text(
-                        f"<blockquote>📦 <b>{done[0]}/{total} ᴇᴘɪꜱᴏᴅᴇꜱ ᴅᴏɴᴇ</b> · {quality}ᴘ</blockquote>",
-                        parse_mode=ParseMode.HTML
+                    from animedl.telegram.rich_cards import progress_card, show_card
+                    percent = (done[0] / total * 100) if total else 0
+                    card = progress_card(
+                        "📦 Batch download",
+                        f"{done[0]}/{total} episode(s) done · {quality}p",
+                        percent,
+                        [("Quality", quality), ("Completed", f"{done[0]}/{total}")],
                     )
+                    await show_card(client, progress_msg, card, edit=True)
                 except Exception:
+                    # Progress is best-effort; a deleted status message must
+                    # never fail an otherwise successful download.
                     pass
             return msgs or []
 
@@ -171,10 +178,18 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                                    allow_adult=allow_adult)
 
     def download_target():
-        if is_playlist and quality != "all":
-            downloader.download_all_episodes(url, quality=quality)
-        else:
-            downloader.download_episode(url, quality=quality, name_override=name_override, season_override=season_override, ep_num_override=ep_num_override)
+        try:
+            if is_playlist and quality != "all":
+                downloader.download_all_episodes(url, quality=quality)
+            else:
+                downloader.download_episode(
+                    url, quality=quality, name_override=name_override,
+                    season_override=season_override, ep_num_override=ep_num_override,
+                )
+        except Exception as exc:
+            # Worker-thread exceptions otherwise disappear and produce a
+            # misleading generic failure.  Feed them to the async monitor.
+            progress_q.put({"error": str(exc) or exc.__class__.__name__})
 
     thread = Thread(target=download_target)
     thread.start()
@@ -193,7 +208,7 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
             if diff_time >= 2:
                 diff_size = current - last_up_size[0]
                 speed_mb = (diff_size / diff_time / 1024 / 1024)
-                percent = (current / total) * 100
+                percent = (current / total) * 100 if total else 0.0
 
                 def format_size(b):
                     for unit in ['B', 'KB', 'MB', 'GB']:
@@ -430,7 +445,10 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
             # download with no updates at all. Drive their own card instead.
             elif not progress_chat_id and text and text != last_text and (now - last_edit_time) > 2.5:
                 try:
-                    await status_msg.edit_text(text, parse_mode=ParseMode.HTML)
+                    from animedl.telegram.rich_cards import download_status_card, show_card
+                    await show_card(
+                        client, status_msg, download_status_card(text), edit=True
+                    )
                     last_text = text
                     last_edit_time = now
                 except Exception:
@@ -457,7 +475,14 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
             except Exception:
                 pass
         try:
-            await status_msg.edit_text(text, parse_mode=ParseMode.HTML)
+            from animedl.telegram.rich_cards import download_status_card, show_card
+            updated = await show_card(
+                client, status_msg, download_status_card(text), edit=True
+            )
+            if updated is None:
+                # Keep a direct classic fallback for older message shims and
+                # clients without Richgram support.
+                await status_msg.edit_text(text, parse_mode=ParseMode.HTML)
         except Exception:
             pass
 

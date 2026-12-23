@@ -256,54 +256,158 @@ async def search_site(key: str, query: str, allow_adult: bool | None = None) -> 
     return out[:40]
 
 
+def _search_text(value: Any) -> str:
+    """Normalize titles for relevance matching without losing Unicode titles."""
+    import unicodedata
+    value = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    return " ".join(re.findall(r"\w+", value, flags=re.UNICODE))
+
+
+def rank_search_results(query: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rank exact/prefix/phrase matches before loose token matches.
+
+    The old ranker treated every non-prefix result as equally relevant.  Token
+    coverage makes queries such as ``one piece`` prefer titles containing both
+    words, while the stable source/title tie-breakers keep pages deterministic.
+    """
+    query_key = _search_text(query)
+    tokens = query_key.split()
+
+    def rank(row):
+        title = _search_text(row.get("title"))
+        if not query_key:
+            tier = 0
+            coverage = 1.0
+        elif title == query_key:
+            tier, coverage = 0, 1.0
+        elif title.startswith(query_key):
+            tier, coverage = 1, 1.0
+        elif query_key in title:
+            tier, coverage = 2, 1.0
+        else:
+            matched = sum(token in title for token in tokens)
+            coverage = matched / len(tokens) if tokens else 0.0
+            if tokens and matched == len(tokens):
+                tier = 3
+            elif matched:
+                tier = 4
+            else:
+                tier = 5
+        return (
+            tier, -coverage, abs(len(title) - len(query_key)),
+            len(title), str(row.get("source") or row.get("site") or ""),
+            str(row.get("id") or ""),
+        )
+
+    return sorted(rows, key=rank)
+
+
 async def search_all(query: str, keys: list[str] | None = None,
                      deadline: float = SEARCH_DEADLINE,
                      allow_adult: bool | None = None) -> list[dict[str, Any]]:
-    """Search selected anime sources concurrently and return partial results."""
+    """Search sources concurrently with bounded, resilient source scheduling.
+
+    A slow first group used to consume the semaphore and the whole deadline,
+    starving every later source.  The first group is now explicitly bounded;
+    the remaining sources get the rest of the same overall deadline.  Explicit
+    source selections are always searched, while an all-source search skips
+    sources already cooling down when healthy alternatives exist.  The overall
+    deadline still bounds the search, so slow sources can be partial rather
+    than blocking the response forever.
+    """
+    query = _clean(query)
+    if not query:
+        return []
     enabled = _adult_permission(allow_adult)
     available = ["allanime", "animepahe"] + [
         key for key, site in anime_sites.SITES.items() if enabled or not site.adult
     ]
-    wanted = set(keys) if keys else set(available)
-    wanted &= set(available)
-    gate = asyncio.Semaphore(SEARCH_LANES)
-
-    async def one(key: str):
-        async with gate:
+    # Preserve the caller's order for explicit selections and remove duplicates.
+    wanted = list(dict.fromkeys(keys or available))
+    wanted = [key for key in wanted if key in available]
+    if not wanted:
+        return []
+    if keys:
+        active = wanted
+    else:
+        priority = getattr(anime_sites, "PRIORITY", [])
+        def source_order(key):
+            special = 0 if key in ("allanime", "animepahe") else 1
             try:
-                return await asyncio.wait_for(search_site(key, query, allow_adult=enabled), SEARCH_TIMEOUT)
-            except Exception:
-                return []
+                rank = priority.index(key)
+            except ValueError:
+                rank = len(priority)
+            return (anime_sites.health_rank(key), special, rank, key)
 
-    tasks = {key: asyncio.create_task(one(key)) for key in wanted}
-    out, seen = [], set()
+        wanted.sort(key=source_order)
+        healthy = [key for key in wanted if not anime_sites.is_down(key)]
+        active = healthy or wanted
+
     loop = asyncio.get_running_loop()
-    end = loop.time() + max(0.1, deadline)
-    pending = set(tasks.values())
-    try:
-        while pending:
-            left = end - loop.time()
-            if left <= 0:
-                break
-            finished, pending = await asyncio.wait(pending, timeout=left,
-                                                   return_when=asyncio.FIRST_COMPLETED)
-            for task in finished:
-                for row in task.result() or []:
-                    marker = (row["title"].lower(), row["source"].lower(), row["id"])
-                    if marker not in seen:
-                        seen.add(marker)
-                        out.append(row)
-    finally:
-        for task in tasks.values():
-            if not task.done():
-                task.cancel()
-    query_key = _clean(query).lower()
-    def rank(row):
-        title = row["title"].lower()
-        score = 0 if title == query_key else 1 if title.startswith(query_key) else 2 if query_key in title else 3
-        return score, len(title), row["source"]
-    out.sort(key=rank)
-    return out[:150]
+    end = loop.time() + max(0.1, float(deadline))
+    out, seen = [], set()
+
+    async def one(key: str, timeout: float):
+        try:
+            return await asyncio.wait_for(
+                search_site(key, query, allow_adult=enabled), max(0.05, timeout)
+            )
+        except Exception:
+            return []
+
+    async def run_batch(batch: list[str], batch_end: float):
+        queue = list(batch)
+        pending = set()
+        try:
+            while queue or pending:
+                while queue and len(pending) < SEARCH_LANES:
+                    left = batch_end - loop.time()
+                    if left <= 0:
+                        break
+                    key = queue.pop(0)
+                    task = asyncio.create_task(one(key, min(SEARCH_TIMEOUT, left)))
+                    pending.add(task)
+                if not pending:
+                    break
+                left = batch_end - loop.time()
+                if left <= 0:
+                    break
+                finished, pending = await asyncio.wait(
+                    pending, timeout=left, return_when=asyncio.FIRST_COMPLETED
+                )
+                if not finished:
+                    break
+                for task in finished:
+                    try:
+                        rows = task.result() or []
+                    except Exception:
+                        rows = []
+                    for row in rows:
+                        if not isinstance(row, dict) or not row.get("title") or not row.get("id"):
+                            continue
+                        marker = (
+                            _search_text(row["title"]),
+                            str(row.get("source") or "").lower(),
+                            str(row["id"]),
+                        )
+                        if marker not in seen:
+                            seen.add(marker)
+                            out.append(row)
+        finally:
+            for task in pending:
+                if not task.done():
+                    task.cancel()
+
+    # Give the prioritized group a bounded first pass, then give every remaining
+    # source a chance with the rest of the same deadline.  Do not stop early
+    # merely because the first group found matches: a later source may own the
+    # exact title the user asked for.
+    first = active[:SEARCH_LANES]
+    first_end = min(end, loop.time() + SEARCH_TIMEOUT)
+    await run_batch(first, first_end)
+    if len(active) > len(first):
+        await run_batch(active[len(first):], end)
+    return rank_search_results(query, out)[:150]
 
 
 async def series(sid: str, allow_adult: bool | None = None) -> dict[str, Any] | None:

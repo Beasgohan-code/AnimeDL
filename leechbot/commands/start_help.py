@@ -14,11 +14,12 @@ import logging
 import os
 import random
 from wzgram import filters, types
-from wzgram.types import InlineKeyboardMarkup, InputMediaPhoto
+from wzgram.types import InlineKeyboardMarkup
 from animedl.button import Button as InlineKeyboardButton
 from leechbot import app
 from leechbot.utility.variables import Paths
 from leechbot.utility.helper import message_deleter
+from animedl.telegram.rich_cards import show_card
 
 logger = logging.getLogger(__name__)
 
@@ -191,24 +192,31 @@ def _start_keyboard():
 
 
 async def _send_welcome(client, message, edit: bool = False):
-    """Show the welcome panel (rich-first with automatic fallback)."""
+    """Show the welcome panel through the shared rich delivery path."""
     if edit:
-        try:
-            await uikit.edit(message, WELCOME_HTML, client=client)
+        sent = await show_card(client, message, WELCOME_HTML, edit=True)
+        if sent is not None:
             return
-        except Exception:
-            pass
     else:
         try:
             await message.delete()
         except Exception:
             pass
-    sent = await uikit.send(client, message.chat.id, WELCOME_HTML)
+    # Send to the chat rather than replying to a deleted command message.  If
+    # an in-place edit failed, this also provides a replacement card.
+    sent = await show_card(client, message.chat.id, WELCOME_HTML)
+    if edit and sent is not None:
+        try:
+            await message.delete()
+        except Exception:
+            pass
     if sent is None:
-        # last-resort classic text
-        await message.reply_text(
+        # Last-resort classic text for clients without Richgram support.
+        await client.send_message(
+            message.chat.id,
             WELCOME_TEXT,
             reply_markup=_start_keyboard(),
+            parse_mode="html",
             link_preview_options=types.LinkPreviewOptions(is_disabled=True),
         )
 
@@ -245,21 +253,8 @@ def _help_keyboard():
 
 # @app.on_message(filters.command("help") & filters.private)  # disabled: owned by anime core in merged bot
 async def help_command(client, message):
-    photo = _get_random_photo()
-    if photo:
-        try:
-            await message.reply_photo(
-                photo=photo,
-                caption=uikit.clamp_html(HELP_TEXT, uikit.CAPTION_LIMIT),
-                reply_markup=_help_keyboard(),
-            )
-        except Exception:
-            await message.reply_text(
-                HELP_TEXT,
-                reply_markup=_help_keyboard(),
-                link_preview_options=types.LinkPreviewOptions(is_disabled=True),
-            )
-    else:
+    sent = await show_card(client, message, HELP_TEXT, _help_keyboard())
+    if sent is None:
         await message.reply_text(
             HELP_TEXT,
             reply_markup=_help_keyboard(),
@@ -375,41 +370,24 @@ def _build_mod_view(mod_id: str):
 # Help Callback Handlers (imported by dispatcher)
 # =============================================================================
 
-async def _edit_media_with_photo(message, text, keyboard):
-    """Edit a message with a random photo + text + keyboard."""
-    photo = _get_random_photo()
-    if photo:
-        try:
-            await message.edit_media(
-                InputMediaPhoto(photo, caption=text),
-                reply_markup=keyboard,
-            )
-            return
-        except Exception:
-            pass
-    try:
-        await message.edit_text(
-            text=text,
-            reply_markup=keyboard,
-            link_preview_options=types.LinkPreviewOptions(is_disabled=True),
-        )
-    except Exception:
-        pass
+async def _edit_media_with_photo(client, message, text, keyboard):
+    """Edit a help card, replacing an old photo menu when necessary."""
+    return await show_card(client, message, text, keyboard, edit=True)
 
 
 async def _handle_help_all(client, callback_query, page: int):
     text, keyboard = _build_all_page(page)
-    await _edit_media_with_photo(callback_query.message, text, keyboard)
+    await _edit_media_with_photo(client, callback_query.message, text, keyboard)
     await _safe_answer(callback_query)
 
 
 async def _handle_help_cat(client, callback_query, cat_id: str):
     text, keyboard = _build_cat_view(cat_id)
-    await _edit_media_with_photo(callback_query.message, text, keyboard)
+    await _edit_media_with_photo(client, callback_query.message, text, keyboard)
     await _safe_answer(callback_query)
 
 
 async def _handle_help_mod(client, callback_query, mod_id: str):
     text, keyboard = _build_mod_view(mod_id)
-    await _edit_media_with_photo(callback_query.message, text, keyboard)
+    await _edit_media_with_photo(client, callback_query.message, text, keyboard)
     await _safe_answer(callback_query)

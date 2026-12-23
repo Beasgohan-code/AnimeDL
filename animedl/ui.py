@@ -159,16 +159,32 @@ async def edit(bot, message, html: str, markup=None):
                                            parse_mode=ParseMode.HTML, reply_markup=markup)
     except Exception as exc:
         log.debug("rich edit fallback failed: %r", exc)
-        return message
+        # Never report a failed edit as a successful update.  Callers can then
+        # choose a replacement-card or another safe fallback.
+        return None
 
 
 async def show(bot, target, html: str, markup=None, picture=None):
     if hasattr(target, "data") and getattr(target, "message", None) is not None:
         message = target.message
         try:
-            return await edit(bot, message, html, markup)
+            done = await edit(bot, message, html, markup)
+            if done is not None:
+                return done
         except Exception:
-            return await send(bot, message.chat.id, html, markup, picture)
+            pass
+        # A photo caption cannot become a rich text message in place.  Replace
+        # it only after a new card has been delivered successfully.
+        is_photo = bool(getattr(message, "photo", None) or getattr(message, "caption", None))
+        if not is_photo:
+            return None
+        sent = await send(bot, message.chat.id, html, markup, picture)
+        if sent is not None:
+            try:
+                await message.delete()
+            except Exception:
+                pass
+        return sent
     if hasattr(target, "data"):
         return await send(bot, target.from_user.id, html, markup, picture)
     return await send(bot, target.chat.id, html, markup, picture)

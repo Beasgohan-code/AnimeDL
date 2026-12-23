@@ -6,6 +6,11 @@ from wzgram.enums import ParseMode, ChatType
 from wzgram.errors import MessageNotModified
 from wzgram.types import InlineKeyboardMarkup
 from animedl.button import Button as InlineKeyboardButton
+from animedl import ui
+from animedl.telegram.rich_cards import (
+    download_status_card, result_keyboard, search_card, show_card,
+)
+from richgram import rich_thinking
 
 from animedl.core.state import user_episodes, user_search_results, user_range_data, user_watch_next, user_ani_search
 from animedl.core.database import db
@@ -247,25 +252,40 @@ async def show_episodes_page(client, callback_query, page):
         InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ",         callback_data="adl_cancel")
     ])
 
-    _eps_caption = f"<blockquote>📺 <b>ᴇᴘɪꜱᴏᴅᴇꜱ (ᴘᴀɢᴇ {page+1}):</b>\nꜱᴇʟᴇᴄᴛ ᴀɴ ᴇᴘɪꜱᴏᴅᴇ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ:</blockquote>"
+    _eps_caption = f"<blockquote>📺 <b>Episodes (page {page + 1}):</b>\nSelect an episode to download:</blockquote>"
     _eps_markup = InlineKeyboardMarkup(buttons)
+    episode_rows = []
+    for index, entry in enumerate(current_entries, start + 1):
+        number = entry.get('ep_number') or entry.get('number') or index
+        title = entry.get('title') or f'Episode {number}'
+        episode_rows.append((f"Episode {_esc(number)}", _esc(title)))
+    card = (
+        ui.head(f"📺 Episodes · page {page + 1}", level=3)
+        + ui.note(f"<b>{len(entries)}</b> episode(s) · select one to choose a quality")
+        + ui.kv(episode_rows)
+    )
     try:
-        await callback_query.edit_message_caption(
-            caption=_eps_caption,
-            reply_markup=_eps_markup,
-            parse_mode=ParseMode.HTML
-        )
-    except MessageNotModified:
-        return  # double-tap: content already on screen — done, not an error
+        updated = await show_card(client, callback_query, card, _eps_markup)
     except Exception:
+        updated = None
+    if updated is None:
+        # Compatibility for older clients/callback shims that only expose the
+        # classic caption methods.
         try:
-            await callback_query.edit_message_text(
-                _eps_caption,
-                reply_markup=_eps_markup,
-                parse_mode=ParseMode.HTML
+            await callback_query.edit_message_caption(
+                caption=_eps_caption, reply_markup=_eps_markup,
+                parse_mode=ParseMode.HTML,
             )
         except MessageNotModified:
-            pass  # same message, same content — nothing to do
+            pass
+        except Exception:
+            try:
+                await callback_query.edit_message_text(
+                    _eps_caption, reply_markup=_eps_markup,
+                    parse_mode=ParseMode.HTML,
+                )
+            except MessageNotModified:
+                pass
 
 
 @Client.on_callback_query(filters.regex("^eps_page_"))
@@ -285,6 +305,18 @@ async def on_back_to_search(client: Client, callback_query):
         await callback_query.answer("❌ ꜱᴇᴀʀᴄʜ ʀᴇꜱᴜʟᴛꜱ ᴇxᴘɪʀᴇᴅ.", show_alert=True)
         return
 
+    from animedl.core.state import user_search_queries
+    query = user_search_queries.get(user_id) or ""
+    try:
+        updated = await show_card(
+            client, callback_query, search_card(query, results), result_keyboard(results)
+        )
+    except Exception:
+        updated = None
+    if updated is not None:
+        return
+
+    # Classic fallback for clients that cannot deliver rich cards.
     buttons = []
     for index, res in enumerate(results):
         # Index, not the provider id — see on_anime_select. A long provider id
@@ -302,12 +334,19 @@ async def on_back_to_search(client: Client, callback_query):
             reply_markup=keyboard,
             parse_mode=ParseMode.HTML
         )
-    except:
-        await callback_query.edit_message_text(
-            "<blockquote>📺 <b>ꜱᴇᴀʀᴄʜ ʀᴇꜱᴜʟᴛꜱ:</b>\nꜱᴇʟᴇᴄᴛ ᴀɴ ᴀɴɪᴍᴇ:</blockquote>",
-            reply_markup=keyboard,
-            parse_mode=ParseMode.HTML
-        )
+    except MessageNotModified:
+        pass
+    except Exception:
+        try:
+            await callback_query.edit_message_text(
+                "<blockquote>📺 <b>ꜱᴇᴀʀᴄʜ ʀᴇꜱᴜʟᴛꜱ:</b>\nꜱᴇʟᴇᴄᴛ ᴀɴ ᴀɴɪᴍᴇ:</blockquote>",
+                reply_markup=keyboard,
+                parse_mode=ParseMode.HTML
+            )
+        except MessageNotModified:
+            pass
+        except Exception:
+            pass
 
 
 @Client.on_callback_query(filters.regex("^add_fav_"))
@@ -567,10 +606,16 @@ async def on_start_range_dl(client: Client, callback_query):
     qualities = sort_qualities(qualities)
 
     target_chat = int(TARGET_CHAT_ID) if TARGET_CHAT_ID else callback_query.message.chat.id
-    status_msg  = await callback_query.message.reply(
-        f"<blockquote>🔢 <b>ʀᴀɴɢᴇ ᴅᴏᴡɴʟᴏᴀᴅ ꜱᴛᴀʀᴛᴇᴅ</b>\nǫᴜᴀʟɪᴛɪᴇꜱ: {', '.join(qualities)}\nʀᴀɴɢᴇ: {start}-{end}</blockquote>",
-        parse_mode=ParseMode.HTML
+    status_msg = await show_card(
+        client, callback_query.message.chat.id,
+        download_status_card(
+            f"<blockquote>🔢 <b>Range download started</b>\n"
+            f"Qualities: {_esc(', '.join(qualities))}\n"
+            f"Range: {start}-{end}</blockquote>"
+        ) + rich_thinking(),
     )
+    if status_msg is None:
+        return
     range_t0 = time.time()
     range_ok = 0
     range_fail = 0
@@ -610,19 +655,18 @@ async def on_start_range_dl(client: Client, callback_query):
     except Exception:
         _where = f"📍 ꜰɪʟᴇꜱ ɪɴ: <code>{target_chat}</code>"
     if range_ok:
-        await status_msg.edit_text(
-            f"<blockquote>✅ <b>ʀᴀɴɢᴇ ᴅᴏᴡɴʟᴏᴀᴅ ᴄᴏᴍᴘʟᴇᴛᴇ!</b>\n"
-            f"📦 ᴇᴘɪꜱᴏᴅᴇꜱ: ✅ {range_ok}" + (f" · ❌ {range_fail}" if range_fail else "") +
-            f"\n⏱ ᴛᴏᴏᴋ: {_took//60}ᴍ {_took%60:02d}ꜱ\n{_where}</blockquote>",
-            parse_mode=ParseMode.HTML
+        card = download_status_card(
+            f"<blockquote>✅ <b>Range download complete!</b>\n"
+            f"📦 Episodes: ✅ {range_ok}" + (f" · ❌ {range_fail}" if range_fail else "") +
+            f"\n⏱ Took: {_took//60}m {_took%60:02d}s\n{_where}</blockquote>"
         )
     else:
-        await status_msg.edit_text(
-            f"<blockquote>❌ <b>ʀᴀɴɢᴇ ꜰᴀɪʟᴇᴅ — ɴᴏᴛʜɪɴɢ ᴡᴀꜱ ᴜᴘʟᴏᴀᴅᴇᴅ.</b>\n"
-            f"⏱ ᴀғᴛᴇʀ {_took//60}ᴍ {_took%60:02d}ꜱ\n"
-            f"💡 ᴛʀʏ ᴀɢᴀɪɴ ᴏʀ ᴘɪᴄᴋ ᴀɴᴏᴛʜᴇʀ ꜱᴏᴜʀᴄᴇ ғʀᴏᴍ /settings</blockquote>",
-            parse_mode=ParseMode.HTML
+        card = download_status_card(
+            f"<blockquote>❌ <b>Range failed — nothing was uploaded.</b>\n"
+            f"⏱ After {_took//60}m {_took%60:02d}s\n"
+            "💡 Try again or pick another source from /settings.</blockquote>"
         )
+    await show_card(client, status_msg, card, edit=True)
 
 @Client.on_callback_query(filters.regex("^favorites$"))
 async def on_favorites_cb(client: Client, callback_query):
@@ -648,6 +692,8 @@ async def on_favorites_cb(client: Client, callback_query):
         # Telegram limit; the selector restores the appropriate route.
         buttons.append([InlineKeyboardButton(fav['title'][:80], callback_data=f"anime_ix_{index}")])
     user_search_results[user_id] = favorite_results
+    from animedl.core.state import user_search_queries
+    user_search_queries[user_id] = "Favorites"
 
     buttons.append([InlineKeyboardButton("⬅️ ʙᴀᴄᴋ", callback_data="start"), InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ", callback_data="adl_close")])
 
@@ -675,6 +721,10 @@ async def on_episode_select(client: Client, callback_query):
         await callback_query.answer(
             "🔞 18+ access was revoked; download denied.", show_alert=True)
         return
+    entries = user_episodes[user_id].get("episodes") or []
+    if not 0 <= ep_idx < len(entries):
+        await callback_query.answer("❌ This episode is no longer available.", show_alert=True)
+        return
 
     page = ep_idx // 20
     buttons = [
@@ -692,18 +742,39 @@ async def on_episode_select(client: Client, callback_query):
             InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ", callback_data="adl_cancel")
         ]
     ]
+    quality_caption = (
+        f"<blockquote>📥 <b>Download episode {ep_idx + 1}</b>\n"
+        "Select quality:</blockquote>"
+    )
+    quality_card = (
+        ui.head(f"📥 Episode {ep_idx + 1}", level=3)
+        + ui.note("Select a quality, stream link, or batch option.")
+        + rich_thinking()
+    )
     try:
-        await callback_query.edit_message_caption(
-            caption=f"<blockquote>📥 <b>ᴅᴏᴡɴʟᴏᴀᴅ ᴇᴘɪꜱᴏᴅᴇ {ep_idx+1}</b>\nꜱᴇʟᴇᴄᴛ ǫᴜᴀʟɪᴛʏ:</blockquote>",
-            reply_markup=InlineKeyboardMarkup(buttons),
-            parse_mode=ParseMode.HTML
+        updated = await show_card(
+            client, callback_query, quality_card, InlineKeyboardMarkup(buttons)
         )
-    except:
-        await callback_query.edit_message_text(
-            f"<blockquote>📥 <b>ᴅᴏᴡɴʟᴏᴀᴅ ᴇᴘɪꜱᴏᴅᴇ {ep_idx+1}</b>\nꜱᴇʟᴇᴄᴛ ǫᴜᴀʟɪᴛʏ:</blockquote>",
-            reply_markup=InlineKeyboardMarkup(buttons),
-            parse_mode=ParseMode.HTML
-        )
+    except Exception:
+        updated = None
+    if updated is None:
+        try:
+            await callback_query.edit_message_caption(
+                caption=quality_caption, reply_markup=InlineKeyboardMarkup(buttons),
+                parse_mode=ParseMode.HTML,
+            )
+        except MessageNotModified:
+            pass
+        except Exception:
+            try:
+                await callback_query.edit_message_text(
+                    quality_caption, reply_markup=InlineKeyboardMarkup(buttons),
+                    parse_mode=ParseMode.HTML,
+                )
+            except MessageNotModified:
+                pass
+            except Exception:
+                pass
 
     # ── Speed: prefetch the stream resolution in the background NOW, so the
     # quality tap a few seconds later starts downloading instantly ──
@@ -839,10 +910,13 @@ async def on_watch_next(client: Client, callback_query):
             "🔞 18+ access was revoked; download denied.", show_alert=True)
 
     await callback_query.answer("⏭ Starting next episode…")
-    status_msg = await callback_query.message.reply(
-        "<blockquote>⏭ <b>ᴘʀᴇᴘᴀʀɪɴɢ ɴᴇxᴛ ᴇᴘɪsᴏᴅᴇ...</b></blockquote>",
-        parse_mode=ParseMode.HTML,
+    status_msg = await show_card(
+        client, callback_query.message,
+        download_status_card("<blockquote>⏭ <b>Preparing next episode...</b></blockquote>")
+        + rich_thinking(),
     )
+    if status_msg is None:
+        return
     target_chat = int(TARGET_CHAT_ID) if TARGET_CHAT_ID else callback_query.message.chat.id
     await _handle_download(
         client, callback_query.message, urls[idx],
@@ -874,13 +948,18 @@ async def on_ani_search(client: Client, callback_query):
         return await callback_query.answer("❌ ꜱᴇᴀʀᴄʜ ᴇxᴘɪʀᴇᴅ — run /anime again.", show_alert=True)
 
     await callback_query.answer("🔍 Searching…")
-    try:
-        await callback_query.edit_message_caption(
-            caption=f"<blockquote>🔍 <b>ꜱᴇᴀʀᴄʜɪɴɢ <i>{name}</i>...</b></blockquote>",
-            parse_mode=ParseMode.HTML,
-        )
-    except Exception:
-        pass
+    searching_card = (
+        ui.head("🔍 Searching anime", level=3)
+        + ui.note(f"Query: <code>{_esc(name)}</code>")
+        + rich_thinking()
+    )
+    status_msg = await show_card(
+        client, callback_query, searching_card,
+        ui.kb([ui.btn("Cancel", "adl_cancel", icon="❌", color="danger")]),
+        edit=True,
+    )
+    if status_msg is None:
+        return
 
     from animedl.scraper import catalog
     from animedl.core.database import db as _db
@@ -897,34 +976,23 @@ async def on_ani_search(client: Client, callback_query):
     if not results:
         import html as _html
         tried_line = " · ".join(f"{s}: {o}" for s, o in tried)
-        return await callback_query.edit_message_caption(
-            caption=(
-                "<blockquote>❌ ɴᴏ ʀᴇꜰᴜʟᴛꜰ ᴀᴄᴛɪꜱᴇ ᴏɴ ᴀɴꜱ ꜰᴏᴜʀᴄᴇ.</blockquote>\n"
-                f"<blockquote>🔎 {_html.escape(tried_line)}</blockquote>"
-            ),
-            parse_mode=ParseMode.HTML,
+        empty_card = (
+            ui.head("❌ No results found", level=3)
+            + ui.note(f"Query: <code>{_esc(name)}</code><br>Sources tried: {_html.escape(tried_line)}")
+            + rich_thinking()
+        )
+        return await show_card(
+            client, status_msg, empty_card,
+            ui.kb([[ui.btn("Back", "start", icon="⬅️")]]), edit=True,
         )
 
     user_search_results[user_id] = results
-    served_by = "AnimeDL catalog" if active_source == "all" else active_source
-    buttons = []
-    for index, res in enumerate(results[:10]):
-        cb = f"anime_ix_{index}"
-        buttons.append([InlineKeyboardButton(f"{res['title']} ({res.get('type', 'TV')})"[:80], callback_data=cb)])
-    buttons.append([InlineKeyboardButton("❌ ᴄʟᴏsᴇ", callback_data="adl_cancel")])
-
-    try:
-        await callback_query.edit_message_caption(
-            caption=f"<blockquote>📺 <b>ꜱᴇᴀʀᴄʜ ʀᴇsᴜʟᴛꜱ:</b>\nꜱᴇʟᴇᴄᴛ ᴀɴ ᴀɴɪᴍᴇ:</blockquote>\nꜱᴇʀᴠᴇᴅ ʙʏ: {served_by}</blockquote>",
-            reply_markup=InlineKeyboardMarkup(buttons),
-            parse_mode=ParseMode.HTML,
-        )
-    except Exception:
-        await callback_query.message.reply(
-            f"<blockquote>📺 <b>ꜱᴇᴀʀᴄʜ ʀᴇsᴜʟᴛꜱ:</b>\nꜱᴇʟᴇᴄᴛ ᴀɴ ᴀɴɪᴍᴇ:</blockquote>\nꜱᴇʀᴠᴇᴅ ʙʏ: {served_by}</blockquote>",
-            reply_markup=InlineKeyboardMarkup(buttons),
-            parse_mode=ParseMode.HTML,
-        )
+    from animedl.core.state import user_search_queries
+    user_search_queries[user_id] = name
+    await show_card(
+        client, status_msg, search_card(name, results),
+        result_keyboard(results), edit=True,
+    )
 
     # ── Speed: warm episode listings for the top results in the background,
     # so tapping a result shows its episode list instantly ──

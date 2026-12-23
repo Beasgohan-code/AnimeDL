@@ -5,8 +5,9 @@ from animedl.core.database import db
 from config import *
 import logging
 from datetime import datetime, timedelta
-from wzgram.types import InlineKeyboardMarkup
-from animedl.button import Button as InlineKeyboardButton
+from animedl import ui
+from animedl.telegram.rich_cards import show_card
+from richgram import rich_thinking
 
 logger = logging.getLogger(__name__)
 
@@ -73,28 +74,28 @@ async def send_fsub_prompt(client, message):
                         )
                         link = invite.invite_link
 
-                buttons.append([InlineKeyboardButton(text=name, url=link)])
+                buttons.append([ui.btn(name, url=link, icon="🌐")])
 
             except Exception as e:
                 logger.error(f"Error with chat {chat_id}: {e}")
 
         try:
             buttons.append([
-                InlineKeyboardButton(
-                    text='• Jᴏɪɴᴇᴅ •',
-                    url=f"https://t.me/{BOT_USERNAME}?start=start"
+                ui.btn(
+                    "Joined", url=f"https://t.me/{BOT_USERNAME}?start=start",
+                    icon="✅", color="success"
                 )
             ])
         except IndexError:
             pass
 
-        text = "<b>Yᴏᴜ Bᴀᴋᴋᴀᴀ...!! \n\n<blockquote>Jᴏɪɴ ᴍʏ ᴄʜᴀɴɴᴇʟ ᴛᴏ ᴜsᴇ ᴍʏ ᴏᴛʜᴇʀᴡɪsᴇ Yᴏᴜ ᴀʀᴇ ɪɴ ʙɪɢ sʜɪᴛ...!!</blockquote></b>"
-
-        await message.reply_photo(
-            photo=FSUB_PIC,
-            caption=text,
-            reply_markup=InlineKeyboardMarkup(buttons),
+        card = (
+            ui.head("🔒 Join our channel", level=3)
+            + ui.note("Join the required channel to continue using AnimeDL.")
+            + ui.kv([("Channels", str(len(all_channels)))])
+            + rich_thinking()
         )
+        await show_card(client, message, card, ui.kb(*buttons))
 
     except Exception as e:
         logger.error(f"Error in send_fsub_prompt: {e}")

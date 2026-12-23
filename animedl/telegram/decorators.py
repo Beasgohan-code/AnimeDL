@@ -9,8 +9,10 @@ from functools import wraps
 from datetime import datetime, timedelta
 
 from animedl.core.database import db
+import uikit
+from richgram import rich_thinking
 import config
-from config import OWNER_ID, FSUB_LINK_EXPIRY, FSUB_PIC, BOT_USERNAME
+from config import OWNER_ID, FSUB_LINK_EXPIRY, BOT_USERNAME
 
 logger = logging.getLogger(__name__)
 
@@ -198,12 +200,15 @@ async def not_joined(client: Client, message: Message):
         except IndexError:
             pass
 
-        text = "<b>Yᴏᴜ Bᴀᴋᴋᴀᴀ...!! \n\n<blockquote>Jᴏɪɴ ᴍʏ ᴄʜᴀɴɴᴇʟ ᴛᴏ ᴜsᴇ ᴍʏ ᴏᴛʜᴇʀᴡɪsᴇ Yᴏᴜ ᴀʀᴇ ɪɴ ʙɪɢ sʜɪᴛ...!!</blockquote></b>"
-
-        logger.debug(f"Sending final reply photo to user {user_id}")
-        await message.reply_photo(
-            photo=FSUB_PIC,
-            caption=text,
+        card = uikit.panel(
+            "🔒 Join our channel",
+            uikit.note("Join the required channel to continue using AnimeDL.")
+            + rich_thinking(),
+            level=3,
+        )
+        logger.debug(f"Sending final rich reply to user {user_id}")
+        await uikit.reply(
+            message, card, client=client,
             reply_markup=InlineKeyboardMarkup(buttons),
         )
 
