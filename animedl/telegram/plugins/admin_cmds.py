@@ -219,16 +219,27 @@ async def handle_stats(client: Client, message):
     panel = uikit.stats_panel(bot_pairs, uikit.kv(storage_pairs) if storage_pairs else "", sys_pairs, specs_pairs)
     await uikit.edit(sts, panel, client=client)
 
-@Client.on_message(filters.private & filters.command("ping"))
-async def handle_ping(client: Client, message):
-    start_t = time.time()
-    msg = await message.reply("<b>ᴘᴏɴɢ...</b>", parse_mode=ParseMode.HTML)
-    end_t = time.time()
+def _ping_uptime() -> str:
+    """Use the same process-start timestamp as /health and /status."""
+    try:
+        from datetime import datetime
+        from leechbot.utility.helper import getTime
+        from leechbot.utility.variables import BotStats
+        return getTime((datetime.now() - BotStats.start_time).total_seconds())
+    except Exception:
+        return "unknown"
 
-    ping = (end_t - start_t) * 1000
+
+@Client.on_message(filters.command("ping"))
+async def handle_ping(client: Client, message):
+    # perf_counter is unaffected by wall-clock adjustments, so latency stays
+    # accurate even if the host clock changes during the reply.
+    start_t = time.perf_counter()
+    msg = await message.reply("<b>ᴘᴏɴɢ...</b>", parse_mode=ParseMode.HTML)
+    ping = max(0.0, (time.perf_counter() - start_t) * 1000)
+
     quality = "Excellent" if ping < 200 else ("Good" if ping < 500 else ("Average" if ping < 1000 else "Poor"))
-    from animedl.telegram.plugins.callbacks.admin import BOT_START_TIME
-    uptime = time.strftime("%Hʜ %Mᴍ %Sꜱ", time.gmtime(time.time() - BOT_START_TIME))
+    uptime = _ping_uptime()
     try:
         ram = psutil.virtual_memory()
         sys_pairs = [

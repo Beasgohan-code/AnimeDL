@@ -3,8 +3,13 @@ import time
 import asyncio
 from datetime import date, timedelta
 
-# Store the time the module was loaded as a proxy for bot start time
-BOT_START_TIME = time.time()
+# Use the merged process start time when available. Plugin loading happens
+# after startup, so module-import time would incorrectly reset the uptime.
+try:
+    from leechbot.utility.variables import BotStats
+    BOT_START_TIME = BotStats.start_time.timestamp()
+except Exception:
+    BOT_START_TIME = time.time()
 import logging
 
 # State dictionary to store what the admin is doing next
