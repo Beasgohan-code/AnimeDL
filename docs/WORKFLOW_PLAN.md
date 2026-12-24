@@ -86,7 +86,7 @@ Explicitly out of scope: DRM circumvention or access-control bypass.
 ## 4. Step 1 implementation status
 
 Built (verified by tests with mock provider shapes, see
-`tests/test_media_options.py`):
+`tests/test_media_selection.py`):
 
 - `anime_sources/media.py`: `normalize()` turns resolved streams and subtitles
   into `MediaOptions`; `resolve_media_options()` uses the same
