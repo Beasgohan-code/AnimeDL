@@ -254,9 +254,13 @@ def YouTubeDL(url: str, loop=None):
         "merge_output_format": "mp4" if not is_audio_only else None,
         "writethumbnail": True,
         "concurrent_fragment_downloads": 16,
-        "retries": 6,
-        "fragment_retries": 12,
+        "retries": 10,
+        "fragment_retries": 20,
+        "extractor_retries": 3,
+        "file_access_retries": 5,
+        "continuedl": True,
         "socket_timeout": 25,
+        "impersonate": "chrome",
         "overwrites": True,
         "progress_hooks": [_make_progress_hook(loop)],
         "writesubtitles": True,
@@ -286,6 +290,7 @@ def YouTubeDL(url: str, loop=None):
                 "aria2c": [
                     "-x", "16", "-s", "16", "-k", "1M",
                     "--file-allocation=none", "--console-log-level=warn",
+                    "--max-tries=5", "--retry-wait=2", "--summary-interval=0",
                 ]
             }
     except Exception:

@@ -148,11 +148,13 @@ def _build_command(url: str, headers: list, out: str, bandwidth_limit: str) -> l
             "-k1M",
             "--seed-time=0",
             "--summary-interval=1",
-            "--max-tries=3",
+            "--max-tries=5",
+            "--retry-wait=2",
+            "--continue=true",
             "--max-concurrent-downloads=5",
             "--console-log-level=notice",
             "--optimize-concurrent-downloads=true",
-            "--file-allocation=prealloc",
+            "--file-allocation=none",
         ]
 
     # Bandwidth limit
@@ -261,56 +263,56 @@ def get_Aria2c_Name(link: str) -> str:
 # =============================================================================
 # Progress Parsing
 # =============================================================================
+_ARIA2_LINE = re.compile(
+    r"\[#\w+\s+(?P<done>[\d.]+[KMGT]?i?B)/(?P<total>[\d.]+[KMGT]?i?B)"
+    r"\((?P<pct>\d+(?:\.\d+)?)%\)"
+    r"(?:\s+CN:\d+)?(?:\s+DL:(?P<speed>[\d.]+[KMGT]?i?B))?"
+    r"(?:\s+ETA:(?P<eta>[0-9]+[smhd]?))?"
+)
+
+
+def _aria_bytes(value: str) -> float:
+    found = re.fullmatch(r"([\d.]+)\s*([KMGT]?)i?B", str(value or "").strip(), re.I)
+    if not found:
+        return 0.0
+    factor = {"": 1, "K": 1024, "M": 1024 ** 2, "G": 1024 ** 3, "T": 1024 ** 4}
+    return float(found.group(1)) * factor.get(found.group(2).upper(), 1)
+
+
+def _norm_aria_size(value: str) -> str:
+    return str(value or "").replace("iB", "B")
+
+
 async def on_output(output: str):
-    """Parse aria2c console output and update the status bar."""
-    total_size = "0B"
-    progress_percentage = "0B"
-    downloaded_bytes = "0B"
-    eta = "0s"
-
+    """Parse aria2c summary lines and update the status bar."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", str(output or ""))
+    match = _ARIA2_LINE.search(text)
+    if not match:
+        return
     try:
-        if "ETA:" in output:
-            parts = output.split()
-            total_size = parts[1].split("/")[1].split("(")[0]
-            progress_percentage = parts[1][parts[1].find("(") + 1:parts[1].find(")")]
-            downloaded_bytes = parts[1].split("/")[0]
-            eta = parts[4].split(":")[1][:-1]
+        done_bytes = _norm_aria_size(match.group("done"))
+        total_size = _norm_aria_size(match.group("total"))
+        percentage = int(float(match.group("pct")))
     except Exception:
         return
-
-    # Extract numeric percentage
-    try:
-        percentage = float(re.findall(r"\d+\.\d+|\d+", progress_percentage)[0])
-    except Exception:
-        percentage = 0
-
-    # Extract downloaded amount
-    try:
-        down = float(re.findall(r"\d+\.\d+|\d+", downloaded_bytes)[0])
-        down_unit = re.findall(r"[a-zA-Z]+", downloaded_bytes)[0]
-    except Exception:
-        return
-
-    spd_map = {"G": 3, "M": 2, "K": 1}
-    spd = spd_map.get(down_unit[0], 0) if down_unit else 0
-
     elapsed = max((datetime.now() - BotTimes.task_start).total_seconds(), 0.01)
-
-    # Dead link detection
     if elapsed >= 270 and not Aria2c.link_info:
         logger.warning("Failed to get download info after 270s — possible dead link")
-
-    if total_size != "0B":
-        Aria2c.link_info = True
-        current_speed = (down * (1024 ** spd)) / elapsed
-        speed_string = f"{sizeUnit(current_speed)}/s"
-
-        await status_bar(
-            Messages.status_head,
-            speed_string,
-            int(percentage),
-            eta,
-            downloaded_bytes,
-            total_size,
-            "Aria2c ⚡",
-        )
+    if done_bytes == "0B" and percentage <= 0:
+        return
+    Aria2c.link_info = True
+    speed_raw = match.group("speed")
+    if speed_raw:
+        speed_string = f"{_norm_aria_size(speed_raw)}/s"
+    else:
+        speed_string = f"{sizeUnit(_aria_bytes(done_bytes) / elapsed)}/s"
+    eta = match.group("eta") or "—"
+    await status_bar(
+        Messages.status_head,
+        speed_string,
+        percentage,
+        eta,
+        done_bytes,
+        total_size,
+        "Aria2c ⚡",
+    )

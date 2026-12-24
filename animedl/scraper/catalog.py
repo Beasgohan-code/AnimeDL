@@ -6,6 +6,7 @@ scrapers, while giving the bot one consistent result shape.
 """
 from __future__ import annotations
 
+import time
 import asyncio
 import json
 import logging
@@ -699,6 +700,15 @@ def _quality_format(quality: str) -> str:
     return f"bv*[height<={height}]+ba/b[height<={height}]/b"
 
 
+def _fmt_size(value: float) -> str:
+    value = float(value or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{int(value)} B" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} TB"
+
+
 def _is_direct_file(url: str) -> bool:
     path = urlsplit(url).path.rstrip("/").lower()
     return path.endswith((".mp4", ".webm", ".mkv", ".mov", ".avi", ".m4v", ".flv", ".ts"))
@@ -716,8 +726,9 @@ def _aria2_download(url: str, folder: Path, headers: dict[str, str],
     command = [
         executable, "--continue=true", "--allow-overwrite=true",
         "--auto-file-renaming=false", "--max-connection-per-server=16",
-        "--split=16", "--min-split-size=1M", "--console-log-level=warn",
+        "--split=16", "--min-split-size=1M", "--console-log-level=notice",
         "--max-tries=5", "--retry-wait=2", "--file-allocation=none",
+        "--summary-interval=1", "--download-result=hide",
         "--dir", str(folder), "--out", output.name,
     ]
     for key, value in (headers or {}).items():
@@ -726,12 +737,42 @@ def _aria2_download(url: str, folder: Path, headers: dict[str, str],
     command.append(url)
     if progress:
         progress({"status": "Downloading with 16 connections", "title": url})
+    summary_re = re.compile(
+        r"\[#\w+\s+([\d.]+[KMGT]?i?B)/([\d.]+[KMGT]?i?B)\((\d+(?:\.\d+)?)%\)"
+        r"(?:\s+CN:\d+)?(?:\s+DL:([\d.]+[KMGT]?i?B))?"
+    )
+    tail = []
     try:
-        result = subprocess.run(command, capture_output=True, timeout=900)
+        proc = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, errors="ignore", bufsize=1,
+        )
+        deadline = time.monotonic() + 900
+        for line in proc.stdout or []:
+            tail.append(line)
+            if len(tail) > 10:
+                tail.pop(0)
+            if progress:
+                clean = re.sub(r"\x1b\[[0-9;]*m", "", line)
+                found = summary_re.search(clean)
+                if found:
+                    done = found.group(1).replace("iB", "B")
+                    total = found.group(2).replace("iB", "B")
+                    pct = float(found.group(3))
+                    speed_raw = found.group(4)
+                    payload = {"percent": f"{pct:.1f}%", "downloaded": done,
+                               "total": total, "title": url}
+                    if speed_raw:
+                        payload["speed"] = speed_raw.replace("iB", "B") + "/s"
+                    progress(payload)
+            if time.monotonic() > deadline:
+                proc.kill()
+                raise RuntimeError("aria2c timed out")
+        code = proc.wait()
     except Exception as exc:
         raise RuntimeError(f"aria2c failed: {exc}") from exc
-    if result.returncode != 0 or not output.exists() or output.stat().st_size <= 1024:
-        detail = result.stderr.decode("utf-8", "ignore")[-300:]
+    if code != 0 or not output.exists() or output.stat().st_size <= 1024:
+        detail = "".join(tail)[-300:]
         raise RuntimeError(f"aria2c could not download the file: {detail}")
     if progress:
         progress({"finished": True, "filename": str(output), "title": url})
@@ -751,6 +792,8 @@ def _requests_download(url: str, folder: Path, headers: dict[str, str],
     merged.update({k: v for k, v in (headers or {}).items() if v})
     if progress:
         progress({"status": "Downloading directly", "title": url})
+    started = time.monotonic()
+    last_report = 0.0
     try:
         with requests.get(url, headers=merged, stream=True, timeout=(10, 60)) as response:
             response.raise_for_status()
@@ -763,9 +806,16 @@ def _requests_download(url: str, folder: Path, headers: dict[str, str],
                     handle.write(chunk)
                     done += len(chunk)
                     if progress:
-                        percent = (done / total * 100) if total else 0
-                        progress({"percent": f"{percent:.1f}%", "downloaded": str(done),
-                                  "total": str(total), "title": url})
+                        now = time.monotonic()
+                        if now - last_report >= 0.5:
+                            elapsed = max(now - started, 0.01)
+                            percent = (done / total * 100) if total else 0
+                            progress({"percent": f"{percent:.1f}%",
+                                      "downloaded": _fmt_size(done),
+                                      "total": _fmt_size(total) if total else "",
+                                      "speed": f"{_fmt_size(done / elapsed)}/s",
+                                      "title": url})
+                            last_report = now
     except Exception as exc:
         raise RuntimeError(f"direct download failed: {exc}") from exc
     if not output.exists() or output.stat().st_size <= 1024:
@@ -788,6 +838,8 @@ def _curl_stream_download(url: str, folder: Path, headers: dict[str, str],
     merged.update({k: v for k, v in (headers or {}).items() if v})
     if progress:
         progress({"status": "Downloading with browser profile", "title": url})
+    started = time.monotonic()
+    last_report = 0.0
     try:
         with curl_requests.get(url, headers=merged, stream=True, timeout=(10, 60),
                                impersonate="chrome124") as response:
@@ -802,9 +854,16 @@ def _curl_stream_download(url: str, folder: Path, headers: dict[str, str],
                     handle.write(chunk)
                     done += len(chunk)
                     if progress:
-                        percent = (done / total * 100) if total else 0
-                        progress({"percent": f"{percent:.1f}%", "downloaded": str(done),
-                                  "total": str(total), "title": url})
+                        now = time.monotonic()
+                        if now - last_report >= 0.5:
+                            elapsed = max(now - started, 0.01)
+                            percent = (done / total * 100) if total else 0
+                            progress({"percent": f"{percent:.1f}%",
+                                      "downloaded": _fmt_size(done),
+                                      "total": _fmt_size(total) if total else "",
+                                      "speed": f"{_fmt_size(done / elapsed)}/s",
+                                      "title": url})
+                            last_report = now
     except Exception as exc:
         raise RuntimeError(f"browser-profile download failed: {exc}") from exc
     if not output.exists() or output.stat().st_size <= 1024:
@@ -954,8 +1013,14 @@ async def download_episode(sid: str, episode: str, quality: str = "auto", title:
     errors = []
     site = anime_sites.SITES.get(str(sid).split(":", 1)[0])
     base_ref = (getattr(site, "base_url", "") or "") if site else ""
-    for url in sources[:12]:
+    attempts = list(sources[:12])
+    for index, url in enumerate(attempts, 1):
         try:
+            if progress and index > 1:
+                progress({
+                    "status": f"Trying next source ({index}/{len(attempts)})…",
+                    "title": title or f"{sid} {episode}",
+                })
             headers = dict(HEADERS)
             direct_url = urlsplit(url).path.rstrip("/").lower().endswith(
                 (".mp4", ".m3u8", ".webm", ".mpd", ".mkv", ".m4v", ".flv", ".ts"))

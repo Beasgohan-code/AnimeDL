@@ -276,11 +276,18 @@ def _transfer_progress(title, percent, speed, downloaded, total, *, upload=False
     """
     from animedl.core.progress import format_eta
 
-    def display(value, fallback="Unknown"):
+    def display(value, fallback="—"):
         value = str(value or "").strip()
         return fallback if not value or value == "-" else value
 
-    eta = format_eta(speed, downloaded, total) or "Calculating…"
+    speed_text = display(speed)
+    computed_eta = format_eta(speed, downloaded, total)
+    if computed_eta:
+        eta = computed_eta
+    elif speed_text not in ("—", "0 MB/s", "0 B/s"):
+        eta = "Calculating…"
+    else:
+        eta = "—"
 
     # Keep an explicitly configured legacy template working for existing
     # installations.
@@ -298,21 +305,37 @@ def _transfer_progress(title, percent, speed, downloaded, total, *, upload=False
         except (KeyError, ValueError):
             pass
 
-    heading = "📤 Uploading…" if upload else _LIVE_TITLE
     pct = uikit.clamp_percent(percent)
-    size = display(downloaded)
-    if display(total, "") and display(total, "") != "Unknown":
-        size = f"{size} / {display(total)}"
+    finished_no_stats = upload and pct >= 99.5 and speed_text in ("—", "0 MB/s", "0 B/s")
+    if finished_no_stats:
+        heading = "✅ Upload complete"
+    else:
+        heading = "📤 Uploading…" if upload else _LIVE_TITLE
+    raw_done = display(downloaded, "")
+    raw_total = display(total, "")
+    if raw_done and raw_total:
+        size = f"{raw_done} / {raw_total}"
+    elif raw_done:
+        size = raw_done
+    elif raw_total:
+        size = f"— / {raw_total}"
+    else:
+        size = "—"
     lines = [
         f"<b>{heading}</b>",
         "",
         f"📄 {uikit.esc(title or 'Anime episode')}",
         "",
         f"<code>{_live_bar(pct)}</code> <b>{pct:.1f}%</b>",
-        "",
-        f"💾 {uikit.esc(size)}",
-        f"⚡ {uikit.esc(display(speed))} · ⏳ {uikit.esc(eta)}",
     ]
+    if finished_no_stats:
+        lines += ["", f"💾 {uikit.esc(size)}"]
+    else:
+        lines += [
+            "",
+            f"💾 {uikit.esc(size)}",
+            f"⚡ {uikit.esc(speed_text)} · ⏳ {uikit.esc(eta)}",
+        ]
     if note:
         lines += ["", f"<i>{uikit.esc(uikit.neutralize_engines(note))}</i>"]
     card = _LiveCard(uikit.clamp_html("\n".join(lines)))
@@ -1075,13 +1098,16 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
 
                             # Publish live progress to the web console
                             try:
+                                from animedl.core.progress import format_eta
                                 import console_api
                                 console_api.set_progress(
                                     percent=pct,
                                     speed=str(primary.get("speed") or ""),
+                                    eta=format_eta(primary.get("speed"), primary.get("downloaded"),
+                                                   primary.get("total")),
                                     downloaded=str(primary.get("downloaded") or ""),
                                     total=str(primary.get("total") or ""),
-                                    engine="N_m3u8DL-RE", name=current_episode_title,
+                                    engine="transfer", name=current_episode_title,
                                 )
                             except Exception:
                                 pass
@@ -1114,6 +1140,17 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                         text = f"<blockquote>📤 <b>ᴜᴘʟᴏᴀᴅᴇᴅ {len(uploaded_messages)} ᴇᴘɪꜱᴏᴅᴇ(ꜱ)</b>\nᴡᴀɪᴛɪɴɢ ғᴏʀ ɴᴇxᴛ...</blockquote>"
                     elif 'uploading' in info:
                         up = info['uploading']
+                        try:
+                            from animedl.core.progress import format_eta
+                            import console_api
+                            console_api.set_progress(
+                                percent=up.get('percent'), speed=up.get('speed') or "",
+                                eta=format_eta(up.get('speed'), up.get('current'), up.get('total')),
+                                downloaded=up.get('current') or "", total=up.get('total') or "",
+                                engine="upload", name=up.get('title') or current_episode_title,
+                            )
+                        except Exception:
+                            pass
                         text = _transfer_progress(
                             up.get('title'), up.get('percent'), up.get('speed'),
                             up.get('current'), up.get('total'), upload=True,

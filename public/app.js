@@ -473,7 +473,7 @@
           <div class="task-mode">
             <span class="chip acc">${icon("i-bolt")}${esc(t.mode || "transfer")}</span>
             ${t.type ? `<span class="chip">${esc(t.type)}</span>` : ""}
-            <span class="chip">live transfer</span>
+            <span class="chip">${hasPct ? `${Math.round(pct)}% done` : "live transfer"}</span>
           </div>
           <div class="task-name" title="${esc(t.name || "")}">${esc(t.name || "Untitled transfer")}</div>
           <div class="progress ${hasPct ? "" : "indet"}" style="margin-top:12px">

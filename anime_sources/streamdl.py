@@ -203,7 +203,8 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
             ffmpeg_bin = find_ffmpeg() or "ffmpeg"
         except Exception:  # noqa: BLE001
             ffmpeg_bin = "ffmpeg"
-        cmd = [ffmpeg_bin, "-y", *ff_header_args, "-i", stream_url,
+        cmd = [ffmpeg_bin, "-y", "-reconnect", "1", "-reconnect_streamed", "1",
+               "-reconnect_delay_max", "5", *ff_header_args, "-i", stream_url,
                "-c", "copy", str(task_dir / f"{save_name}.mkv")]
 
     progress_queue.put({"status": f"📥 Downloading: {title}"})
@@ -291,7 +292,8 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
         # _ffmpeg_header_args also combines multiple headers into one value.
         try:
             proc = subprocess.run(
-                [ff_retry, "-y", *ff_header_args, "-i", stream_url, "-c", "copy",
+                [ff_retry, "-y", "-reconnect", "1", "-reconnect_streamed", "1",
+                 "-reconnect_delay_max", "5", *ff_header_args, "-i", stream_url, "-c", "copy",
                  str(task_dir / f"{save_name}.mkv")],
                 capture_output=True, text=True, env=env, cwd=str(task_dir),
             )

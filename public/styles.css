@@ -496,14 +496,16 @@ code, .mono { font-family: var(--mono); font-size: 0.9em; }
    10. Progress + gauges
    -------------------------------------------------------------------------- */
 .progress {
-  height: 9px; border-radius: 99px; overflow: hidden;
+  height: 10px; border-radius: 99px; overflow: hidden;
   background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
   position: relative;
 }
 .progress > i {
   display: block; height: 100%;
   border-radius: 99px;
   background: linear-gradient(90deg, var(--acc), var(--acc-2));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--acc) 35%, transparent);
   transition: width 0.7s var(--ease);
   position: relative;
   overflow: hidden;
@@ -1167,4 +1169,9 @@ input[type="url"]:focus { outline: none; border-color: var(--acc); box-shadow: 0
   .setting { align-items: flex-start; flex-wrap: wrap; }
   .row-meta { flex: 0 1 auto; margin-left: 0; }
   .anime-pagination { justify-content: center; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress > i::after, .progress.indet > i { animation: none; }
+  .progress > i { transition: none; }
 }
