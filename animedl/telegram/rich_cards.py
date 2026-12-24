@@ -85,7 +85,7 @@ def help_pages(user=None) -> list[str]:
             )
         card = (
             uikit.heading(f"📖 {group}", level=3)
-            + uikit.note(f"Page {index + 1}/{total} · all available commands")
+            + uikit.note(f"Page {index + 1}/{total} · {len(dict(groups)[group])} commands in this section")
             + greeting
             + uikit.kv(rows)
             + (rich_thinking() if index == 0 else "")
