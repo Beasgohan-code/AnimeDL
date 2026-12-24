@@ -118,6 +118,19 @@ class _PromptMessage:
         return None
 
 
+def _capture_uikit_edit(monkeypatch):
+    """not_joined now edits through uikit.edit; record the HTML it sends."""
+    import uikit
+    captured = []
+
+    async def fake_edit(target, html_text, client=None, **kwargs):
+        captured.append(html_text)
+        return target
+
+    monkeypatch.setattr(uikit, "edit", fake_edit)
+    return captured
+
+
 class _InvalidChannelClient:
     async def get_chat_member(self, *args, **kwargs):
         raise RuntimeError("not a member")
@@ -135,12 +148,13 @@ def test_not_joined_channel_error_uses_godgohan(monkeypatch):
         return [-1001234567890]
 
     monkeypatch.setattr(decorators.db, "show_channels", invalid_channel)
+    edits = _capture_uikit_edit(monkeypatch)
     message = _PromptMessage()
     run(decorators.not_joined(_InvalidChannelClient(), message))
 
-    assert len(message.temp.edits) == 1
-    assert "@Godgohan" in message.temp.edits[0]
-    assert "CHANNEL_INVALID" in message.temp.edits[0]
+    assert len(edits) == 1
+    assert "@Godgohan" in edits[0]
+    assert "CHANNEL_INVALID" in edits[0]
 
 
 def test_not_joined_outer_error_uses_godgohan(monkeypatch):
@@ -152,9 +166,28 @@ def test_not_joined_outer_error_uses_godgohan(monkeypatch):
         raise RuntimeError("CHANNEL_INVALID")
 
     monkeypatch.setattr(decorators.db, "show_channels", broken_channel_list)
+    edits = _capture_uikit_edit(monkeypatch)
     message = _PromptMessage()
     run(decorators.not_joined(object(), message))
 
-    assert len(message.temp.edits) == 1
-    assert "@Godgohan" in message.temp.edits[0]
-    assert "CHANNEL_INVALID" in message.temp.edits[0]
+    assert len(edits) == 1
+    assert "@Godgohan" in edits[0]
+    assert "CHANNEL_INVALID" in edits[0]
+
+
+def test_not_joined_error_reason_is_escaped(monkeypatch):
+    """Regression: an exception with '<' or '&' broke the HTML of the error card."""
+    from animedl.telegram import decorators
+
+    monkeypatch.setattr(decorators.config, "DEVELOPER_CONTACT", "@Godgohan")
+
+    async def broken_channel_list():
+        raise RuntimeError("bad <b>chat</b> & more")
+
+    monkeypatch.setattr(decorators.db, "show_channels", broken_channel_list)
+    edits = _capture_uikit_edit(monkeypatch)
+    message = _PromptMessage()
+    run(decorators.not_joined(object(), message))
+
+    assert "bad &lt;b&gt;chat&lt;/b&gt; &amp; more" in edits[0]
+    assert "<b>chat</b>" not in edits[0]

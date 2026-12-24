@@ -36,12 +36,19 @@ def check_ban(func):
                 _sup = config.support_url()
                 keyboard = (
                     InlineKeyboardMarkup(
-                        [[InlineKeyboardButton("Cᴏɴᴛᴀᴄᴛ ʜᴇʀᴇ...!!", url=_sup)]]
+                        [[InlineKeyboardButton("Contact support", url=_sup)]]
                     ) if _sup else None
                 )
-                await message.reply_text(
-                    "Wᴛғ ʏᴏᴜ ᴀʀᴇ ʙᴀɴɴᴇᴅ ғʀᴏᴍ ᴜsɪɴɢ ᴍᴇ ʙʏ ᴏᴜʀ ᴀᴅᴍɪɴ/ᴏᴡɴᴇʀ. Iғ ʏᴏᴜ ᴛʜɪɴᴋs ɪᴛ's ᴍɪsᴛᴀᴋᴇ ᴄʟɪᴄᴋ ᴏɴ ᴄᴏɴᴛᴀᴄᴛ ʜᴇʀᴇ...!!",
-                    reply_markup=keyboard
+                await uikit.reply(
+                    message,
+                    uikit.panel(
+                        "🚫 Access restricted",
+                        uikit.note("You are banned from using this bot by an admin or the owner. "
+                                   "If you think this is a mistake, contact support."),
+                        level=3,
+                    ),
+                    client=client,
+                    reply_markup=keyboard,
                 )
                 return
 
@@ -116,9 +123,19 @@ def check_fsub(func):
             return
     return wrapper
 
+def _fsub_error_html(err) -> str:
+    """Error card for the force-subscribe check. The reason is escaped: it can contain '<' or '&'."""
+    return uikit.panel(
+        "❌ Something went wrong",
+        uikit.note(f"Please contact the developer to fix this: {config.DEVELOPER_CONTACT}"),
+        uikit.details("Reason", f"<pre>{uikit.esc(str(err))}</pre>"),
+        level=3,
+    )
+
+
 async def not_joined(client: Client, message: Message):
     logger.debug(f"not_joined function called for user {message.from_user.id}")
-    temp = await message.reply("<b>ᴡᴀɪᴛ ᴀ sᴇᴄ..</b>")
+    temp = await message.reply("<b>⏳ One moment…</b>")
 
     # Add a check to ensure temp message exists before proceeding
     if not temp:
@@ -185,17 +202,14 @@ async def not_joined(client: Client, message: Message):
 
                 except Exception as e:
                     logger.error(f"Error with chat {chat_id}: {e}")
-                    await temp.edit(
-                        f"<b>! Eʀʀᴏʀ, Cᴏɴᴛᴀᴄᴛ ᴅᴇᴠᴇʟᴏᴘᴇʀ ᴛᴏ sᴏʟᴠᴇ ᴛʜᴇ ɪssᴜᴇs {config.DEVELOPER_CONTACT}</b>\n"
-                        f"<blockquote expandable><b>Rᴇᴀsᴏɴ:</b> {e}</blockquote>"
-                    )
+                    await uikit.edit(temp, _fsub_error_html(e), client=client)
                     return
 
         try:
             if len(message.command) > 1:
                 buttons.append([
                     InlineKeyboardButton(
-                        text='• Jᴏɪɴᴇᴅ •',
+                        text="✅ I've joined",
                         url=f"https://t.me/{BOT_USERNAME}?start={message.command[1]}"
                     )
                 ])
@@ -218,7 +232,4 @@ async def not_joined(client: Client, message: Message):
 
     except Exception as e:
         logger.error(f"Final Error in not_joined: {e}")
-        await temp.edit(
-            f"<b>! Eʀʀᴏʀ, Cᴏɴᴛᴀᴄᴛ ᴅᴇᴠᴇʟᴏᴘᴇʀ ᴛᴏ sᴏʟᴠᴇ ᴛʜᴇ ɪssᴜᴇs {config.DEVELOPER_CONTACT}</b>\n"
-            f"<blockquote expandable><b>Rᴇᴀsᴏɴ:</b> {e}</blockquote>"
-        )
+        await uikit.edit(temp, _fsub_error_html(e), client=client)
