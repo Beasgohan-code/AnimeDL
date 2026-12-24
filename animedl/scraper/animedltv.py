@@ -1,3 +1,4 @@
+import html as html_lib
 import logging
 from animedl.core.proxy import get_random_proxy, get_proxy_dict
 from pathlib import Path
@@ -380,7 +381,7 @@ class LegacyAnimeTVDownloader:
         data = all_data.get('sub') or all_data.get('dub')
         m3u8_url = data['sources'][0]['file']
 
-        self.progress_queue.put({'status': f"📥 **Downloading: {final_name} [{qual_str}p]**\nPlease wait..."})
+        self.progress_queue.put({'status': f"📥 **Downloading: {html_lib.escape(str(final_name), quote=False)} [{html_lib.escape(str(qual_str), quote=False)}p]**\nPlease wait..."})
 
         def run_n_m3u8dl(url, save_name, dl_type='sub', quality="auto"):
             cmd = [
@@ -565,7 +566,7 @@ class LegacyAnimeTVDownloader:
             self.progress_queue.put({'finished': True, 'filename': str(final_file), 'title': base_filename})
             return True
 
-        self.progress_queue.put({'status': f"🎬 **Merging Tracks for: {ep_title}**\nPlease wait..."})
+        self.progress_queue.put({'status': f"🎬 **Merging Tracks for: {html_lib.escape(str(ep_title), quote=False)}**\nPlease wait..."})
 
         cmd = [ffmpeg_exe, '-y']
 

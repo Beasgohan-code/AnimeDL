@@ -554,12 +554,20 @@ def result_details_card(row: dict, info: dict | None = None) -> str:
     return result_details_pages(row, info)[0]
 
 
-def result_details_keyboard(index: int, row: dict, page: int = 0, pages: int = 1):
+def result_details_keyboard(index: int, row: dict, page: int = 0, pages: int = 1, info: dict | None = None):
     """Actions for a details card; episode callbacks stay backwards compatible."""
-    data = merge_result(row)
+    data = merge_result(row, info)
     buttons = []
-    source_url = safe_http_url(data.get("canonical") or data.get("url"))
-    cover_url = safe_http_url(data.get("cover") or data.get("image"))
+    source_url = ""
+    for key in ("canonical", "canonical_url", "link", "url"):
+        source_url = safe_http_url(data.get(key))
+        if source_url:
+            break
+    cover_url = ""
+    for key in ("cover", "cover_url", "poster", "thumbnail", "thumb", "image"):
+        cover_url = safe_http_url(data.get(key))
+        if cover_url:
+            break
     if source_url:
         buttons.append([ui.btn("Open source", url=source_url, icon="↗️")])
     if cover_url:
@@ -589,12 +597,28 @@ def _short_plain(value, limit: int) -> str:
     return text if len(text) <= limit else text[:max(1, limit - 1)] + "…"
 
 
+_LEGACY_BOLD_RE = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", re.S)
+
+
+def _legacy_markdown_bold(value) -> str:
+    """Convert legacy worker ``**bold**`` markers to Telegram HTML.
+
+    Older scrapers still emit Markdown bold inside status fragments.  The
+    rich client receives HTML, and the classic fallback does not interpret
+    Markdown either, so leaving these markers untouched displays literal
+    asterisks to users.
+    """
+    return _LEGACY_BOLD_RE.sub(r"<b>\1</b>", str(value or ""))
+
+
 def download_status_card(text: str, title: str = "📥 Download") -> str:
     """Wrap a status fragment in the shared rich download layout.
 
     Legacy workers sometimes put implementation names in a status fragment.
     Clean that fragment here rather than changing their internal protocols.
     """
+    text = _legacy_markdown_bold(text)
+    title = _legacy_markdown_bold(title)
     # Leave room for the heading and footer so a long error/title cannot push
     # the useful status out of the bounded card.
     body = uikit.clamp_html(
@@ -615,7 +639,7 @@ def progress_card(title: str, status: str, percent: float = 0, pairs=()) -> str:
         if not re.search(r"\b(engine|handler|technology|framework|module)\b", str(key), re.I)
     ]
     status_body = uikit.clamp_html(
-        uikit.neutralize_engines(status), 700,
+        uikit.neutralize_engines(_legacy_markdown_bold(status)), 700,
     )
     body = (
         uikit.note(status_body)
@@ -623,7 +647,7 @@ def progress_card(title: str, status: str, percent: float = 0, pairs=()) -> str:
         + (uikit.kv(clean_pairs) if clean_pairs else "")
     )
     card = uikit.panel(
-        uikit.neutralize_engines(title), body, level=3,
+        uikit.neutralize_engines(_legacy_markdown_bold(title)), body, level=3,
     )
     return uikit.clamp_html(card)
 
@@ -683,8 +707,43 @@ async def show_card(client, target, html_text: str, markup=None, *, picture=None
     after the replacement was delivered successfully.  ``edit=True`` is used
     for status messages that already exist; ordinary commands still reply.
     """
+    markup = ui.premium_markup(markup)
+    classic_markup = ui.standard_markup(markup)
     is_callback = hasattr(target, "data") and getattr(target, "message", None) is not None
     message = target.message if is_callback else (target if edit else None)
+    if picture:
+        # ``uikit`` deliberately handles text/rich messages only.  The older
+        # UI helper already implements photo delivery with a rich/text
+        # fallback; use it solely for callers that explicitly provide artwork.
+        # Replace the old card only after the new one was delivered.
+        old_message = message
+        try:
+            if hasattr(target, "data"):
+                destination = (
+                    message.chat.id if message is not None else target.from_user.id
+                )
+                reply_to = getattr(message, "id", None) if message is not None else None
+            elif hasattr(target, "chat"):
+                destination = target.chat.id
+                reply_to = getattr(target, "id", None)
+            else:
+                destination = target
+                reply_to = None
+            sent = await ui.send(
+                client, destination, html_text, markup, picture,
+                reply_to=reply_to,
+            )
+            if sent is not None:
+                if old_message is not None:
+                    try:
+                        await old_message.delete()
+                    except Exception:
+                        pass
+                return sent
+        except Exception:
+            # Fall through to the established text card if a photo client or
+            # artwork URL is unavailable.
+            pass
     if message is not None:
         edited = await uikit.edit(message, html_text, client=client, reply_markup=markup)
         if edited is not None:
@@ -697,7 +756,7 @@ async def show_card(client, target, html_text: str, markup=None, *, picture=None
             try:
                 result = await message.edit_text(
                     _classic_fallback(html_text), parse_mode=ParseMode.HTML,
-                    reply_markup=markup,
+                    reply_markup=classic_markup,
                 )
                 # Some clients return None for a successful/no-op edit.  That
                 # is different from an exception; don't send a duplicate card.
@@ -712,7 +771,7 @@ async def show_card(client, target, html_text: str, markup=None, *, picture=None
             try:
                 sent = await message.reply(
                     _classic_fallback(html_text), parse_mode=ParseMode.HTML,
-                    reply_markup=markup,
+                    reply_markup=classic_markup,
                 )
             except Exception:
                 sent = None
@@ -730,7 +789,7 @@ async def show_card(client, target, html_text: str, markup=None, *, picture=None
         try:
             return await target.reply(
                 _classic_fallback(html_text), parse_mode=ParseMode.HTML,
-                reply_markup=markup,
+                reply_markup=classic_markup,
             )
         except Exception:
             return None

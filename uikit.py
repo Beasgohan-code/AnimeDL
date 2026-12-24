@@ -279,7 +279,7 @@ def progress_panel(head_html: str, percentage: float, speed: str, eta: str,
     rows = kv([
         ("⚡ Speed", code(_progress_value(speed))),
         ("⏳ ETA", code(_progress_value(eta))),
-        ("📦 Size", size_html),
+        ("📦 Done / remaining", size_html),
     ])
     safe_head = clamp_html(neutralize_engines(head_html), 700)
     return clamp_html(
@@ -349,11 +349,44 @@ def _delivery_html(html_text: str) -> str:
     return premium(html_text)
 
 
+def _delivery_markup(markup):
+    from animedl.ui import premium_markup
+    return premium_markup(markup)
+
+
+def _prepare_delivery(kwargs: dict) -> dict:
+    """Normalize both supported reply-markup keyword spellings."""
+    for key in ("reply_markup", "markup"):
+        if key in kwargs:
+            kwargs[key] = _delivery_markup(kwargs[key])
+    return kwargs
+
+
+def _standard_delivery_kwargs(kwargs: dict):
+    """Copy delivery kwargs with any custom button IDs removed."""
+    from animedl.ui import standard_markup
+    updated = kwargs.copy()
+    changed = False
+    for key in ("reply_markup", "markup"):
+        if key not in updated:
+            continue
+        standard = standard_markup(updated[key])
+        if standard is not updated[key]:
+            updated[key] = standard
+            changed = True
+    return updated if changed else None
+
+
 async def send(client, chat_id, html_text: str, **kwargs):
     limit = _limit_for(kwargs)
-    return await richgram.rich_send(
-        client, chat_id, _delivery_html(clamp_html(html_text, limit)), **kwargs
-    )
+    kwargs = _prepare_delivery(kwargs)
+    html = _delivery_html(clamp_html(html_text, limit))
+    result = await richgram.rich_send(client, chat_id, html, **kwargs)
+    if result is None:
+        retry = _standard_delivery_kwargs(kwargs)
+        if retry is not None:
+            result = await richgram.rich_send(client, chat_id, html, **retry)
+    return result
 
 
 def _limit_for(kwargs) -> int:
@@ -363,15 +396,27 @@ def _limit_for(kwargs) -> int:
 
 
 async def reply(message, html_text: str, client=None, quote: bool = True, **kwargs):
-    return await richgram.rich_reply(
-        message, _delivery_html(clamp_html(html_text, _limit_for(kwargs))),
-        client=client, quote=quote, **kwargs)
+    kwargs = _prepare_delivery(kwargs)
+    html = _delivery_html(clamp_html(html_text, _limit_for(kwargs)))
+    result = await richgram.rich_reply(
+        message, html, client=client, quote=quote, **kwargs)
+    if result is None:
+        retry = _standard_delivery_kwargs(kwargs)
+        if retry is not None:
+            result = await richgram.rich_reply(
+                message, html, client=client, quote=quote, **retry)
+    return result
 
 
 async def edit(target, html_text: str, client=None, **kwargs):
-    return await richgram.rich_edit(
-        target, _delivery_html(clamp_html(html_text, _limit_for(kwargs))),
-        client=client, **kwargs)
+    kwargs = _prepare_delivery(kwargs)
+    html = _delivery_html(clamp_html(html_text, _limit_for(kwargs)))
+    result = await richgram.rich_edit(target, html, client=client, **kwargs)
+    if result is None:
+        retry = _standard_delivery_kwargs(kwargs)
+        if retry is not None:
+            result = await richgram.rich_edit(target, html, client=client, **retry)
+    return result
 
 
 async def edit_where(client, chat_id, message_id, html_text: str, **kwargs):
@@ -383,9 +428,14 @@ async def edit_where(client, chat_id, message_id, html_text: str, **kwargs):
     the caller passes a client.
     """
     target = _EditTarget(chat_id, message_id)
-    return await richgram.rich_edit(
-        target, _delivery_html(clamp_html(html_text)), client=client, **kwargs
-    )
+    kwargs = _prepare_delivery(kwargs)
+    html = _delivery_html(clamp_html(html_text))
+    result = await richgram.rich_edit(target, html, client=client, **kwargs)
+    if result is None:
+        retry = _standard_delivery_kwargs(kwargs)
+        if retry is not None:
+            result = await richgram.rich_edit(target, html, client=client, **retry)
+    return result
 
 
 class _EditTarget:

@@ -8,7 +8,7 @@ from .base import VideoScraper, soup, clean, slug_of
 
 
 class AnimePaheWebs(VideoScraper):
-    """animepahe.ru — clean JSON API, good quality releases."""
+    """animepahe.com — clean JSON API, good quality releases."""
 
     name = "AnimePahe"
     sf = "pahe"
@@ -16,7 +16,7 @@ class AnimePaheWebs(VideoScraper):
 
     def __init__(self):
         super().__init__()
-        self.url = "https://animepahe.ru"
+        self.url = "https://animepahe.com"
 
     @property
     def headers(self) -> Dict[str, str]:

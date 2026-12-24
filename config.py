@@ -367,4 +367,9 @@ ARIA2_THREADS = _env_int("ARIA2_THREADS", 8, minimum=1, maximum=32)
 # Premium and opt in through /usettings; owner/admins can test after enabling it.
 ALLOW_ADULT = _env_bool("ALLOW_ADULT", False)
 PREMIUM_EMOJI = _env_bool("PREMIUM_EMOJI", True)
+# Optional JSON object mapping Unicode emoji to numeric Telegram custom emoji
+# IDs belonging to this bot. Relative paths are resolved from the project root.
+# If unset, assets/emoji.custom.json is used when present; otherwise the UI
+# keeps standard Unicode emoji instead of implicitly using stock numeric IDs.
+PREMIUM_EMOJI_FILE = _env_str("PREMIUM_EMOJI_FILE", "")
 RICH_UI = _env_bool("RICH_UI", True)

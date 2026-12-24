@@ -99,6 +99,8 @@ def test_details_callback_selects_exact_result_and_keeps_legacy_episode_callback
         calls.append(row["id"])
         return {
             "description": "Details for the selected row",
+            "canonical": "https://provider.example/series/second",
+            "cover": "https://images.example/second.jpg",
             "episodes": [{"num": "1", "title": "Selected episode", "url": "https://example.com/1"}],
         }
 
@@ -132,9 +134,39 @@ def test_details_callback_selects_exact_result_and_keeps_legacy_episode_callback
     ]
     assert "anime_ix_1" in callbacks
     assert "anime_ix_0" not in callbacks
+    urls = [
+        button.url
+        for row in captured["markup"].inline_keyboard
+        for button in row
+        if getattr(button, "url", None)
+    ]
+    assert "https://provider.example/series/second" in urls
+    assert "https://images.example/second.jpg" in urls
     assert all(len(str(value).encode()) <= 64 for value in callbacks)
     user_search_results.pop(991, None)
     user_result_details.pop("991:1", None)
+
+
+def test_details_keyboard_skips_invalid_url_aliases():
+    from animedl.telegram.rich_cards import result_details_keyboard
+
+    row = {
+        "id": "demo:aliases",
+        "title": "Aliases",
+        "canonical": "/relative/canonical",
+        "url": "https://provider.example/series",
+        "cover": "not-an-image-url",
+        "image": "https://images.example/cover.jpg",
+    }
+    markup = result_details_keyboard(0, row)
+    urls = [
+        button.url
+        for line in markup.inline_keyboard
+        for button in line
+        if getattr(button, "url", None)
+    ]
+    assert "https://provider.example/series" in urls
+    assert "https://images.example/cover.jpg" in urls
 
 
 def test_console_search_payload_is_compact_and_adult_safe():

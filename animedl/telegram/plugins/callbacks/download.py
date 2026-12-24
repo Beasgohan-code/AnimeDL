@@ -12,7 +12,7 @@ from richgram import rich_thinking
 
 from animedl.core.state import user_episodes
 from animedl.telegram.download import (
-    _handle_download, run_episode_batch, batch_error_summary,
+    _handle_download, run_episode_batch, batch_error_summary, show_batch_status,
 )
 from animedl.telegram.pages import post_to_main_channel
 from animedl.core.utils import chunk_list
@@ -231,7 +231,7 @@ async def on_start_batch_dl(client: Client, callback_query):
             f"{_error_note}\n"
             "💡 Try again or pick another source from /settings.</blockquote>"
         )
-    await show_card(client, status_msg, card, edit=True)
+    await show_batch_status(client, results_list, status_msg, card)
 
 # ─────────────────────────────────────────────
 #  Single episode download
@@ -292,6 +292,7 @@ async def on_download_quality(client: Client, callback_query):
         name_override=user_episodes[user_id].get('anime_title'),
         allow_adult=allow_adult,
         request_user_id=user_id,
+        thumbnail=user_episodes[user_id].get("cover") or ep_data.get("thumbnail") or "",
         **download_options,
     )
 

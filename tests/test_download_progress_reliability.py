@@ -56,6 +56,21 @@ def test_transfer_fragment_is_escaped_and_not_nested_in_a_card():
     assert "1 / 175 segments" in segments
 
 
+def test_legacy_markdown_status_is_rendered_as_html_without_asterisks():
+    from richgram import rich_caption
+
+    card = download_status_card(
+        "📥 **Downloading: Example [720p]**\nPlease wait...",
+        title="📥 **Download**",
+    )
+    assert "<b>Downloading: Example [720p]</b>" in card
+    assert "<b>Download</b>" in card
+    assert "**" not in card
+    fallback = rich_caption(card)
+    assert "**" not in fallback
+    assert "Downloading: Example [720p]" in fallback
+
+
 def test_explicit_legacy_progress_template_remains_supported(monkeypatch):
     monkeypatch.setenv("PROGRESS_BAR", "<b>{title}</b> {bar} {current}/{total}")
     fragment = _transfer_progress("A <title>", "25%", "1 MB/s", "1 MB", "4 MB")
@@ -220,3 +235,99 @@ def test_tls_fallback_preserves_transport_diagnostic(monkeypatch):
     with pytest.raises(base.SourceError, match="connection timed out") as error:
         base.tls_get("https://source.invalid/episode")
     assert "source.invalid" in str(error.value)
+
+
+def test_progress_coordinator_deduplicates_telegram_message_identity(monkeypatch):
+    import asyncio
+    from animedl.telegram import download
+
+    class Status:
+        def __init__(self, message_id, chat_id):
+            self.id = message_id
+            self.chat = SimpleNamespace(id=chat_id)
+
+    first = Status(7, 10)
+    # A client may return a fresh Message object after an edit.  It is still
+    # the same Telegram message and must not become a second progress card.
+    second = Status(7, 10)
+    calls = []
+
+    async def fake_show(client, target, text, *, edit=True, title="📥 Download"):
+        calls.append((target.chat.id, target.id, title, text))
+        return target
+
+    monkeypatch.setattr(download, "_show_download_status", fake_show)
+
+    async def scenario():
+        state = download._ProgressState(first, second)
+        await state.publish(object(), "<b>42.0%</b>")
+        await state.publish(object(), "<b>42.0%</b>")  # throttled duplicate
+        await state.publish(object(), "<b>done</b>", title="done", force=True)
+
+    asyncio.run(scenario())
+    assert len(calls) == 2
+    assert [call[2] for call in calls] == ["📥 Transfer progress", "done"]
+    assert all(call[:2] == (10, 7) for call in calls)
+
+
+def test_download_publishes_one_live_and_one_final_card(monkeypatch):
+    import asyncio
+    import time
+    from animedl.telegram import download
+
+    class Downloader:
+        def __init__(self, progress_queue=None, **kwargs):
+            self.progress_queue = progress_queue
+
+        def download_episode(self, *args, **kwargs):
+            self.progress_queue.put({
+                "percent": "50%", "title": "Episode",
+                "speed": "1 MB/s", "downloaded": "1 MB", "total": "2 MB",
+            })
+            time.sleep(0.65)
+            return False
+
+    class Status:
+        id = 7
+        chat = SimpleNamespace(id=10)
+
+    calls = []
+
+    async def fake_show(client, target, text, *, edit=True, title="📥 Download"):
+        calls.append((target.id, title))
+        # Simulate a client returning a fresh object for the same Telegram
+        # message after every edit.
+        return Status()
+
+    monkeypatch.setattr(download, "AnimeTVDownloader", Downloader)
+    monkeypatch.setattr(download, "_show_download_status", fake_show)
+    asyncio.run(download._handle_download(
+        object(), SimpleNamespace(chat=SimpleNamespace(id=10)),
+        "https://example.invalid/episode", Status(), quality="auto", chat_id=10,
+    ))
+    assert [title for _message_id, title in calls] == [
+        "🔄 Preparing download", "📥 Transfer progress", "📥 Download complete",
+    ]
+
+
+def test_batch_final_card_uses_shared_coordinator_without_rewrapping(monkeypatch):
+    import asyncio
+    from animedl.telegram import download
+    from animedl.telegram import rich_cards
+
+    status = SimpleNamespace(id=7, chat=SimpleNamespace(id=10))
+    state = download._ProgressState(status, status)
+    state.shared = True
+    results = download.EpisodeBatchResults(progress_state=state)
+    card = "<h3>Batch complete</h3><footer>AnimeDL</footer>"
+    calls = []
+
+    async def fake_show_card(client, target, text, **kwargs):
+        calls.append((target, text, kwargs))
+        return target
+
+    monkeypatch.setattr(rich_cards, "show_card", fake_show_card)
+    asyncio.run(download.show_batch_status(object(), results, status, card))
+    assert len(calls) == 1
+    assert calls[0][1] == card
+    assert calls[0][2]["edit"] is True

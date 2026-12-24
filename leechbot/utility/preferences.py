@@ -13,13 +13,16 @@ from contextlib import contextmanager
 from typing import Any, Mapping
 
 from leechbot.utility.variables import BOT
+from config import DEFAULT_UPLOAD_MODE
 
 logger = logging.getLogger(__name__)
 
 STORAGE_KEY = "leech_media_settings"
 
 DEFAULTS = {
-    "stream_upload": "media",
+    "stream_upload": (
+        "document" if str(DEFAULT_UPLOAD_MODE).strip().lower() == "document" else "media"
+    ),
     "convert_video": "Yes",
     "convert_quality": "Low",
     "caption": "Regular",

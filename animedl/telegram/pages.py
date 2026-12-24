@@ -1,3 +1,4 @@
+import html as html_lib
 import logging
 from wzgram.enums import ParseMode
 from wzgram import Client
@@ -12,6 +13,73 @@ import re
 
 logger = logging.getLogger(__name__)
 
+
+def _plain_upload_title(value) -> str:
+    """Return a bounded plain title without caption markup or HTML entities."""
+    text = html_lib.unescape(re.sub(r"</?[A-Za-z][^>]*>", "", str(value or "")))
+    return " ".join(text.split())[:180]
+
+
+def _title_from_upload(message) -> str:
+    """Recover the episode title used for the upload's caption/file name.
+
+    The default caption is simply ``{FORMAT}`` and the explicit file name is
+    also just the title.  Older code only understood ``[season] title [quality]``
+    strings, which made ordinary uploads search AniList for the literal word
+    "Anime".  Prefer the structured bracket form, then the real media file
+    name, and finally the plain caption.
+    """
+    if message is None:
+        return "Anime"
+    caption = str(getattr(message, "caption", None) or "")
+    match = re.search(r"\]\s*(.*?)\s*\[", caption, re.S)
+    if match:
+        title = _plain_upload_title(match.group(1))
+        if title:
+            return title
+
+    media = (
+        getattr(message, "document", None)
+        or getattr(message, "video", None)
+    )
+    file_name = str(getattr(media, "file_name", None) or "")
+    if file_name:
+        match = re.search(r"\]\s*(.*?)\s*\[", file_name, re.S)
+        if match:
+            title = _plain_upload_title(match.group(1))
+            if title:
+                return title
+        title = _plain_upload_title(re.sub(
+            r"\.(?:mp4|mkv|webm|m4v|avi|mov|ts|m2ts|flv|wmv|mpeg?|vob|ogv)$",
+            "", file_name, flags=re.I,
+        ))
+        if title:
+            return title
+
+    title = _plain_upload_title(caption)
+    return title or "Anime"
+
+
+async def _send_channel_post(client, chat_id, poster, caption, reply_markup):
+    """Send a channel post, degrading to text when no real poster exists."""
+    if poster:
+        try:
+            return await client.send_photo(
+                chat_id=chat_id,
+                photo=poster,
+                caption=caption,
+                reply_markup=reply_markup,
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception as exc:
+            # A stale CDN URL or an unsupported image must not discard the
+            # metadata and download buttons from the channel announcement.
+            logger.warning("Channel photo failed; sending text instead: %s", exc)
+    return await client.send_message(
+        chat_id, caption, parse_mode=ParseMode.HTML, reply_markup=reply_markup,
+    )
+
+
 async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages: list, quality_map: dict, batch_ep_range: str = None, season_override: str = "1", ep_num_override: str = "1", user_id: int | None = None):
     """
     Creates a post in the MAIN_CHANNEL with AniList metadata and quality buttons.
@@ -24,25 +92,23 @@ async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages
 
     # 1. Fetch metadata
     # We need a name to search on AniList. Let's try to extract it from the anime_url or first message title.
-    sample_title = "Anime"
-    if uploaded_messages:
-        # Example title: [S1 - E1] Episode Title [720p] [Dual Audio]
-        match = re.search(r'\] (.*?) \[', uploaded_messages[0].caption or "")
-        if match:
-            sample_title = match.group(1)
-        elif uploaded_messages[0].document and uploaded_messages[0].document.file_name:
-            match = re.search(r'\] (.*?) \[', uploaded_messages[0].document.file_name)
-            if match:
-                sample_title = match.group(1)
+    sample_title = (
+        _title_from_upload(uploaded_messages[0]) if uploaded_messages else "Anime"
+    )
 
     te = TextEditor(sample_title)
-    await te.load_anilist()
-    data = te.adata
+    try:
+        await te.load_anilist()
+    except Exception as exc:  # AniList outages must not block the channel post
+        logger.warning("AniList lookup failed; using site metadata: %s", exc)
+        te.adata = None
+    data = te.adata or {}
 
     # 2. Format Caption
     # CAPTION_FORMAT: title, anime_season, ep_no, audio, status, t_eps, genres
     # User requested ONLY English name where possible
-    title = data.get('title', {}).get('english') or data.get('title', {}).get('romaji') or sample_title
+    anilist_title = data.get('title') or {}
+    title = anilist_title.get('english') or anilist_title.get('romaji') or sample_title
 
     # Robustness check: if AniList title is completely different from site title,
     # fallback to site title to avoid wrong identification
@@ -79,14 +145,16 @@ async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages
         elif "EN" in (uploaded_messages[0].caption or ""):
             audio = "English"
 
+    # The caption is sent with HTML parse mode, so escape every value that can
+    # come from AniList, site titles, or filenames before it is interpolated.
     caption = CAPTION_FORMAT.format(
-        title=title,
-        anime_season=anime_season,
-        ep_no=ep_no,
-        audio=audio,
-        status=status,
-        t_eps=t_eps,
-        genres=genres
+        title=html_lib.escape(str(title), quote=False),
+        anime_season=html_lib.escape(str(anime_season), quote=False),
+        ep_no=html_lib.escape(str(ep_no), quote=False),
+        audio=html_lib.escape(str(audio), quote=False),
+        status=html_lib.escape(str(status), quote=False),
+        t_eps=html_lib.escape(str(t_eps), quote=False),
+        genres=html_lib.escape(str(genres), quote=False),
     )
 
     # 3. Create Quality Buttons
@@ -113,7 +181,11 @@ async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages
     from animedl.core.database import db
     mapped_channel_id = await db.get_mapped_channel(title)
 
-    poster = await te.get_poster()
+    try:
+        poster = await te.get_poster()
+    except Exception as exc:
+        logger.warning("AniList poster lookup failed; posting text: %s", exc)
+        poster = None
 
     # User requirements:
     # 1. Mapped channels upload krke with quality buttons kr
@@ -133,22 +205,16 @@ async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages
         try:
             if batch_mode and batch_ep_range:
                 # If batch mode is active and we are in a batch, post the single batch post to the mapped channel with quality buttons
-                m_msg = await client.send_photo(
-                    chat_id=mapped_channel_id_int,
-                    photo=poster,
-                    caption=caption,
-                    reply_markup=InlineKeyboardMarkup(buttons), # Quality buttons
-                    parse_mode=ParseMode.HTML
+                m_msg = await _send_channel_post(
+                    client, mapped_channel_id_int, poster, caption,
+                    InlineKeyboardMarkup(buttons),
                 )
                 mapped_msg_id = m_msg.id
             elif not batch_ep_range:
                 # Single episode download, post single post with quality buttons
-                m_msg = await client.send_photo(
-                    chat_id=mapped_channel_id_int,
-                    photo=poster,
-                    caption=caption,
-                    reply_markup=InlineKeyboardMarkup(buttons), # Quality buttons
-                    parse_mode=ParseMode.HTML
+                m_msg = await _send_channel_post(
+                    client, mapped_channel_id_int, poster, caption,
+                    InlineKeyboardMarkup(buttons),
                 )
                 mapped_msg_id = m_msg.id
             else:
@@ -211,12 +277,9 @@ async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages
                         genres=genres
                     )
 
-                    m_msg = await client.send_photo(
-                        chat_id=mapped_channel_id_int,
-                        photo=poster,
-                        caption=ep_caption,
-                        reply_markup=InlineKeyboardMarkup(ep_buttons),
-                        parse_mode=ParseMode.HTML
+                    m_msg = await _send_channel_post(
+                        client, mapped_channel_id_int, poster, ep_caption,
+                        InlineKeyboardMarkup(ep_buttons),
                     )
                     if mapped_msg_id is None:
                         mapped_msg_id = m_msg.id
@@ -247,12 +310,9 @@ async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages
                                                    url=mapped_channel_link)]]
                             if mapped_channel_link else None)
 
-            await client.send_photo(
-                chat_id=int(MAIN_CHANNEL),
-                photo=poster,
-                caption=caption,
-                reply_markup=InlineKeyboardMarkup(main_buttons),
-                parse_mode=ParseMode.HTML
+            await _send_channel_post(
+                client, int(MAIN_CHANNEL), poster, caption,
+                InlineKeyboardMarkup(main_buttons),
             )
         except Exception as e:
             logger.warning(f"Error posting to main channel: {e}")
@@ -260,12 +320,9 @@ async def post_to_main_channel(client: Client, anime_url: str, uploaded_messages
     else:
         # Normal behavior if no mapped channel is found
         try:
-            await client.send_photo(
-                chat_id=int(MAIN_CHANNEL),
-                photo=poster,
-                caption=caption,
-                reply_markup=InlineKeyboardMarkup(buttons),
-                parse_mode=ParseMode.HTML
+            await _send_channel_post(
+                client, int(MAIN_CHANNEL), poster, caption,
+                InlineKeyboardMarkup(buttons),
             )
         except Exception as e:
             logger.warning(f"Error posting to main channel: {e}")

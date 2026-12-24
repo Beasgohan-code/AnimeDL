@@ -32,6 +32,10 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 HEADERS = {"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"}
 ALLANIME_API = "https://api.allanime.day/api"
 ALLANIME_WEB_BASE = "https://allanime.day"
+ANIMEPAHE_BASE = "https://animepahe.com"
+ANIMEPAHE_MIRRORS = (
+    ANIMEPAHE_BASE, "https://animepahe.si", "https://animepahe.ru",
+)
 SEARCH_LANES = 12
 SEARCH_TIMEOUT = 8.0
 SEARCH_DEADLINE = 12.0
@@ -84,13 +88,19 @@ def _result(row: dict[str, Any], key: str | None = None) -> dict[str, Any] | Non
         **row,
         "id": sid,
         "title": _clean(row.get("title"))[:160],
-        "url": str(row.get("url") or row.get("id") or ""),
-        "cover": str(row.get("cover") or row.get("poster") or ""),
+        "url": str(
+            row.get("url") or row.get("canonical") or row.get("canonical_url")
+            or row.get("link") or row.get("id") or ""
+        ),
+        "cover": str(
+            row.get("cover") or row.get("poster") or row.get("thumbnail")
+            or row.get("image") or row.get("cover_url") or row.get("thumb") or ""
+        ),
         "source": _clean(row.get("source") or key or prefix),
         "site": prefix,
         "adult": bool(row.get("adult") or (
             anime_sites.SITES.get(prefix) and anime_sites.SITES[prefix].adult)),
-        "type": "ANIME",
+        "type": row.get("type") or "ANIME",
         "catalog": True,
     }
 
@@ -175,21 +185,36 @@ def _allanime_sources(sid: str, episode: str) -> list[str]:
     return out or [page]
 
 
+def _pahe_get(params: dict[str, Any]) -> dict[str, Any] | None:
+    """Query the primary AnimePahe API, retaining its public mirrors as fallback."""
+    for base in ANIMEPAHE_MIRRORS:
+        try:
+            response = requests.get(
+                f"{base}/api", params=params,
+                headers={**HEADERS, "Referer": f"{base}/", "Cookie": "__ddg2_=1"},
+                timeout=15,
+            )
+            if response.status_code != 200:
+                continue
+            data = response.json()
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            continue
+    return None
+
+
 def _pahe_search(query: str) -> list[dict[str, Any]]:
-    try:
-        response = requests.get("https://animepahe.ru/api", params={"m": "search", "q": query},
-                                headers={**HEADERS, "Referer": "https://animepahe.ru/", "Cookie": "__ddg2_=1"},
-                                timeout=15)
-        data = response.json() if response.status_code == 200 else {}
-    except Exception:
-        return []
+    data = _pahe_get({"m": "search", "q": query}) or {}
     out = []
     for item in (data.get("data") or [])[:15]:
         session = item.get("session")
         if not session:
             continue
+        poster = item.get("poster") or item.get("cover") or ""
         row = _result({"id": f"pahe:{session}", "title": item.get("title") or session,
-                       "url": f"https://animepahe.ru/anime/{session}", "cover": item.get("poster") or "",
+                       "url": f"{ANIMEPAHE_BASE}/anime/{session}",
+                       "cover": urljoin(ANIMEPAHE_BASE, poster) if poster else "",
                        "source": "AnimePahe"}, "animepahe")
         if row:
             out.append(row)
@@ -201,23 +226,19 @@ def _pahe_series(session: str) -> dict[str, Any] | None:
     title = ""
     cover = ""
     for page in range(1, 6):
-        try:
-            response = requests.get("https://animepahe.ru/api",
-                                    params={"m": "release", "id": session, "sort": "episode_asc", "page": page},
-                                    headers={**HEADERS, "Referer": "https://animepahe.ru/", "Cookie": "__ddg2_=1"},
-                                    timeout=15)
-            data = response.json() if response.status_code == 200 else {}
-        except Exception:
-            break
+        data = _pahe_get({
+            "m": "release", "id": session, "sort": "episode_asc", "page": page,
+        }) or {}
         rows = data.get("data") or []
         if not rows:
             break
         for item in rows:
             title = title or _clean(item.get("anime_title") or item.get("animeTitle") or item.get("series_title"))
-            cover = cover or str(item.get("poster") or item.get("cover") or item.get("image") or "")
+            poster = item.get("poster") or item.get("cover") or item.get("image") or ""
+            cover = cover or (urljoin(ANIMEPAHE_BASE, poster) if poster else "")
             number = str(item.get("episode") or len(episodes) + 1)
             episodes.append({"num": number, "title": f"Episode {number}",
-                             "url": f"https://animepahe.ru/play/{session}/{item.get('session') or session}"})
+                             "url": f"{ANIMEPAHE_BASE}/play/{session}/{item.get('session') or session}"})
         if page >= int(data.get("last_page") or 1):
             break
     return {"id": f"pahe:{session}", "title": title or session, "cover": cover, "episodes": episodes}
@@ -851,7 +872,7 @@ def source_rows(include_adult: bool = True) -> list[dict[str, Any]]:
     for key in _provider_source_keys():
         add(key, SOURCE_NAMES.get(key, key),
             base_url=ALLANIME_WEB_BASE if key == "allanime" else
-            "https://animepahe.ru" if key == "animepahe" else "")
+            ANIMEPAHE_BASE if key == "animepahe" else "")
     for key, site in anime_sites.SITES.items():
         if key not in seen:
             add(key, site.name, site.adult, site.base_url)

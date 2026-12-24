@@ -31,6 +31,25 @@ upstream video adapters are in `animedl/scraper/upstream/`.
 - Existing single-episode, quality, range, batch, favorites, and upload
   workflows remain connected to the catalog downloader.
 
+### Custom Telegram emoji
+
+Set `PREMIUM_EMOJI_FILE` to a JSON object mapping Unicode emoji to numeric
+Telegram custom emoji IDs belonging to your bot, for example
+`{"🔍": "123456789", "✅": "123456790"}`. Relative paths are resolved from
+the project root; `assets/emoji.custom.json` is also detected automatically.
+The stock numeric catalog is not used implicitly: without a valid custom file,
+the bot keeps standard Unicode emoji as a safe fallback. Custom entries can
+also be supplied through an explicitly configured catalog in code.
+
+### Anime media delivery
+
+`/usettings` → **Media preferences** controls Video versus Document delivery,
+MP4/MKV output, and Auto/Custom/Off pictures. MP4 media uses Telegram video
+upload; MKV and other containers remain documents unless a successful remux
+produces MP4. Auto pictures use a real video frame or the provider cover, never
+the repository's static `thumb.jpg`. Conversion and artwork failures fall back
+to the original download without losing the episode.
+
 ## Setup
 
 ```bash

@@ -190,3 +190,23 @@ async def _async_true():
 
 async def _async_false():
     return False
+
+
+def test_rich_card_callbacks_are_discovered_by_the_plugin_loader():
+    """The buttons rendered here must have real registered callbacks."""
+    import importlib
+    from pyrogram.client import _plugin_handlers
+
+    discovered = set()
+    for path in Path("animedl/telegram/plugins").rglob("*.py"):
+        module_name = ".".join(path.parent.parts + (path.stem,))
+        module = importlib.import_module(module_name)
+        for value in vars(module).values():
+            for handler, _group in _plugin_handlers(value) or ():
+                discovered.add(handler.callback.__name__)
+
+    expected = {
+        "feeds_menu", "anime_feeds", "rss_feeds", "rss_feeds_page",
+        "help_page", "start_search", "search_page",
+    }
+    assert expected <= discovered

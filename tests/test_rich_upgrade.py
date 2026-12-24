@@ -35,9 +35,19 @@ def test_rich_cards_escape_user_content_and_use_thinking():
         assert "<Alice>" not in card
 
 
-def test_uikit_delivery_applies_premium_emoji(monkeypatch):
+def test_uikit_delivery_applies_premium_emoji(monkeypatch, tmp_path):
+    import json
     import uikit
+    from animedl import ui
 
+    catalog_file = tmp_path / "emoji.json"
+    catalog_file.write_text(
+        json.dumps({"🔍": "123456", "✅": "123457"}), encoding="utf-8",
+    )
+    monkeypatch.setattr(ui.config, "PREMIUM_EMOJI", True)
+    monkeypatch.setattr(
+        ui, "emoji", ui.Emoji(path=catalog_file, custom_path=tmp_path / "missing.json"),
+    )
     captured = {}
 
     async def fake_send(client, chat_id, html_text, **kwargs):

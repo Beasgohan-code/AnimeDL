@@ -8,7 +8,13 @@ def chunk_list(lst, n):
 
 def is_video_file(filename):
     suffix = Path(filename).suffix.lower()
-    return suffix in {'.mp4', '.mkv', '.webm', '.m4v', '.avi', '.mov'}
+    # Keep this aligned with leechbot.utility.helper.fileType: transport
+    # streams and other common containers must reach the same remux/upload
+    # pipeline instead of being mistaken for ordinary documents.
+    return suffix in {
+        '.mp4', '.mkv', '.webm', '.m4v', '.avi', '.mov', '.ts', '.m2ts',
+        '.flv', '.wmv', '.mpg', '.mpeg', '.mpeg4', '.vob', '.ogv',
+    }
 
 def encode_data(data: str) -> str:
     """Encode string data to base64."""

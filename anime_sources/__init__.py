@@ -16,7 +16,10 @@
 import logging
 import os
 import re
+import sys
+from dataclasses import asdict, is_dataclass
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
 import requests
 
@@ -77,6 +80,50 @@ def _is_network_dead(exc: Exception) -> bool:
     return any(m in text for m in _DNS_MARKERS + _TRANSPORT_MARKERS)
 
 
+def _provider_asset_url(provider, value) -> str:
+    """Resolve provider-relative artwork/canonical links without losing them."""
+    if isinstance(value, dict):
+        value = (
+            value.get("large") or value.get("medium") or value.get("url")
+            or value.get("color") or ""
+        )
+    elif value is not None and not isinstance(value, (str, os.PathLike)):
+        value = getattr(value, "url", "") or getattr(value, "large", "") or ""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("//"):
+        return "https:" + raw
+    try:
+        if urlsplit(raw).scheme:
+            return raw
+    except (TypeError, ValueError):
+        return raw
+    base = (
+        getattr(provider, "SITE", "") or getattr(provider, "BASE", "")
+        or getattr(provider, "base_url", "")
+    )
+    if not base:
+        module = sys.modules.get(provider.__class__.__module__)
+        base = (
+            getattr(module, "SITE", "") if module else ""
+        ) or (getattr(module, "BASE", "") if module else "")
+    return urljoin(base, raw) if base else raw
+
+
+def _provider_mapping(value) -> dict:
+    """Return provider result fields without requiring one concrete dataclass."""
+    if isinstance(value, dict):
+        return dict(value)
+    try:
+        if is_dataclass(value):
+            return asdict(value)
+    except (TypeError, ValueError):
+        pass
+    attributes = getattr(value, "__dict__", None)
+    return dict(attributes) if isinstance(attributes, dict) else {}
+
+
 def search_provider(provider_id: str, query: str, *, raise_errors: bool = False) -> list:
     """Search one provider; returns dicts shaped like the legacy scrapers'
     results so the Telegram layer needs no special casing.
@@ -95,16 +142,58 @@ def search_provider(provider_id: str, query: str, *, raise_errors: bool = False)
         provider = get_provider(provider_id)
         if hasattr(provider, "enabled") and not provider.enabled:
             return []
-        return [
-            {
-                "title": r.title,
+        rows = []
+        for result in provider.search(query):
+            if isinstance(result, dict):
+                # A few remote adapters return dictionaries instead of the
+                # SearchResult dataclass.  Accept both without discarding the
+                # artwork and canonical link supplied by those APIs.
+                result_id = result.get("id", "")
+                title = result.get("title") or result_id
+                kind = result.get("type") or ""
+                cover = (
+                    result.get("cover") or result.get("poster")
+                    or result.get("thumbnail") or result.get("image")
+                    or result.get("cover_url") or result.get("thumb")
+                    or result.get("coverImage") or ""
+                )
+                canonical = (
+                    result.get("url") or result.get("canonical")
+                    or result.get("canonical_url") or result.get("link") or ""
+                )
+            else:
+                result_id = getattr(result, "id", "")
+                title = getattr(result, "title", "") or result_id
+                kind = getattr(result, "type", "") or ""
+                cover = (
+                    getattr(result, "cover", "")
+                    or getattr(result, "poster", "")
+                    or getattr(result, "thumbnail", "")
+                    or getattr(result, "image", "")
+                    or getattr(result, "cover_url", "")
+                    or getattr(result, "thumb", "")
+                    or getattr(result, "coverImage", "")
+                    or ""
+                )
+                canonical = (
+                    getattr(result, "url", "") or getattr(result, "canonical", "")
+                    or getattr(result, "canonical_url", "") or getattr(result, "link", "")
+                    or ""
+                )
+            cover = _provider_asset_url(provider, cover)
+            canonical = _provider_asset_url(provider, canonical)
+            if not result_id or not title:
+                continue
+            rows.append({
+                "title": title,
                 # namespaced ids flow through the existing callback chain
-                "id": f"{provider_id}:{r.id}",
-                "type": f"{provider.name} · {r.type}" if r.type else provider.name,
+                "id": f"{provider_id}:{result_id}",
+                "type": f"{provider.name} · {kind}" if kind else provider.name,
                 "provider": provider_id,
-            }
-            for r in provider.search(query)
-        ]
+                "cover": str(cover or ""),
+                "url": str(canonical or ""),
+            })
+        return rows
     except Exception as e:
         logger.warning("search on %s failed: %s", provider_id, e)
         if _is_network_dead(e) and not already_open:
@@ -114,19 +203,110 @@ def search_provider(provider_id: str, query: str, *, raise_errors: bool = False)
         return []
 
 
+def _episode_entries(provider, entries) -> list:
+    """Normalize provider Episode objects and remote API dictionaries."""
+    rows = []
+    for ep in entries or []:
+        if isinstance(ep, dict):
+            number = ep.get("number") or ep.get("num") or ep.get("ep_number") or ""
+            rows.append({
+                "title": ep.get("title") or f"Episode {number}",
+                "number": str(number),
+                "url": ep.get("url") or ep.get("id") or "",
+                "type": ep.get("type") or provider.name,
+                **({"thumbnail": ep.get("thumbnail") or ep.get("cover")}
+                   if ep.get("thumbnail") or ep.get("cover") else {}),
+            })
+            continue
+        number = getattr(ep, "number", "") or getattr(ep, "num", "")
+        row = {
+            "title": getattr(ep, "title", "") or f"Episode {number}",
+            "number": str(number),
+            "url": getattr(ep, "url", "") or "",
+            "type": provider.name,
+        }
+        thumbnail = (
+            getattr(ep, "thumbnail", "") or getattr(ep, "cover", "")
+            or getattr(ep, "image", "")
+        )
+        if thumbnail:
+            row["thumbnail"] = thumbnail
+        rows.append(row)
+    return rows
+
+
 def list_provider_episodes(provider_id: str, anime_id: str) -> list:
     """List episodes for a provider anime; returns legacy entry dicts
     ({'title', 'number', 'url', 'type'})."""
     provider = get_provider(provider_id)
-    entries = []
-    for ep in provider.episodes(anime_id):
-        entries.append({
-            "title": ep.title or f"Episode {ep.number}",
-            "number": ep.number,
-            "url": ep.url,
-            "type": provider.name,
-        })
-    return entries
+    return _episode_entries(provider, provider.episodes(anime_id))
+
+
+def get_provider_details(provider_id: str, anime_id: str, *, title: str = "",
+                         cover: str = "", url: str = "") -> dict:
+    """Return series metadata and episodes without imposing a catalog route.
+
+    Newer adapters can implement ``get_series``/``details`` and return the
+    same cover/description fields used by Manhua-Bot.  Older adapters only
+    implement ``episodes``; the fallback keeps those downloads working while
+    retaining the search result's title and artwork.
+    """
+    provider = get_provider(provider_id)
+    info = {}
+    for method_name in ("get_series", "details", "series"):
+        method = getattr(provider, method_name, None)
+        if not callable(method):
+            continue
+        try:
+            candidate = method(anime_id)
+        except Exception:
+            # A details endpoint is optional enrichment.  The episode API is
+            # still useful when a site does not expose a series endpoint.
+            continue
+        if isinstance(candidate, dict):
+            info = dict(candidate)
+            break
+        candidate_info = _provider_mapping(candidate)
+        if candidate_info or candidate:
+            info = candidate_info or {
+                "title": getattr(candidate, "title", "") or title,
+                "cover": getattr(candidate, "cover", "") or cover,
+                "url": getattr(candidate, "url", "") or url,
+            }
+            break
+    if info:
+        cover_value = (
+            info.get("cover") or info.get("poster") or info.get("image")
+            or info.get("coverImage") or ""
+        )
+        info["cover"] = _provider_asset_url(provider, cover_value)
+        canonical_value = (
+            info.get("url") or info.get("canonical") or info.get("canonical_url")
+            or info.get("link") or ""
+        )
+        info["url"] = _provider_asset_url(provider, canonical_value)
+    raw_episodes = info.get("episodes")
+    if raw_episodes:
+        # ``get_series`` implementations may return Episode dataclasses just
+        # like ``episodes()``.  Normalize both paths before Telegram sees them.
+        info["episodes"] = _episode_entries(provider, raw_episodes)
+    else:
+        try:
+            info["episodes"] = _episode_entries(provider, provider.episodes(anime_id))
+        except Exception:
+            info["episodes"] = []
+    if not info.get("title") or (title and info.get("title") == anime_id):
+        # Some release APIs omit the series title.  Don't replace the useful
+        # search title with a raw provider session/slug in that case.
+        info["title"] = title or info.get("title") or anime_id
+    if not info.get("cover"):
+        info["cover"] = _provider_asset_url(
+            provider, cover or info.get("poster") or info.get("image") or ""
+        )
+    if not info.get("url"):
+        info["url"] = _provider_asset_url(provider, url or "")
+    info.setdefault("provider", provider_id)
+    return info
 
 
 # recovery miss-cache (v4.20.2): one user tap ran recovery up to 6×

@@ -103,7 +103,7 @@ def build_source_inventory(labels: dict | None = None) -> list[dict[str, Any]]:
         {"key": "allanime", "name": "AllAnime", "adult": False,
          "base_url": "https://allanime.day"},
         {"key": "animepahe", "name": "AnimePahe", "adult": False,
-         "base_url": "https://animepahe.ru"},
+         "base_url": "https://animepahe.com"},
     ])
     try:
         from anime_sources.base import SOURCE_CYCLE, SOURCE_NAMES

@@ -14,8 +14,10 @@ from urllib.parse import urlsplit
 
 _TEXT_FIELDS = (
     "id", "title", "source", "site", "provider", "type", "url", "canonical",
-    "cover", "image", "description", "status", "year", "author", "site_name",
-    "published", "modified", "duration",
+    "canonical_url", "link", "cover", "image", "poster", "thumbnail", "thumb",
+    "cover_url", "description",
+    "status", "year", "author", "site_name", "published", "modified",
+    "duration", "season", "seasonYear", "averageScore", "anilist_id",
 )
 _LIST_FIELDS = ("genres", "keywords")
 
@@ -46,6 +48,16 @@ def _text(value: Any) -> str:
     return str(value)
 
 
+def _image_text(value: Any) -> str:
+    """Extract a scalar image URL from common provider cover shapes."""
+    if isinstance(value, dict):
+        value = (
+            value.get("large") or value.get("medium") or value.get("url")
+            or value.get("color") or ""
+        )
+    return _text(value)
+
+
 def _strings(value: Any) -> list[str]:
     if isinstance(value, str):
         values = value.split(",")
@@ -72,11 +84,17 @@ def _episode(value: Any, index: int) -> dict[str, str]:
     if not row and value is not None and not isinstance(value, (dict, list, tuple, set)):
         row = {"title": _text(value)}
     number = row.get("num") or row.get("number") or row.get("ep_number") or index
-    return {
+    normalized = {
         "num": _text(number),
         "title": _text(row.get("title") or f"Episode {number}"),
         "url": _text(row.get("url") or ""),
     }
+    thumbnail = _image_text(
+        row.get("thumbnail") or row.get("cover") or row.get("image") or ""
+    )
+    if thumbnail:
+        normalized["thumbnail"] = thumbnail
+    return normalized
 
 
 def normalize_result(value: Any, *, include_episodes: bool = True) -> dict[str, Any]:
@@ -97,6 +115,15 @@ def normalize_result(value: Any, *, include_episodes: bool = True) -> dict[str, 
     out["title"] = out.get("title") or out["id"] or "Untitled"
     out["source"] = out.get("source") or out.get("site") or out.get("provider") or "AnimeDL"
     out["type"] = out.get("type") or "ANIME"
+    # Accept the common provider/Manhua-Bot spellings while exposing one
+    # stable cover field to both Telegram and the web console.
+    if not out.get("cover"):
+        cover_value = ""
+        for key in ("cover", "poster", "thumbnail", "image", "cover_url", "thumb", "coverImage"):
+            cover_value = _image_text(raw.get(key))
+            if cover_value:
+                break
+        out["cover"] = cover_value
     out["adult"] = _bool(raw.get("adult"))
     out["catalog"] = _bool(raw.get("catalog"))
     provider = out.get("provider") or (
@@ -112,6 +139,8 @@ def normalize_result(value: Any, *, include_episodes: bool = True) -> dict[str, 
 
     if "rating" in raw and raw["rating"] is not None:
         out["rating"] = raw["rating"] if isinstance(raw["rating"], (int, float)) else _text(raw["rating"])
+    elif raw.get("averageScore") is not None:
+        out["rating"] = raw["averageScore"]
 
     episodes = raw.get("episodes")
     if isinstance(episodes, (list, tuple)):
@@ -139,6 +168,8 @@ def safe_http_url(value: Any) -> str:
     raw = _text(value).strip()
     if not raw:
         return ""
+    if raw.startswith("//"):
+        raw = "https:" + raw
     try:
         parsed = urlsplit(raw)
     except (TypeError, ValueError):

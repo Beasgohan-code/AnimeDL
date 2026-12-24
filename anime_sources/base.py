@@ -39,6 +39,11 @@ class SearchResult:
     title: str
     provider: str
     type: str = "TV"           # display hint e.g. TV / Movie / episodes count
+    # Providers which already have artwork should not make Telegram fetch a
+    # generic placeholder later.  Keep the optional fields at the end so all
+    # existing positional constructors remain valid.
+    cover: str = ""
+    url: str = ""
 
 
 @dataclass

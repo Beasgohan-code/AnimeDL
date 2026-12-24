@@ -14,7 +14,7 @@
 import json
 import re
 import time
-from urllib.parse import quote_plus, unquote
+from urllib.parse import quote_plus, unquote, urljoin
 
 from bs4 import BeautifulSoup
 
@@ -112,6 +112,10 @@ class AnimePaheSource(BaseProvider):
                 title=anime.get("title", "Unknown"),
                 provider=self.id,
                 type=f"{anime.get('episodes', 1)} eps" if anime.get("episodes") else "TV",
+                cover=urljoin(
+                    BASE, anime.get("poster") or anime.get("cover") or ""
+                ) if (anime.get("poster") or anime.get("cover")) else "",
+                url=f"{BASE}/anime/{anime.get('session', '')}",
             ))
             if len(results) >= 10:
                 break
@@ -160,6 +164,22 @@ class AnimePaheSource(BaseProvider):
         except ValueError:
             pass
         return eps
+
+    def get_series(self, anime_id: str) -> dict:
+        """Keep the API's poster and series title with the full episode list."""
+        first = self._release_page(anime_id, 1)
+        rows = first.get("data") or []
+        item = rows[0] if rows and isinstance(rows[0], dict) else {}
+        return {
+            "id": anime_id,
+            "title": item.get("anime_title") or item.get("animeTitle") or anime_id,
+            "cover": urljoin(
+                BASE, item.get("poster") or item.get("cover") or item.get("image") or ""
+            ) if (item.get("poster") or item.get("cover") or item.get("image")) else "",
+            "description": item.get("description") or item.get("synopsis") or "",
+            "url": f"{BASE}/anime/{anime_id}",
+            "episodes": self._fetch_episodes(anime_id),
+        }
 
     def show_name(self, anime_id: str) -> str:
         """Recovery hook — resolve the show title via the search API."""

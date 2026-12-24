@@ -14,6 +14,7 @@ import html as html_mod
 import json
 import os
 import re
+from urllib.parse import urljoin
 
 from anime_sources.base import (
     BaseProvider, Episode, ResolvedEpisode, SearchResult, SourceError, DEFAULT_UA,
@@ -112,10 +113,18 @@ class HianimeSource(BaseProvider):
                 chunk,
             )
             if m:
+                anime_id = m.group(1)
+                image = re.search(
+                    r'<img\b[^>]*?(?:data-src|data-lazy-src|src)=["\']([^"\']+)["\']',
+                    chunk, re.I,
+                )
+                cover = html_mod.unescape(image.group(1)) if image else ""
                 results.append(SearchResult(
-                    id=m.group(1),
+                    id=anime_id,
                     title=html_mod.unescape(m.group(2)).replace("&#039;", "'").replace("&quot;", '"').replace("&amp;", "&"),
                     provider=self.id,
+                    cover=urljoin(BASE, cover) if cover else "",
+                    url=f"{BASE}/watch/{anime_id}",
                 ))
             if len(results) >= 10:
                 break
@@ -147,6 +156,34 @@ class HianimeSource(BaseProvider):
         except ValueError:
             pass
         return eps
+
+    def get_series(self, anime_id: str) -> dict:
+        """Fetch the watch page's real artwork and synopsis, not a placeholder."""
+        page = self._fetch(f"/watch/{anime_id}")
+
+        def meta(property_name: str) -> str:
+            match = re.search(
+                rf'<meta\b[^>]*property=["\']{re.escape(property_name)}["\'][^>]*content=["\']([^"\']*)',
+                page, re.I,
+            )
+            if not match:
+                match = re.search(
+                    rf'<meta\b[^>]*content=["\']([^"\']*)["\'][^>]*property=["\']{re.escape(property_name)}["\']',
+                    page, re.I,
+                )
+            return html_mod.unescape(match.group(1)) if match else ""
+
+        title = meta("og:title") or anime_id.replace("-", " ").title()
+        cover = meta("og:image")
+        description = re.sub(r"<[^>]+>", "", meta("og:description"))
+        return {
+            "id": anime_id,
+            "title": title,
+            "cover": urljoin(BASE, cover) if cover else "",
+            "description": description,
+            "url": f"{BASE}/watch/{anime_id}",
+            "episodes": self._fetch_episodes(anime_id),
+        }
 
     # ---------------------------------------------------------------- resolve
     @staticmethod

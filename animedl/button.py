@@ -83,8 +83,22 @@ class Button(PyroButton):
                  login_url=None, user_id=None, switch_inline_query=None,
                  switch_inline_query_current_chat=None, callback_game=None,
                  requires_password=None, pay=None, copy_text=None,
-                 icon_custom_emoji_id=None, style=None):
-        style = resolve_style(style, text=text, url=url is not None,
+                 icon_custom_emoji_id=None, style=None, standard_text=None):
+        original_text = str(text)
+        standard_text = str(standard_text) if standard_text is not None else original_text
+        if icon_custom_emoji_id is None:
+            # Most AnimeDL screens already use this class directly.  Resolve a
+            # leading catalog icon here as well as in ui.btn so older screens
+            # get the same premium treatment without callback changes.
+            try:
+                from .ui import emoji as premium_emoji
+                custom, label = premium_emoji.leading(original_text)
+            except Exception:
+                custom, label = None, original_text
+            if custom and label.strip():
+                icon_custom_emoji_id = custom
+                text = label
+        style = resolve_style(style, text=original_text, url=url is not None,
                               callback_data=callback_data)
         super().__init__(text, callback_data=callback_data, url=url, web_app=web_app,
                          login_url=login_url, user_id=user_id, switch_inline_query=switch_inline_query,
@@ -92,3 +106,8 @@ class Button(PyroButton):
                          callback_game=callback_game, requires_password=requires_password,
                          pay=pay, copy_text=copy_text, icon_custom_emoji_id=icon_custom_emoji_id,
                          style=style)
+        if standard_text != text:
+            try:
+                self._animedl_standard_text = standard_text
+            except Exception:
+                pass

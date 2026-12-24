@@ -36,10 +36,14 @@ SEARCH_GQL = (
     "query( $search: SearchInput $limit: Int $page: Int "
     "$translationType: VaildTranslationTypeEnumType $countryOrigin: VaildCountryOriginEnumType ) "
     "{ shows( search: $search limit: $limit page: $page translationType: $translationType "
-    "countryOrigin: $countryOrigin ) { edges { _id name availableEpisodes __typename } }}"
+    "countryOrigin: $countryOrigin ) { edges { _id name thumbnail availableEpisodes __typename } }}"
 )
 EPISODES_LIST_GQL = (
-    "query ($showId: String!) { show( _id: $showId ) { _id availableEpisodesDetail }}"
+    "query ($showId: String!) { show( _id: $showId ) { _id name thumbnail availableEpisodesDetail }}"
+)
+SERIES_DETAILS_GQL = (
+    "query ($showId: String!) { show( _id: $showId ) "
+    "{ _id name englishName thumbnail description availableEpisodesDetail }}"
 )
 EPISODE_EMBED_GQL = (
     "query ($showId: String!, $translationType: VaildTranslationTypeEnumType!, "
@@ -190,6 +194,8 @@ class AllAnimeSource(BaseProvider):
                 title=edge.get("name", "Unknown"),
                 provider=self.id,
                 type=f"{count} eps",
+                cover=edge.get("thumbnail") or "",
+                url=f"{SITE}/anime/{edge.get('_id', '')}",
             ))
         return results[:10]
 
@@ -214,6 +220,19 @@ class AllAnimeSource(BaseProvider):
         except ValueError:
             pass
         return eps
+
+    def get_series(self, anime_id: str) -> dict:
+        """Return the show artwork/synopsis together with its episode list."""
+        data = self._gql({"showId": anime_id}, SERIES_DETAILS_GQL)
+        show = self._dig(data, "data", "show")
+        return {
+            "id": anime_id,
+            "title": show.get("name") or show.get("englishName") or anime_id,
+            "cover": show.get("thumbnail") or "",
+            "description": show.get("description") or "",
+            "url": f"{SITE}/anime/{anime_id}",
+            "episodes": self._fetch_episodes(anime_id),
+        }
 
     # ---------------------------------------------------------------- resolve
     def show_name(self, show_id: str) -> str:

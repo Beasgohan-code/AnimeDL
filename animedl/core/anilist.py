@@ -434,7 +434,23 @@ class TextEditor:
 
     @handle_logs
     async def get_poster(self):
-        anime_id = self.adata.get("id")
-        if anime_id and str(anime_id).isdigit():
-            return f"https://img.anili.st/media/{anime_id}"
-        return "https://envs.sh/YsH.jpg"
+        """Return the actual AniList cover, never a stock fallback image.
+
+        The old implementation discarded ``coverImage`` and redirected every
+        lookup through a generic image host.  AniList's large cover is the
+        real artwork; without it, callers can preserve the post with a text
+        fallback instead of redirecting to a fabricated image URL.
+        """
+        cover = (self.adata or {}).get("coverImage") or {}
+        if isinstance(cover, str):
+            poster = cover
+        elif isinstance(cover, dict):
+            poster = cover.get("large") or cover.get("medium") or cover.get("color") or ""
+        else:
+            poster = ""
+        if isinstance(poster, str) and poster.startswith(("https://", "http://")):
+            return poster
+        # A numeric AniList id is not an image URL.  Never invent one (or a
+        # stock placeholder): callers can send a text post when no real cover
+        # was returned by AniList.
+        return None

@@ -23,6 +23,7 @@ class CatalogRoute:
     def __init__(self, progress_queue=None, allow_adult=None):
         self.progress_queue = progress_queue
         self.allow_adult = allow_adult
+        self._series_cache = {}
 
     def _put(self, payload: dict) -> None:
         if self.progress_queue is not None:
@@ -33,6 +34,8 @@ class CatalogRoute:
 
     def _episodes(self, sid: str) -> tuple[dict, list[dict]]:
         info = asyncio.run(catalog.series(sid, allow_adult=self.allow_adult)) or {}
+        self._series_cache[sid] = info
+        cover = info.get("cover") or info.get("image") or ""
         episodes = []
         for index, row in enumerate(info.get("episodes") or [], 1):
             number = str(row.get("num") or index)
@@ -43,6 +46,7 @@ class CatalogRoute:
                 "ep_number": number,
                 "ep_id": number,
                 "series_title": info.get("title") or sid,
+                "thumbnail": row.get("thumbnail") or cover,
             })
         return info, episodes
 
@@ -60,6 +64,11 @@ class CatalogRoute:
             raise ValueError("not a catalog episode URL")
         sid, episode = parsed
         title = name_override or f"{sid} - Episode {episode}"
+        info = self._series_cache.get(sid) or (
+            asyncio.run(catalog.series(sid, allow_adult=self.allow_adult)) or {}
+        )
+        self._series_cache[sid] = info
+        cover = info.get("cover") or info.get("image") or ""
         self._put({"status": f"Preparing {title}"})
 
         def progress(payload):
@@ -80,7 +89,10 @@ class CatalogRoute:
                 if renamed != path:
                     path.replace(renamed)
                     path = renamed
-            self._put({"finished": True, "filename": str(path), "title": title})
+            self._put({
+                "finished": True, "filename": str(path), "title": title,
+                "thumbnail": cover, "cover": cover,
+            })
             return str(path)
         except Exception as exc:
             self._put({"error": str(exc), "title": title})
@@ -122,6 +134,7 @@ class CatalogRoute:
             "title": row["title"], "id": row["id"],
             "type": row.get("type") or "ANIME",
             "url": row.get("url") or "", "source": row.get("source", ""),
+            "cover": row.get("cover") or row.get("poster") or row.get("image") or "",
             "catalog": row.get("catalog", True),
             "provider": row.get("provider", ""),
             "adult": bool(row.get("adult")),

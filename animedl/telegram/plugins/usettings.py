@@ -168,6 +168,7 @@ def _media_card(prefs: dict) -> str:
     import uikit
     media = prefs.get("media") or _default_media()
     rows = [
+        ("Upload", uikit.code(str(media.get("stream_upload", "media")).title())),
         ("Output container", uikit.code(str(media.get("video_out", "mp4")).upper())),
         ("File pictures", uikit.code(str(media.get("file_picture_mode", "Auto")))),
         ("Metadata", uikit.code("On" if media.get("metadata_enabled") else "Off")),
@@ -188,7 +189,14 @@ def _media_markup(prefs: dict) -> InlineKeyboardMarkup:
     fmt = str(media.get("video_out", "mp4")).lower()
     picture = str(media.get("file_picture_mode", "Auto"))
     metadata = bool(media.get("metadata_enabled"))
+    upload = str(media.get("stream_upload", "media")).lower()
     return InlineKeyboardMarkup([
+        [
+            _button(f"{'✅ ' if upload == 'media' else ''}Video", "us_upload_video",
+                    ButtonStyle.SUCCESS if upload == "media" else ButtonStyle.PRIMARY),
+            _button(f"{'✅ ' if upload == 'document' else ''}Document", "us_upload_document",
+                    ButtonStyle.SUCCESS if upload == "document" else ButtonStyle.PRIMARY),
+        ],
         [
             _button(f"{'✅ ' if fmt == 'mp4' else ''}MP4", "us_format_mp4",
                     ButtonStyle.SUCCESS if fmt == "mp4" else ButtonStyle.PRIMARY),
@@ -295,8 +303,9 @@ async def on_us_nsfw(client: Client, cq):
 
 
 @Client.on_callback_query(filters.regex(
-    r"^us_(media|source|back|mapping|format_mp4|format_mkv|picture_auto|picture_custom|"
-    r"picture_off|metadata|caption_title|caption_file|caption_clear|source_all|source_next)$"
+    r"^us_(media|source|back|mapping|format_mp4|format_mkv|upload_video|upload_document|"
+    r"picture_auto|picture_custom|picture_off|metadata|caption_title|caption_file|caption_clear|"
+    r"source_all|source_next)$"
 ))
 async def on_us_controls(client: Client, cq):
     action = cq.data[len("us_"):]
@@ -333,6 +342,10 @@ async def on_us_controls(client: Client, cq):
         media_values["video_out"] = "mp4"
     elif action == "format_mkv":
         media_values["video_out"] = "mkv"
+    elif action in ("upload_video", "upload_document"):
+        media_values["stream_upload"] = (
+            "media" if action == "upload_video" else "document"
+        )
     elif action.startswith("picture_"):
         media_values["file_picture_mode"] = action[len("picture_"):].capitalize()
     elif action == "metadata":

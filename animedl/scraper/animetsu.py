@@ -1,3 +1,4 @@
+import html as html_lib
 import logging
 from animedl.core.proxy import get_random_proxy, get_proxy_dict
 from curl_cffi import requests as c_requests
@@ -289,7 +290,7 @@ class AnimetsuScraper:
         final_file = self.download_path / f"{base_filename}.mkv"
 
         if self.progress_queue:
-            self.progress_queue.put({'status': f"📥 **Downloading (Animetsu): {anime_name} [{qual_str}p]**\nPlease wait..."})
+            self.progress_queue.put({'status': f"📥 **Downloading (Animetsu): {html_lib.escape(str(anime_name), quote=False)} [{html_lib.escape(str(qual_str), quote=False)}p]**\nPlease wait..."})
 
         # 4. Download tracks
         def run_n_m3u8dl(dl_url, save_name, dl_type='sub', quality='auto'):
@@ -377,7 +378,7 @@ class AnimetsuScraper:
             video_temp.replace(final_file)
         else:
             if self.progress_queue:
-                self.progress_queue.put({'status': f"🎬 **Merging Tracks for: Episode {ep_num}**"})
+                self.progress_queue.put({'status': f"🎬 **Merging Tracks for: Episode {html_lib.escape(str(ep_num), quote=False)}**"})
             cmd = ['ffmpeg', '-y', '-i', str(video_temp)]
             if dub_downloaded:
                 cmd.extend(['-i', str(audio_temp)])

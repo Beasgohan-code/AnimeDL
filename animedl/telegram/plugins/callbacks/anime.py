@@ -64,13 +64,19 @@ async def _load_result_details(row: dict, can_adult: bool) -> dict:
     if not provider and ":" in anime_id:
         provider = anime_id.split(":", 1)[0]
     if provider and ":" in anime_id:
-        from anime_sources import list_provider_episodes
+        from anime_sources import get_provider_details
 
         _provider_id, provider_anime_id = anime_id.split(":", 1)
-        entries = await asyncio.get_running_loop().run_in_executor(
-            None, list_provider_episodes, provider, provider_anime_id
+        return await asyncio.get_running_loop().run_in_executor(
+            None,
+            lambda: get_provider_details(
+                provider,
+                provider_anime_id,
+                title=row.get("title") or "",
+                cover=row.get("cover") or row.get("image") or "",
+                url=row.get("url") or row.get("canonical") or "",
+            ),
         )
-        return {"episodes": entries or [], "title": row.get("title")}
 
     # Legacy rows do not always carry a provider marker.  Try the catalog
     # facade, but the details card still works with the original row if this
@@ -143,9 +149,17 @@ async def show_result_details(client: Client, callback_query, data: str):
     )
     pages = result_details_pages(detail_row, info, notice=notice)
     page = min(page, len(pages) - 1)
+    from animedl.core.result_details import merge_result, safe_http_url
+    details_data = merge_result(detail_row, info)
+    cover = ""
+    for key in ("cover", "cover_url", "poster", "thumbnail", "thumb", "image"):
+        cover = safe_http_url(details_data.get(key))
+        if cover:
+            break
     return await show_card(
         client, callback_query, pages[page],
-        result_details_keyboard(index, detail_row, page, len(pages)),
+        result_details_keyboard(index, detail_row, page, len(pages), info=info),
+        picture=safe_http_url(cover) or None,
     )
 
 
@@ -225,12 +239,17 @@ async def on_anime_select(client: Client, callback_query):
         if not entries:
             await callback_query.answer("❌ ɴᴏ ᴇᴘɪꜱᴏᴅᴇꜱ ꜰᴏᴜɴᴅ.")
             return
+        cover = (info or {}).get("cover") or selected_result.get("cover") or ""
+        for item in entries:
+            if not item.get("thumbnail"):
+                item["thumbnail"] = cover
         user_episodes[callback_query.from_user.id] = {
             "title": (info or {}).get("title") or selected_result.get("title") or str(anime_id),
             "anime_title": selected_result.get("title"),
             "episodes": entries,
             "url": catalog.catalog_series_url(str(anime_id)),
             "sid": str(anime_id),
+            "cover": cover,
             "adult": bool(is_adult or selected_result.get("adult") or (info or {}).get("adult")),
             "page": 0,
         }
@@ -240,29 +259,46 @@ async def on_anime_select(client: Client, callback_query):
     if ":" in anime_id:
         provider_id, provider_anime_id = anime_id.split(":", 1)
         try:
-            from anime_sources import list_provider_episodes, get_provider
+            from anime_sources import get_provider_details, get_provider
             provider = get_provider(provider_id)
         except Exception:
             await callback_query.answer("❌ Unknown source.", show_alert=True)
             return
         url = f"{provider_id}:{provider_anime_id}"
-        entries = await client.loop.run_in_executor(
-            None, list_provider_episodes, provider_id, provider_anime_id
+        _show = selected_result or next(
+            (r for r in (user_search_results.get(callback_query.from_user.id) or [])
+             if r.get("id") == anime_id), {}
         )
+        # Fetch the complete series record, not just the episode list.  The
+        # provider helper normalizes both dataclass and dictionary episodes.
+        info = await client.loop.run_in_executor(
+            None,
+            lambda: get_provider_details(
+                provider_id,
+                provider_anime_id,
+                title=_show.get("title") or "",
+                cover=_show.get("cover") or _show.get("image") or "",
+                url=_show.get("url") or _show.get("canonical") or "",
+            ),
+        )
+        entries = info.get("episodes") or []
         if not entries:
             await callback_query.answer("❌ ɴᴏ ᴇᴘɪꜱᴏᴅᴇꜱ ғᴏᴜɴᴅ.")
             return
         # keep the human show title for downloads: the engine's filename and
         # cross-source recovery both need it when the source's own API is
         # throttled (v4.19.1 — allanime rate-limit outage)
-        _show = next((r for r in (user_search_results.get(callback_query.from_user.id) or [])
-                      if r.get("id") == anime_id), None)
+        cover = info.get("cover") or _show.get("cover") or _show.get("image") or ""
+        for item in entries:
+            if not item.get("thumbnail"):
+                item["thumbnail"] = cover
         user_episodes[callback_query.from_user.id] = {
-            "title": entries[0].get("title", provider.name),
-            "anime_title": (_show or {}).get("title") or None,
+            "title": info.get("title") or entries[0].get("title", provider.name),
+            "anime_title": info.get("title") or _show.get("title") or None,
             "episodes": entries,
             "url": url,
-            "adult": bool(is_adult or (_show or {}).get("adult") or getattr(provider, "adult", False)),
+            "cover": cover,
+            "adult": bool(is_adult or _show.get("adult") or getattr(provider, "adult", False)),
             "page": 0,
         }
         return await show_episodes_page(client, callback_query, 0)
@@ -290,12 +326,18 @@ async def on_anime_select(client: Client, callback_query):
         await callback_query.answer("❌ ɴᴏ ᴇᴘɪꜱᴏᴅᴇꜱ ꜰᴏᴜɴᴅ.")
         return
 
+    _selected = next((r for r in (user_search_results.get(callback_query.from_user.id) or [])
+                      if r.get('id') == anime_id), {})
+    _cover = _selected.get('cover') or _selected.get('image') or ''
+    for _entry in entries:
+        if not _entry.get('thumbnail'):
+            _entry['thumbnail'] = _cover
     user_episodes[callback_query.from_user.id] = {
         'title':    entries[0].get('title', 'ᴜɴᴋɴᴏᴡɴ'),
-        'anime_title': next((r.get('title') for r in (user_search_results.get(callback_query.from_user.id) or [])
-                             if r.get('id') == anime_id), None),
+        'anime_title': _selected.get('title'),
         'episodes': entries,
         'url':      url,
+        'cover':    _cover,
         'adult':    bool(is_adult),
         'page':     0
     }
@@ -711,7 +753,7 @@ async def on_start_range_dl(client: Client, callback_query):
         pass
 
     from animedl.telegram.download import (
-        _handle_download, run_episode_batch, batch_error_summary,
+        _handle_download, run_episode_batch, batch_error_summary, show_batch_status,
     )
     from animedl.telegram.pages import post_to_main_channel
     from animedl.core.utils import chunk_list
@@ -804,7 +846,7 @@ async def on_start_range_dl(client: Client, callback_query):
             f"{_error_note}\n"
             "💡 Try again or pick another source from /settings.</blockquote>"
         )
-    await show_card(client, status_msg, card, edit=True)
+    await show_batch_status(client, results_list, status_msg, card)
 
 @Client.on_callback_query(filters.regex("^favorites$"))
 async def on_favorites_cb(client: Client, callback_query):
@@ -1069,6 +1111,7 @@ async def on_watch_next(client: Client, callback_query):
         status_msg, quality="auto", chat_id=target_chat,
         allow_adult=allow_adult,
         request_user_id=callback_query.from_user.id,
+        thumbnail=(user_episodes.get(callback_query.from_user.id) or {}).get("cover") or "",
     )
 
 

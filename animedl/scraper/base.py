@@ -605,7 +605,7 @@ def merge_tracks(video_path, final_path, *, dub_audio=None, subtitles=(),
     if not ffmpeg:
         return _promote(video_path, final_path)
 
-    reporter.status(f"🎬 **Merging tracks: {title}**\nPlease wait...")
+    reporter.status(f"🎬 **Merging tracks: {html_lib.escape(str(title), quote=False)}**\nPlease wait...")
 
     cmd = [ffmpeg, "-y", "-i", str(video_path)]
     if dub:
@@ -938,7 +938,7 @@ class BaseScraper:
 
         try:
             self.reporter.status(
-                f"📥 **Downloading: {series} [{qual_label}]**\nPlease wait..."
+                f"📥 **Downloading: {html_lib.escape(str(series), quote=False)} [{html_lib.escape(str(qual_label), quote=False)}]**\nPlease wait..."
             )
 
             # ── dub runs alongside the main download ──

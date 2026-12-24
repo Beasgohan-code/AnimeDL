@@ -418,6 +418,10 @@ async def check_and_download_ongoing(client: Client, chat_id: int):
                 # Automated watchers have no requesting user and therefore no
                 # per-user adult opt-in.  Never infer one from the master switch.
                 allow_adult=False,
+                thumbnail=(
+                    (data.get("coverImage") or {}).get("large")
+                    or anime.get("cover") or anime.get("image") or ""
+                ),
             )
 
             if uploaded_msgs:
@@ -585,6 +589,7 @@ async def check_mapped_anime(client: Client, chat_id: int):
                         # Same fail-closed rule as the schedule watcher above:
                         # background tasks cannot grant an adult opt-in.
                         allow_adult=False,
+                        thumbnail=found.get("cover") or found.get("image") or "",
                     )
                     if uploaded_msgs:
                         await post_to_main_channel(
