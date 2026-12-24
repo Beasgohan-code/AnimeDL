@@ -19,6 +19,7 @@ from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from leechbot import app, OWNER
 from leechbot.utility.variables import BOT, Paths
 from leechbot.utility.helper import sizeUnit, sysINFO
+import uikit
 
 logger = logging.getLogger(__name__)
 
@@ -35,23 +36,32 @@ async def set_watermark(client, message):
     user_id = message.from_user.id
 
     if user_id != OWNER:
-        return await message.reply("❌ Only owner can set watermark.")
+        return await uikit.reply(message, uikit.panel(
+            "🔒 Owner Only", uikit.note("Only the owner can set the watermark."), level=3),
+            client=client)
 
     args = message.text.split(None, 1)
     if len(args) < 2:
-        return await message.reply(
-            "<b>Usage:</b> <code>/setwm Your Watermark</code>\n\n"
-            "<i>Use <code>/setwm off</code> to disable watermark.</i>"
-        )
+        return await uikit.reply(message, uikit.panel(
+            "💧 Watermark",
+            uikit.kv([("Usage", uikit.code("/setwm Your Watermark"))]),
+            uikit.note("Send <code>/setwm off</code> to remove the watermark."),
+            level=3), client=client)
 
     wm_text = args[1].strip()
 
     if wm_text.lower() == "off":
         _user_watermarks.pop(user_id, None)
-        return await message.reply("✅ Watermark disabled.")
+        return await uikit.reply(message, uikit.panel(
+            "💧 Watermark Off", uikit.note("New screenshots will have no watermark."),
+            level=3), client=client)
 
     _user_watermarks[user_id] = wm_text
-    await message.reply(f"✅ Watermark set to:\n<code>{wm_text}</code>")
+    await uikit.reply(message, uikit.panel(
+        "💧 Watermark Saved",
+        uikit.kv([("Text", uikit.code(wm_text))]),
+        uikit.note("It will appear on the next screenshots."),
+        level=3), client=client)
 
 
 def _get_watermark(user_id: int) -> str:
@@ -212,18 +222,19 @@ async def screenshot_command(client, message):
 
     # Check if replying to a file
     if not message.reply_to_message:
-        return await message.reply(
-            "<b>📸 Screenshot Generator</b>\n\n"
-            "<b>Usage:</b> Reply to a video or PDF with\n"
-            "<code>/screenshot [count]</code>\n\n"
-            "<b>Examples:</b>\n"
-            "• <code>/screenshot</code> — 5 screenshots (default)\n"
-            "• <code>/screenshot 10</code> — 10 screenshots\n\n"
-            "<b>Supported:</b> MP4, MKV, AVI, MOV, WebM, PDF\n"
-            "Use <code>/setwm text</code> to add watermark."
-        )
+        return await uikit.reply(message, uikit.panel(
+            "📸 Screenshots",
+            uikit.kv([("Usage", uikit.code("/screenshot [count]"))]),
+            uikit.note("Reply to a video or PDF with the command."),
+            uikit.kv([("Default", "5 screenshots"), ("Example", uikit.code("/screenshot 10"))]),
+            uikit.note("Supported: MP4, MKV, AVI, MOV, WebM, PDF. "
+                       "Use <code>/setwm text</code> to add a watermark."),
+            level=3), client=client)
 
     reply = message.reply_to_message
+
+    def _fail(title: str, body: str):
+        return uikit.reply(message, uikit.panel(title, uikit.note(body), level=3), client=client)
 
     # Get file info
     file_name = ""
@@ -238,7 +249,7 @@ async def screenshot_command(client, message):
         file_name = reply.animation.file_name or "animation.mp4"
         file_size = reply.animation.file_size
     else:
-        return await message.reply("❌ Please reply to a video or PDF file.")
+        return await _fail("❌ Not Supported", "Please reply to a video or PDF file.")
 
     # Check file type
     ext = ospath.splitext(file_name)[1].lower()
@@ -249,14 +260,15 @@ async def screenshot_command(client, message):
     is_pdf = ext in supported_doc
 
     if not is_video and not is_pdf:
-        return await message.reply(
-            f"❌ Unsupported file type: <code>{ext}</code>\n\n"
-            f"<b>Supported:</b> {', '.join(supported_video + supported_doc)}"
-        )
+        return await uikit.reply(message, uikit.panel(
+            "❌ Unsupported File",
+            uikit.kv([("Type", uikit.code(ext or "none"))]),
+            uikit.note("Supported: " + ", ".join(supported_video + supported_doc)),
+            level=3), client=client)
 
     # Check file size (limit to 2GB)
     if file_size > 2 * 1024 * 1024 * 1024:
-        return await message.reply("❌ File too large (max 2GB).")
+        return await _fail("❌ File Too Large", "The limit is 2 GB.")
 
     # Parse count
     args = message.text.split()
@@ -266,24 +278,31 @@ async def screenshot_command(client, message):
             count = int(args[1])
             count = max(1, min(count, 20))  # 1-20 range
         except ValueError:
-            return await message.reply("❌ Invalid count. Use a number between 1-20.")
+            return await _fail("❌ Invalid Count", "Use a number between 1 and 20.")
 
     # Check for concurrent processing
     if _user_locks.get(user_id, False):
-        return await message.reply("⏳ Please wait, previous screenshot still processing.")
+        return await _fail("⏳ Busy", "A previous screenshot job is still running. Please wait.")
 
     _user_locks[user_id] = True
 
-    status_msg = await message.reply(
-        f"📸 <b>Generating {count} screenshots...</b>\n\n"
-        f"📄 <b>File:</b> <code>{file_name}</code>\n"
-        f"📦 <b>Size:</b> {sizeUnit(file_size)}\n"
-        f"🎬 <b>Type:</b> {'Video' if is_video else 'PDF'}"
-    )
+    kind = "Video" if is_video else "PDF"
+
+    def _card(title: str, body: str):
+        return uikit.panel(title, body, level=3)
+
+    status_msg = await uikit.reply(message, _card(
+        f"📸 Generating {count} Screenshots",
+        uikit.kv([("File", uikit.code(file_name)),
+                  ("Size", sizeUnit(file_size)),
+                  ("Type", kind)])), client=client)
+
+    async def _show(title: str, body: str):
+        await uikit.edit(status_msg, _card(title, body), client=client)
 
     try:
         # Download file
-        await status_msg.edit_text("📥 <b>Downloading file...</b>")
+        await _show("📥 Downloading", uikit.note("Fetching the file from Telegram…"))
 
         from leechbot.utility.variables import Paths
         down_dir = Paths.temp_dirleech_path if ospath.exists(Paths.temp_dirleech_path) else "/tmp"
@@ -292,13 +311,13 @@ async def screenshot_command(client, message):
         await reply.download(file_name=file_path)
 
         if not ospath.exists(file_path):
-            await status_msg.edit_text("❌ Download failed.")
+            await _show("❌ Download Failed", uikit.note("The file could not be downloaded."))
             _user_locks[user_id] = False
             return
 
         # Generate screenshots
         watermark = _get_watermark(user_id)
-        await status_msg.edit_text(f"📸 <b>Extracting {count} frames...</b>")
+        await _show("🎞 Extracting Frames", uikit.note(f"Creating {count} frames…"))
 
         if is_video:
             screenshots = await _video_screenshots(file_path, count, watermark)
@@ -306,7 +325,7 @@ async def screenshot_command(client, message):
             screenshots = await _pdf_screenshots(file_path, count, watermark)
 
         if not screenshots:
-            await status_msg.edit_text("❌ Failed to generate screenshots.")
+            await _show("❌ No Screenshots", uikit.note("Could not create screenshots from this file."))
             _user_locks[user_id] = False
             # Cleanup
             try:
@@ -316,7 +335,7 @@ async def screenshot_command(client, message):
             return
 
         # Upload screenshots
-        await status_msg.edit_text(f"📤 <b>Uploading {len(screenshots)} screenshots...</b>")
+        await _show("📤 Uploading", uikit.note(f"Sending {len(screenshots)} screenshots…"))
 
         for i, img_path in enumerate(screenshots, 1):
             try:
@@ -336,14 +355,13 @@ async def screenshot_command(client, message):
                 logger.warning(f"Upload failed for screenshot {i}: {e}")
 
         # Done
-        await status_msg.edit_text(
-            f"✅ <b>Done!</b> Generated {len(screenshots)} screenshots from "
-            f"<code>{file_name}</code>"
-        )
+        await _show("✅ Done", uikit.kv([("Screenshots", uikit.code(len(screenshots))),
+                                        ("From", uikit.code(file_name))]))
 
     except Exception as e:
         logger.error(f"Screenshot error: {e}")
-        await status_msg.edit_text("❌ Could not create screenshots. Please try another file or check the logs.")
+        await _show("❌ Failed", uikit.note(
+            "Could not create screenshots. Try another file or check the logs."))
 
     finally:
         _user_locks[user_id] = False
@@ -359,3 +377,4 @@ async def screenshot_command(client, message):
                     os.remove(img)
             except Exception:
                 pass
+
