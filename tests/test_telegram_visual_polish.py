@@ -60,12 +60,28 @@ def test_custom_catalog_overrides_and_invalid_entries_are_safe(tmp_path, monkeyp
     assert catalog.leading("🔍 Search") == (None, "🔍 Search")
 
 
-def test_stock_numeric_ids_are_not_used_without_an_explicit_catalog(tmp_path, monkeypatch):
+def test_stock_numeric_ids_are_used_by_default(tmp_path, monkeypatch):
+    stock = tmp_path / "assets" / "emoji.json"
+    stock.parent.mkdir()
+    stock.write_text(json.dumps({"🔍": "123"}), encoding="utf-8")
     monkeypatch.setattr(ui.config, "ROOT", tmp_path)
     monkeypatch.setattr(ui.config, "PREMIUM_EMOJI_FILE", "")
     monkeypatch.setattr(ui.config, "PREMIUM_EMOJI", True)
     catalog = ui.Emoji()
-    assert catalog.id("🔍") is None
+    assert catalog.on
+    assert catalog.id("🔍") == "123"
+    assert catalog.leading("🔍 Search") == ("123", "Search")
+
+
+def test_premium_emoji_can_be_disabled(tmp_path, monkeypatch):
+    stock = tmp_path / "assets" / "emoji.json"
+    stock.parent.mkdir()
+    stock.write_text(json.dumps({"🔍": "123"}), encoding="utf-8")
+    monkeypatch.setattr(ui.config, "ROOT", tmp_path)
+    monkeypatch.setattr(ui.config, "PREMIUM_EMOJI_FILE", "")
+    monkeypatch.setattr(ui.config, "PREMIUM_EMOJI", False)
+    catalog = ui.Emoji()
+    assert not catalog.on
     assert catalog.leading("🔍 Search") == (None, "🔍 Search")
 
 
