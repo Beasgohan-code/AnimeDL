@@ -64,6 +64,9 @@ async def schedule_deletion(client: Client, chat_id: int, message_id: int, delay
         pass
 
 
+from animedl.core import cancel as _cancel
+from animedl.telegram import workflow as _wf
+
 # Global semaphores to limit concurrent tasks and prevent resource conflicts
 download_semaphore = asyncio.Semaphore(3)  # small instance safe: true concurrency stays bounded
 upload_semaphore = asyncio.Semaphore(1)
@@ -120,7 +123,7 @@ class _ProgressState:
             return [("status", primary)]
         return [("status", primary), ("user", user)]
 
-    async def publish(self, client, text: str, *, title="📥 Transfer progress", force=False, rendered=False):
+    async def publish(self, client, text: str, *, title=_wf.LIVE_TITLE_DOWNLOAD, force=False, rendered=False, markup=None):
         """Publish one fragment/card to each distinct card, with throttling."""
         if not text:
             return
@@ -134,15 +137,15 @@ class _ProgressState:
                 )
                 now = time.time()
                 first_live_update = (
-                    title == "📥 Transfer progress" and previous_title != title
+                    title in _wf.LIVE_TITLES and previous_title != title
                 )
                 # In a batch, a worker's setup or aggregate fragment must not
                 # overwrite another worker's active percentage card.  The
                 # aggregate final card uses force/rendered and still wins.
                 if (
                     self.shared and not force and not rendered
-                    and previous_title == "📥 Transfer progress"
-                    and title != "📥 Transfer progress"
+                    and previous_title in _wf.LIVE_TITLES
+                    and title not in _wf.LIVE_TITLES
                 ):
                     continue
                 if not force and not first_live_update and (
@@ -158,7 +161,7 @@ class _ProgressState:
                     else:
                         updated = await _show_download_status(
                             client, target, text, title=title,
-                            edit=hasattr(target, "chat"),
+                            edit=hasattr(target, "chat"), markup=markup,
                         )
                     if updated is not None:
                         same_as_primary = _same_message(target, self.status_msg)
@@ -182,52 +185,43 @@ def _make_progress_bar(percent: float, length: int = 16) -> str:
 
 
 def _transfer_progress(title, percent, speed, downloaded, total, *, upload=False) -> str:
-    """Build one safe progress fragment for the shared download-card wrapper.
+    """Build the body of the one live transfer card.
 
-    Keeping this as a fragment (rather than a complete card) lets the existing
-    Richgram/HTML delivery path add its heading and footer exactly once.
+    The card heading (``⬇️ Downloading…`` / ``♻️ Uploading…``) is supplied by
+    the caller as the card title, so this returns only the body fragment.
     """
     from animedl.core.progress import format_eta
 
-    def display(value, fallback="Unknown"):
-        value = str(value or "").strip()
-        return fallback if not value or value == "-" else value
-
-    eta = format_eta(speed, downloaded, total) or "Calculating…"
+    eta = format_eta(speed, downloaded, total) or ""
 
     # Keep an explicitly configured legacy template working for existing
-    # installations.  The built-in/default path below uses the rich card.
+    # installations.  The default path below uses the workflow card.
     custom_template = os.getenv("PROGRESS_BAR")
     if custom_template:
         try:
             return custom_template.format(
                 bar=_make_progress_bar(percent),
                 title=uikit.esc(title or "Anime episode"),
-                speed=uikit.esc(display(speed)),
-                current=uikit.esc(display(downloaded)),
-                total=uikit.esc(display(total)),
-                eta=uikit.esc(eta),
+                speed=uikit.esc(str(speed or "—")),
+                current=uikit.esc(str(downloaded or "—")),
+                total=uikit.esc(str(total or "—")),
+                eta=uikit.esc(eta or "Calculating…"),
             )
         except (KeyError, ValueError):
             pass
 
-    label = "📤 Uploading" if upload else "📥 Downloading"
-    return uikit.progress_panel(
-        f"<b>{label}</b><br>{uikit.code(title or 'Anime episode')}",
-        percent,
-        display(speed),
-        eta,
-        display(downloaded),
-        display(total),
+    return _wf.transfer_body(
+        title, percent, speed, downloaded, total, upload=upload, eta=eta,
     )
 
 
 async def _show_download_status(client, target, text: str, *, edit: bool = True,
-                                title: str = "📥 Download"):
+                                title: str = "📥 Download", markup=None):
     """Deliver a status through Richgram, with the existing HTML fallback."""
     from animedl.telegram.rich_cards import download_status_card, show_card
     return await show_card(
-        client, target, download_status_card(text, title=title), edit=edit,
+        client, target, download_status_card(text, title=title), markup,
+        edit=edit,
     )
 
 
@@ -546,8 +540,11 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
     upload_q = Queue()
     downloader = AnimeTVDownloader(progress_queue=progress_q,
                                    allow_adult=allow_adult)
+    cancel_token = _cancel.new_token(request_user_id)
+    live_title = [_wf.LIVE_TITLE_DOWNLOAD]
 
     def download_target():
+        _cancel.bind(cancel_token)
         try:
             if is_playlist and quality != "all":
                 if preferred_source and preferred_source != "all":
@@ -567,6 +564,8 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                 result = downloader.download_episode(url, **download_kwargs)
             if result is False:
                 progress_q.put({"error": "Downloader did not produce a file"})
+        except _cancel.DownloadCancelled:
+            progress_q.put({"cancelled": True})
         except Exception as exc:
             # Worker-thread exceptions otherwise disappear and produce a
             # misleading generic failure.  Feed them to the async monitor.
@@ -578,10 +577,22 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
     uploaded_messages = UploadResults()
     active_uploads = [0]
     error = [None]
-    async def _publish(text: str, title: str = "📥 Transfer progress", *, force=False) -> None:
-        """Update each distinct card once, with independent throttling."""
+    cancelled = [False]
+    async def _publish(text: str, title: str | None = None, *, force=False) -> None:
+        """Update each distinct card once, with independent throttling.
+
+        The heading follows the transfer stage; the Cancel keyboard is shown
+        only while the download (not the upload) is in flight.
+        """
         nonlocal status_msg, user_status_msg
-        await progress_state.publish(client, text, title=title, force=force)
+        if title is None:
+            title = live_title[0]
+        markup = None
+        if not force and title == _wf.LIVE_TITLE_DOWNLOAD:
+            markup = _wf.cancel_keyboard(cancel_token.token_id)
+        await progress_state.publish(
+            client, text, title=title, force=force, markup=markup,
+        )
         status_msg = progress_state.status_msg
         user_status_msg = progress_state.user_status_msg
 
@@ -912,6 +923,9 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
             while not progress_q.empty():
                 try:
                     info = progress_q.get_nowait()
+                    if info.get('cancelled'):
+                        cancelled[0] = True
+                        continue
                     if 'error' in info:
                         error[0] = info['error']
                         if active_uploads[0] > 0:
@@ -934,6 +948,7 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                             pass
                         if is_video_file(filename):
                             active_uploads[0] += 1
+                            live_title[0] = _wf.LIVE_TITLE_UPLOAD
                             text = f"<blockquote>📤 <b>ᴅᴏᴡɴʟᴏᴀᴅ ᴄᴏᴍᴘʟᴇᴛᴇ!</b>\nꜱᴛᴀʀᴛɪɴɢ ᴜᴘʟᴏᴀᴅ: {uikit.esc(title)}...</blockquote>"
                             task = asyncio.create_task(do_upload(filename, title, episode_thumbnail))
                             task.set_name(f"upload_{title}")
@@ -989,6 +1004,7 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                         text = f"<blockquote>📤 <b>ᴜᴘʟᴏᴀᴅᴇᴅ {len(uploaded_messages)} ᴇᴘɪꜱᴏᴅᴇ(ꜱ)</b>\nᴡᴀɪᴛɪɴɢ ғᴏʀ ɴᴇxᴛ...</blockquote>"
                     elif 'uploading' in info:
                         up = info['uploading']
+                        live_title[0] = _wf.LIVE_TITLE_UPLOAD
                         text = _transfer_progress(
                             up.get('title'), up.get('percent'), up.get('speed'),
                             up.get('current'), up.get('total'), upload=True,
@@ -1006,6 +1022,14 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
 
             await asyncio.sleep(0.5)
         thread.join()
+        _cancel.release(cancel_token)
+        if cancelled[0]:
+            # Stop here: the engine child was killed and nothing is uploaded.
+            await _publish(
+                "<blockquote>⛔ <b>Download cancelled.</b><br>"
+                "The engine was stopped; no file was uploaded.</blockquote>",
+                title="⛔ Cancelled", force=True,
+            )
 
     await monitor()
 
@@ -1029,7 +1053,7 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
             title="📥 Download complete", force=True,
         )
 
-    if progress_state.targets():
+    if progress_state.targets() and not cancelled[0]:
         if uploaded_messages:
             unit = 'episode(s)' if is_playlist else 'file(s)'
             unit_sc = unit

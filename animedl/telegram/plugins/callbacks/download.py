@@ -11,6 +11,9 @@ from animedl.telegram.rich_cards import download_status_card, show_card
 from richgram import rich_thinking
 
 from animedl.core.state import user_episodes
+from animedl.core import cancel as _cancel
+from animedl.telegram import workflow as _wf
+import config as _config
 from animedl.telegram.download import (
     _handle_download, run_episode_batch, batch_error_summary, show_batch_status,
 )
@@ -237,19 +240,94 @@ async def on_start_batch_dl(client: Client, callback_query):
 #  Single episode download
 # ─────────────────────────────────────────────
 
+def _parse_quality_callback(data: str):
+    """``dl_<quality>_<idx>`` / ``go_<quality>_<idx>`` → (quality, idx) or None."""
+    parts = str(data or "").split("_")
+    try:
+        return parts[1], int(parts[2])
+    except (IndexError, TypeError, ValueError):
+        return None
+
+
 @Client.on_callback_query(filters.regex("^dl_"))
-async def on_download_quality(client: Client, callback_query):
+async def on_quality_pick(client: Client, callback_query):
+    """Quality tapped: show the Ready card (Start download / Change).
+
+    Nothing is downloaded until the user presses Start download.
+    """
     if not await check_fsub(client, callback_query.from_user.id):
         await callback_query.answer("🔒 ᴘʟᴇᴀꜱᴇ ᴊᴏɪɴ ᴛʜᴇ ᴄʜᴀɴɴᴇʟ ꜰɪʀꜱᴛ!", show_alert=True)
         return await send_fsub_prompt(client, callback_query.message)
 
-    parts = callback_query.data.split("_")
-    try:
-        quality = parts[1]
-        ep_idx = int(parts[2])
-    except (IndexError, TypeError, ValueError):
+    parsed = _parse_quality_callback(callback_query.data)
+    if parsed is None:
         await callback_query.answer("❌ This download button is no longer valid.", show_alert=True)
         return
+    quality, ep_idx = parsed
+    user_id = callback_query.from_user.id
+    if user_id not in user_episodes:
+        await callback_query.answer("❌ ꜱᴇꜱꜱɪᴏɴ ᴇxᴘɪʀᴇᴅ.")
+        return
+    entries = user_episodes[user_id].get("episodes") or []
+    if not 0 <= ep_idx < len(entries):
+        await callback_query.answer("❌ This episode is no longer available.", show_alert=True)
+        return
+    if user_episodes[user_id].get("adult") and not await adult_allowed(user_id):
+        await callback_query.answer("🔞 18+ access was revoked; download denied.", show_alert=True)
+        return
+
+    ep_data = entries[ep_idx]
+    number = ep_data.get("number") or ep_data.get("ep_number")
+    anime_title = user_episodes[user_id].get("anime_title") or user_episodes[user_id].get("title")
+    card = download_status_card(
+        _wf.ready_body(
+            anime_title,
+            f"Episode {number}" if number is not None else "",
+            quality,
+        ),
+        title="✔️ Ready to download",
+    )
+    await show_card(
+        client, callback_query, card, _wf.ready_keyboard(quality, ep_idx),
+    )
+    try:
+        await callback_query.answer()
+    except Exception:
+        pass
+
+
+@Client.on_callback_query(filters.regex("^dlcancel_"))
+async def on_download_cancel(client: Client, callback_query):
+    """Cancel button on a live transfer card."""
+    token_id = str(callback_query.data or "").split("_", 1)[-1]
+    user_id = callback_query.from_user.id
+    result = _cancel.request_cancel(
+        token_id, user_id, is_owner=user_id == _config.OWNER_ID,
+    )
+    messages = {
+        "ok": "⛔ Cancelling… stopping the download.",
+        "forbidden": "❌ Only the person who started this download can cancel it.",
+        "gone": "This transfer already finished.",
+    }
+    try:
+        await callback_query.answer(messages.get(result, "Unavailable."),
+                                    show_alert=result != "ok")
+    except Exception:
+        pass
+
+
+@Client.on_callback_query(filters.regex("^go_"))
+async def on_download_quality(client: Client, callback_query):
+    """Start download pressed on the Ready card."""
+    if not await check_fsub(client, callback_query.from_user.id):
+        await callback_query.answer("🔒 ᴘʟᴇᴀꜱᴇ ᴊᴏɪɴ ᴛʜᴇ ᴄʜᴀɴɴᴇʟ ꜰɪʀꜱᴛ!", show_alert=True)
+        return await send_fsub_prompt(client, callback_query.message)
+
+    parsed = _parse_quality_callback(callback_query.data)
+    if parsed is None:
+        await callback_query.answer("❌ This download button is no longer valid.", show_alert=True)
+        return
+    quality, ep_idx = parsed
     user_id = callback_query.from_user.id
 
     if user_id not in user_episodes:

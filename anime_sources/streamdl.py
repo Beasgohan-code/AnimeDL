@@ -211,6 +211,9 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
 
     def _run_download_command(command):
         """Run one child and mirror its output into the shared progress queue."""
+        from animedl.core import cancel as _cancel
+        _token = _cancel.current()
+        _cancel.check(_token)
         proc = subprocess.Popen(
             command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             errors="ignore", env=env, cwd=str(task_dir)
@@ -225,13 +228,20 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
 
         def _stall_watchdog():
             while _dl_proc.poll() is None:
+                # User pressed Cancel: stop the engine child immediately.
+                if _cancel.is_cancelled(_token):
+                    try:
+                        _dl_proc.kill()
+                    except OSError:
+                        pass
+                    return
                 if time.time() - last_line[0] > STALE_AFTER:
                     try:
                         _dl_proc.kill()
                     except OSError:
                         pass
                     return
-                time.sleep(10)
+                time.sleep(1 if _token is not None else 10)
 
         threading.Thread(target=_stall_watchdog, daemon=True).start()
         output_tail = []
@@ -248,7 +258,9 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
                     "type": dl_type,
                     "title": title,
                 })
-        return proc.wait(), output_tail
+        code = proc.wait()
+        _cancel.check(_token)
+        return code, output_tail
 
     # Some binary builds ignore --save-dir and write relative to the CWD —
     # run the child INSIDE task_dir so the output always lands there.

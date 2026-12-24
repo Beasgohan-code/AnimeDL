@@ -49,11 +49,14 @@ def test_transfer_fragment_is_escaped_and_not_nested_in_a_card():
     card = download_status_card(fragment, title="📥 Transfer progress")
     assert "A &lt;title&gt; &amp; more" in card
     assert "42.0%" in card
-    assert "<table" in card
-    assert card.count("<blockquote>") == card.count("</blockquote>") == 1
+    assert "▰" in card and "▱" in card
+    assert "50.00 MB of 100.00 MB" in card
+    assert "⚡ 2 MB/s" in card and "⏳" in card
+    assert "⬇️ Downloading" in card
+    assert card.count("<blockquote>") == card.count("</blockquote>") == 0
     assert len(card) <= 3900
     segments = _transfer_progress("Episode", 50, "1 MB/s", "1 seg", "175 seg")
-    assert "1 / 175 segments" in segments
+    assert "1 seg of 175 seg" in segments
 
 
 def test_legacy_markdown_status_is_rendered_as_html_without_asterisks():
@@ -252,7 +255,7 @@ def test_progress_coordinator_deduplicates_telegram_message_identity(monkeypatch
     second = Status(7, 10)
     calls = []
 
-    async def fake_show(client, target, text, *, edit=True, title="📥 Download"):
+    async def fake_show(client, target, text, *, edit=True, title="📥 Download", markup=None):
         calls.append((target.chat.id, target.id, title, text))
         return target
 
@@ -266,7 +269,7 @@ def test_progress_coordinator_deduplicates_telegram_message_identity(monkeypatch
 
     asyncio.run(scenario())
     assert len(calls) == 2
-    assert [call[2] for call in calls] == ["📥 Transfer progress", "done"]
+    assert [call[2] for call in calls] == ["⬇️ Downloading…", "done"]
     assert all(call[:2] == (10, 7) for call in calls)
 
 
@@ -293,7 +296,7 @@ def test_download_publishes_one_live_and_one_final_card(monkeypatch):
 
     calls = []
 
-    async def fake_show(client, target, text, *, edit=True, title="📥 Download"):
+    async def fake_show(client, target, text, *, edit=True, title="📥 Download", markup=None):
         calls.append((target.id, title))
         # Simulate a client returning a fresh object for the same Telegram
         # message after every edit.
@@ -306,7 +309,7 @@ def test_download_publishes_one_live_and_one_final_card(monkeypatch):
         "https://example.invalid/episode", Status(), quality="auto", chat_id=10,
     ))
     assert [title for _message_id, title in calls] == [
-        "🔄 Preparing download", "📥 Transfer progress", "📥 Download complete",
+        "🔄 Preparing download", "⬇️ Downloading…", "📥 Download complete",
     ]
 
 
