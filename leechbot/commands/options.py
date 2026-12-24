@@ -26,8 +26,21 @@ from leechbot.aliases import (
     set_alias, remove_alias, get_aliases, AliasPersistenceError,
 )
 import config
+import uikit
 
 logger = logging.getLogger(__name__)
+
+
+def _usage(title: str, usage: str, example: str = "") -> str:
+    """Usage card shared by the option commands."""
+    rows = [("Usage", uikit.code(usage))]
+    if example:
+        rows.append(("Example", uikit.code(example)))
+    return uikit.panel(title, uikit.kv(rows), level=3)
+
+
+def _done(title: str, body: str) -> str:
+    return uikit.panel(title, uikit.note(body), level=3)
 
 
 # =============================================================================
@@ -36,13 +49,13 @@ logger = logging.getLogger(__name__)
 @app.on_message(filters.command("setname") & filters.private)
 async def setname_command(client, message):
     if len(message.command) < 2:
-        msg = await message.reply_text(
-            "<b>⚠️ Usage:</b> <code>/setname &lt;filename&gt;</code>\n\n"
-            "<b>📝 Example:</b> <code>/setname movie.mp4</code>",
-        )
+        msg = await uikit.reply(message, _usage(
+            "📝 Set Filename", "/setname <filename>", "/setname movie.mp4"), client=client)
     else:
         BOT.Options.file_name = " ".join(message.command[1:])
-        msg = await message.reply_text(f"<b>📝 Filename set to:</b> <code>{BOT.Options.file_name}</code> ✓")
+        msg = await uikit.reply(message, _done(
+            "📝 Filename Saved",
+            f"Next upload will be named {uikit.code(BOT.Options.file_name)}."), client=client)
     await message_deleter(message, msg)
 
 # =============================================================================
@@ -57,23 +70,22 @@ async def formats_command(client, message):
 
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
-        msg = await message.reply_text(
-            "<b>⚠️ Usage:</b> <code>/formats &lt;url&gt;</code>\n\n"
-            "Example: <code>/formats https://youtube.com/watch?v=...</code>",
-        )
+        msg = await uikit.reply(message, _usage(
+            "🎞 Formats", "/formats <url>",
+            "/formats https://youtube.com/watch?v=..."), client=client)
         await message_deleter(message, msg)
         return
 
     url = parts[1].strip()
-    status = await message.reply_text("<b>🔍 Fetching available formats...</b>")
+    status = await uikit.reply(message, uikit.panel(
+        "🎞 Formats", uikit.note("🔍 Fetching available formats…"), level=3), client=client)
     try:
         text = await list_formats(url)
         await status.edit_text(text, link_preview_options=types.LinkPreviewOptions(is_disabled=True))
     except Exception as e:
-        import uikit
         logger.exception("formats_command failed")
-        message = html.escape(uikit.neutralize_engines(str(e)), quote=False)
-        await status.edit_text(f"<b>❌ Failed to fetch formats:</b> <code>{message}</code>")
+        await uikit.edit(status, uikit.error_panel("Could not list formats for this link.", e),
+                         client=client)
     await message_deleter(message, status)
 
 # =============================================================================
@@ -88,39 +100,37 @@ async def preview_command(client, message):
 
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
-        msg = await message.reply_text(
-            "<b>⚠️ Usage:</b> <code>/preview &lt;gallery_url&gt;</code>\n\n"
-            "Example: <code>/preview https://imgur.com/a/abc123</code>",
-        )
+        msg = await uikit.reply(message, _usage(
+            "🖼 Gallery Preview", "/preview <gallery_url>",
+            "/preview https://imgur.com/a/abc123"), client=client)
         await message_deleter(message, msg)
         return
 
     url = parts[1].strip()
-    status = await message.reply_text("<b>🔍 Inspecting gallery...</b>")
+    status = await uikit.reply(message, uikit.panel(
+        "🖼 Gallery Preview", uikit.note("🔍 Inspecting gallery…"), level=3), client=client)
     try:
         text = await list_gallery_content(url)
         await status.edit_text(text, link_preview_options=types.LinkPreviewOptions(is_disabled=True))
     except Exception as e:
-        import uikit
         logger.exception("preview_command failed")
-        message = html.escape(uikit.neutralize_engines(str(e)), quote=False)
-        await status.edit_text(f"<b>❌ Preview failed:</b> <code>{message}</code>")
+        await uikit.edit(status, uikit.error_panel("Could not preview this gallery.", e),
+                         client=client)
     await message_deleter(message, status)
 
 # =============================================================================
-# /zipaswd
+# /zipaswd  (the password is never echoed back into the chat)
 # =============================================================================
 @app.on_message(filters.command("zipaswd") & filters.private)
 async def zipaswd_command(client, message):
     if len(message.command) != 2:
-        msg = await message.reply_text(
-            "<b>⚠️ Usage</b>\n\n"
-            "<code>/zipaswd &lt;password&gt;</code>\n\n"
-            "<b>📝 Example:</b> <code>/zipaswd mypassword123</code>",
-        )
+        msg = await uikit.reply(message, _usage(
+            "🔐 Zip Password", "/zipaswd <password>", "/zipaswd mypassword123"), client=client)
     else:
         BOT.Options.zip_pswd = message.command[1]
-        msg = await message.reply_text("<b>🔐 Zip Password Set Successfully</b> ✓")
+        msg = await uikit.reply(message, _done(
+            "🔐 Zip Password Saved",
+            "New archives will be protected. The password is not shown here."), client=client)
     await message_deleter(message, msg)
 
 # =============================================================================
@@ -129,14 +139,15 @@ async def zipaswd_command(client, message):
 @app.on_message(filters.command("unzipaswd") & filters.private)
 async def unzipaswd_command(client, message):
     if len(message.command) != 2:
-        msg = await message.reply_text(
-            "<b>⚠️ Usage</b>\n\n"
-            "<code>/unzipaswd &lt;password&gt;</code>\n\n"
-            "<b>📝 Example:</b> <code>/unzipaswd mypassword123</code>",
-        )
+        msg = await uikit.reply(message, _usage(
+            "🔓 Extract Password", "/unzipaswd <password>", "/unzipaswd mypassword123"),
+            client=client)
     else:
         BOT.Options.unzip_pswd = message.command[1]
-        msg = await message.reply_text("<b>🔓 Unzip Password Set Successfully</b> ✓")
+        msg = await uikit.reply(message, _done(
+            "🔓 Extract Password Saved",
+            "Protected archives will be opened with it. The password is not shown here."),
+            client=client)
     await message_deleter(message, msg)
 
 # =============================================================================
@@ -148,11 +159,12 @@ async def alias_command(client, message):
         return
 
     if len(message.command) < 3:
-        msg = await message.reply_text(
-            "<b>⚠️ Usage:</b> <code>/alias &lt;name&gt; &lt;target&gt;</code>\n\n"
-            "<b>Example:</b> <code>/alias dl tupload</code>\n"
-            "<b>Result:</b> <code>/dl</code> will behave like <code>/tupload</code>",
-        )
+        msg = await uikit.reply(message, uikit.panel(
+            "🔀 Command Alias",
+            uikit.kv([("Usage", uikit.code("/alias <name> <target>"))]),
+            uikit.note("Example: <code>/alias dl tupload</code> — then <code>/dl</code> "
+                       "behaves like <code>/tupload</code>."),
+            level=3), client=client)
         await message_deleter(message, msg)
         return
 
@@ -162,21 +174,23 @@ async def alias_command(client, message):
         applied = set_alias(name, target)
     except AliasPersistenceError as exc:
         # Do not claim success for an alias that will vanish on restart.
-        msg = await message.reply_text(
-            f"<b>❌ Alias not saved</b> — {exc}.\n"
-            "<blockquote>The command will not survive a restart. Check that the "
-            "working directory is writable.</blockquote>"
-        )
+        msg = await uikit.reply(message, uikit.error_panel(
+            "The alias was not saved.", exc,
+            hint="It would not survive a restart. Check that the working directory is writable."),
+            client=client)
         await message_deleter(message, msg)
         return
     if applied:
-        msg = await message.reply_text(
-            f"<b>✅ Alias set:</b> <code>/{name}</code> → <code>/{target}</code>"
-        )
+        msg = await uikit.reply(message, uikit.panel(
+            "✅ Alias Saved",
+            uikit.kv([("Shortcut", uikit.code(f"/{name}")),
+                      ("Runs", uikit.code(f"/{target}"))]),
+            level=3), client=client)
     else:
-        msg = await message.reply_text(
-            "<b>⚠️ Invalid alias.</b> Name and target cannot be empty or identical."
-        )
+        msg = await uikit.reply(message, uikit.panel(
+            "⚠️ Invalid Alias",
+            uikit.note("The name and target cannot be empty or the same."), level=3),
+            client=client)
     await message_deleter(message, msg)
 
 # =============================================================================
@@ -189,14 +203,16 @@ async def aliases_command(client, message):
 
     aliases = get_aliases()
     if not aliases:
-        msg = await message.reply_text("<b>ℹ️ No aliases set.</b>")
+        msg = await uikit.reply(message, uikit.panel(
+            "🔀 Command Aliases", uikit.note("No aliases set yet. Create one with /alias."),
+            level=3), client=client)
         await message_deleter(message, msg)
         return
 
-    lines = "\n".join([f"• <code>/{name}</code> → <code>/{target}</code>" for name, target in aliases.items()])
-    msg = await message.reply_text(
-        f"<b>🔀 Command Aliases</b>\n\n{lines}"
-    )
+    rows = [(uikit.code(f"/{name}"), uikit.code(f"/{target}"))
+            for name, target in aliases.items()]
+    msg = await uikit.reply(message, uikit.panel(
+        "🔀 Command Aliases", uikit.kv(rows), level=3), client=client)
     await message_deleter(message, msg)
 
 # =============================================================================
@@ -208,9 +224,8 @@ async def unalias_command(client, message):
         return
 
     if len(message.command) < 2:
-        msg = await message.reply_text(
-            "<b>⚠️ Usage:</b> <code>/unalias &lt;name&gt;</code>"
-        )
+        msg = await uikit.reply(message, _usage("🔀 Remove Alias", "/unalias <name>"),
+                                client=client)
         await message_deleter(message, msg)
         return
 
@@ -218,20 +233,16 @@ async def unalias_command(client, message):
     try:
         removed = remove_alias(name)
     except AliasPersistenceError as exc:
-        msg = await message.reply_text(
-            f"<b>❌ Alias not removed</b> — {exc}.\n"
-            "<blockquote>It is still active because the change could not be "
-            "written to disk.</blockquote>"
-        )
+        msg = await uikit.reply(message, uikit.error_panel(
+            "The alias was not removed.", exc,
+            hint="It is still active because the change could not be written to disk."),
+            client=client)
         await message_deleter(message, msg)
         return
     if removed:
-        msg = await message.reply_text(
-            f"<b>✅ Alias removed:</b> <code>/{name}</code>"
-        )
+        msg = await uikit.reply(message, _done(
+            "✅ Alias Removed", f"{uikit.code('/' + name)} no longer works."), client=client)
     else:
-        msg = await message.reply_text(
-            f"<b>ℹ️ Alias not found:</b> <code>/{name}</code>"
-        )
+        msg = await uikit.reply(message, _done(
+            "ℹ️ Not Found", f"There is no alias named {uikit.code('/' + name)}."), client=client)
     await message_deleter(message, msg)
-
