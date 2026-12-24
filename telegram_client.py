@@ -9,8 +9,14 @@ watchdog; ``Client.is_connected`` alone remains true after a failed restart.
 """
 from __future__ import annotations
 
+import functools
+import inspect
+
 from wzgram import Client
 from wzgram.session import Session
+
+TEXT_LIMIT = 4096      # Telegram message text
+CAPTION_LIMIT = 1024   # media caption
 
 
 async def connect_with_bounded_session(client: Client, attempts: int) -> bool:
@@ -50,8 +56,57 @@ async def connect_with_bounded_session(client: Client, attempts: int) -> bool:
     return bool(await client.storage.user_id())
 
 
+def _is_html(parse_mode) -> bool:
+    """True when the message is HTML (the client default when unset)."""
+    if parse_mode is None:
+        return True
+    return "html" in str(getattr(parse_mode, "value", parse_mode)).lower()
+
+
+def premiumize_html(text, limit: int):
+    """Return ``text`` with premium custom emoji, or unchanged when unsafe.
+
+    Uses the same converter as the UI helpers (``animedl.ui.premium``), which
+    skips tags, ``<code>`` and ``<pre>`` and is idempotent.  A conversion that
+    would exceed the Telegram length limit is discarded, so a long message is
+    never refused because of the extra tag text.
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    try:
+        from animedl.ui import premium
+        converted = premium(text)
+    except Exception:  # the emoji layer must never block a send
+        return text
+    return converted if len(converted) <= limit else text
+
+
+def _premium_wrapper(name: str, field: str, limit: int):
+    """Wrap one Wzgram send/edit method so its text or caption gets premium emoji."""
+    params = list(inspect.signature(getattr(Client, name)).parameters)
+    position = params.index(field) - 1  # minus ``self``
+
+    @functools.wraps(getattr(Client, name))
+    async def method(self, *args, **kwargs):
+        if _is_html(kwargs.get("parse_mode")) and not kwargs.get(
+                "entities" if field == "text" else "caption_entities"):
+            if field in kwargs:
+                kwargs[field] = premiumize_html(kwargs[field], limit)
+            elif len(args) > position:
+                args = list(args)
+                args[position] = premiumize_html(args[position], limit)
+        return await getattr(super(AnimeDLClient, self), name)(*args, **kwargs)
+
+    method.__name__ = name
+    return method
+
+
 class AnimeDLClient(Client):
-    """Client with a finite initial Telegram handshake retry budget."""
+    """Client with a finite initial Telegram handshake retry budget.
+
+    Every outgoing text, caption and edit passes through the premium-emoji
+    converter here, so no command reply has to remember to do it.
+    """
 
     def __init__(self, *args, start_attempts: int = 5, **kwargs):
         self.start_attempts = max(1, int(start_attempts))
@@ -59,6 +114,19 @@ class AnimeDLClient(Client):
 
     async def connect(self) -> bool:
         return await connect_with_bounded_session(self, self.start_attempts)
+
+
+for _name, _field, _limit in (
+    ("send_message", "text", TEXT_LIMIT),
+    ("edit_message_text", "text", TEXT_LIMIT),
+    ("send_photo", "caption", CAPTION_LIMIT),
+    ("send_video", "caption", CAPTION_LIMIT),
+    ("send_document", "caption", CAPTION_LIMIT),
+    ("send_animation", "caption", CAPTION_LIMIT),
+    ("edit_message_caption", "caption", CAPTION_LIMIT),
+):
+    if hasattr(Client, _name):
+        setattr(AnimeDLClient, _name, _premium_wrapper(_name, _field, _limit))
 
 
 def telegram_connected(client) -> bool:

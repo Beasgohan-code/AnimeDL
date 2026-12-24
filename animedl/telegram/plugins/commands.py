@@ -540,11 +540,12 @@ async def handle_anime_info(client: Client, message):
     from animedl.core.state import user_ani_search
     parts = message.text.split(maxsplit=1)
     if len(parts) < 2:
-        return await message.reply(
-            "<blockquote>📺 <b>Usage:</b> <code>/anime solo leveling</code>\n"
-            "Get info about any anime, then tap to download.</blockquote>",
-            parse_mode=ParseMode.HTML,
-        )
+        return await uikit.reply(message, uikit.panel(
+            "📺 Anime Info",
+            uikit.kv([("Usage", uikit.code("/anime solo leveling"))]),
+            uikit.note("Get info about any anime, then tap to download."),
+            level=3,
+        ), client=client)
     name = parts[1].strip()
 
     sts = await message.reply(
@@ -669,11 +670,12 @@ async def handle_history(client: Client, message):
     user_id = message.from_user.id
     items = await db.get_history(user_id)
     if not items:
-        return await message.reply(
-            "<blockquote>📭 <b>No watch history yet.</b>\n"
-            "Download an episode and it will show up here with a one-tap \"next episode\" button.</blockquote>",
-            parse_mode=ParseMode.HTML,
-        )
+        return await uikit.reply(message, uikit.panel(
+            "🕘 Watch History",
+            uikit.note("📭 No watch history yet. Download an episode and it will show up "
+                       "here with a one-tap “next episode” button."),
+            level=3,
+        ), client=client)
 
     user_watch_next[user_id] = [it.get("next") or "" for it in items]
     rows = []
@@ -686,8 +688,8 @@ async def handle_history(client: Client, message):
         )])
     rows.append([InlineKeyboardButton("🗑 ᴄʟᴇᴀʀ ʜɪꜱᴛᴏʀʏ", callback_data="wclear")])
 
-    await message.reply(
-        "<blockquote>🕘 <b>Continue watching</b>\nᴛᴀᴘ ᴀɴ ᴇɴᴛʀʏ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ ᴛʜᴇ ɴᴇxᴛ ᴇᴘɪꜱᴏᴅᴇ:</blockquote>",
-        reply_markup=InlineKeyboardMarkup(rows),
-        parse_mode=ParseMode.HTML,
-    )
+    await uikit.reply(message, uikit.panel(
+        "🕘 Continue Watching",
+        uikit.note("Tap an entry to download its next episode."),
+        level=3,
+    ), client=client, reply_markup=InlineKeyboardMarkup(rows))
