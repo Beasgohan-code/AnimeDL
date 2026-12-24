@@ -342,6 +342,12 @@ async def on_download_quality(client: Client, callback_query):
         await callback_query.answer("❌ This download button is no longer valid.", show_alert=True)
         return
     quality, ep_idx = parsed
+    return await start_episode_download(client, callback_query, quality, ep_idx)
+
+
+async def start_episode_download(client, callback_query, quality, ep_idx, media_choice=None):
+    """Start one episode download.  ``media_choice`` carries real audio/subtitle
+    selections from the media flow; ``None`` keeps the legacy behaviour."""
     user_id = callback_query.from_user.id
 
     if user_id not in user_episodes:
@@ -385,6 +391,7 @@ async def on_download_quality(client: Client, callback_query):
         allow_adult=allow_adult,
         request_user_id=user_id,
         thumbnail=user_episodes[user_id].get("cover") or ep_data.get("thumbnail") or "",
+        **({"media_choice": media_choice} if media_choice else {}),
         **download_options,
     )
 

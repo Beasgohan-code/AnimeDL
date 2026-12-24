@@ -614,7 +614,9 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
                               ep_num_override: str = None,
                               title_fallback: str = None,
                               ep_num_fallback: str = None,
-                              preferred_source: str = None) -> bool:
+                              preferred_source: str = None,
+                              audio_preference: str = None,
+                              subtitle_urls: list = None) -> bool:
     """Resolve + download one episode from any provider, emitting the
     progress-queue contract used by animedl's upload pipeline.
 
@@ -744,6 +746,21 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
                 resolved.subtitles = [st_subs] if isinstance(st_subs, str) else list(st_subs)
                 break
 
+    # ── USER MEDIA CHOICES (explicit; None keeps the previous behaviour) ──
+    # Work on a copy: ``resolved`` may be the shared stream-cache object, and
+    # a per-user audio choice must not leak into later downloads.
+    if audio_preference:
+        from anime_sources.media import filter_streams_by_audio, audio_label
+        kept, matched = filter_streams_by_audio(resolved.streams, audio_preference)
+        if not matched:
+            progress_queue.put({
+                "error": f"{audio_label(audio_preference)} audio is not offered for this episode."
+            })
+            return False
+        import copy as _copy
+        resolved = _copy.copy(resolved)
+        resolved.streams = kept
+
     title = name_override or resolved.title or title_fallback or "Anime"
     ep_num = str(ep_num_override or resolved.ep_num or ep_num_fallback or "1")
     season = str(season_override or resolved.season or "1")
@@ -839,6 +856,9 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
             # tracks — mux them in, stream-copy) — before chapters so the
             # chapter remux carries the sub streams too. Strictly fail-open.
             _subs = list(getattr(resolved, "subtitles", []) or [])
+            if subtitle_urls is not None:
+                from anime_sources.media import select_subtitle_urls
+                _subs = select_subtitle_urls(_subs, subtitle_urls)
             if _subs:
                 try:
                     from anime_sources.subtitles import embed_subtitles

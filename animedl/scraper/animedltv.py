@@ -756,7 +756,7 @@ class AnimeTVDownloader:
 
     def _provider_download(self, url, quality="auto", name_override=None,
                            season_override=None, ep_num_override=None,
-                           preferred_source=None):
+                           preferred_source=None, media_choice=None):
         """Use the provider engine without the legacy retry wrapper.
 
         Provider resolution already retries and performs cross-source recovery.
@@ -772,7 +772,8 @@ class AnimeTVDownloader:
                         url, quality=wanted, name_override=name_override,
                         season_override=season_override,
                         ep_num_override=ep_num_override,
-                        preferred_source=preferred_source):
+                        preferred_source=preferred_source,
+                        media_choice=media_choice):
                     success = True
             return success
         kwargs = {
@@ -785,6 +786,9 @@ class AnimeTVDownloader:
         }
         if preferred_source and preferred_source != "all":
             kwargs["preferred_source"] = preferred_source
+        if media_choice:
+            kwargs["audio_preference"] = media_choice.get("audio") or None
+            kwargs["subtitle_urls"] = media_choice.get("subtitle_urls")
         return download_provider_episode(url, **kwargs)
 
     def list_episodes(self, value):
@@ -792,9 +796,21 @@ class AnimeTVDownloader:
             return self._catalog_route().list_episodes(value)
         return self._legacy_downloader().list_episodes(value)
 
+    @classmethod
+    def media_choice_supported(cls, url, preferred_source=None) -> bool:
+        """True when this URL downloads through the provider route.
+
+        Only that route honours an explicit audio/subtitle choice.  Callers
+        offer per-episode media options only when this returns True, so no
+        option is shown that the download would then ignore.
+        """
+        if preferred_source not in (None, "", "all"):
+            return False
+        return cls._is_provider(url) and not cls._is_catalog(url)
+
     def download_episode(self, url, quality="auto", name_override=None,
                          season_override=None, ep_num_override=None,
-                         preferred_source=None):
+                         preferred_source=None, media_choice=None):
         if preferred_source in (None, "", "all"):
             preferred_source = None
         if self._is_catalog(url) and not preferred_source:
@@ -805,7 +821,7 @@ class AnimeTVDownloader:
             return self._provider_download(
                 url, quality=quality, name_override=name_override,
                 season_override=season_override, ep_num_override=ep_num_override,
-                preferred_source=preferred_source)
+                preferred_source=preferred_source, media_choice=media_choice)
         if self._is_catalog(url) or preferred_source:
             # A preferred provider can re-resolve a catalog/legacy episode by
             # title and number.  If that fails, retain the original route as a

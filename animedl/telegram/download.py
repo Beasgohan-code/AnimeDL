@@ -453,7 +453,7 @@ async def run_episode_batch(client, message, episodes, quality, target_chat,
     return EpisodeBatchResults(results, errors, progress_state), ok_n[0], fail_n[0]
 
 
-async def _handle_download(client: Client, message, url, status_msg, is_playlist=False, quality="auto", chat_id=None, name_override=None, season_override=None, ep_num_override=None, allow_adult=None, request_user_id=None, preferred_source=None, progress_state=None, thumbnail=None):
+async def _handle_download(client: Client, message, url, status_msg, is_playlist=False, quality="auto", chat_id=None, name_override=None, season_override=None, ep_num_override=None, allow_adult=None, request_user_id=None, preferred_source=None, progress_state=None, thumbnail=None, media_choice=None):
     # Enforce the private catalog gate before starting a worker thread.  The
     # route repeats the check at extraction time; this early check also covers
     # series URLs used by batch/range callers and avoids any source lookup for
@@ -519,7 +519,7 @@ async def _handle_download(client: Client, message, url, status_msg, is_playlist
                 progress_chat_id, name_override, season_override, ep_num_override,
                 user_chat_id, user_progress_msg, allow_adult,
                 user_status_msg=user_status_msg, request_user_id=request_user_id,
-                thumbnail=thumbnail,
+                thumbnail=thumbnail, media_choice=media_choice,
                 **({"preferred_source": preferred_source}
                    if preferred_source and preferred_source != "all" else {}),
             )
@@ -527,7 +527,7 @@ async def _handle_download(client: Client, message, url, status_msg, is_playlist
             _ACTIVE_PROGRESS_STATE.reset(token)
 
 
-async def __handle_download_internal(client: Client, message, url, status_msg, is_playlist, quality, chat_id, progress_chat_id, name_override, season_override, ep_num_override, user_chat_id, user_progress_msg, allow_adult=None, user_status_msg=None, request_user_id=None, preferred_source=None, progress_state=None, thumbnail=None):
+async def __handle_download_internal(client: Client, message, url, status_msg, is_playlist, quality, chat_id, progress_chat_id, name_override, season_override, ep_num_override, user_chat_id, user_progress_msg, allow_adult=None, user_status_msg=None, request_user_id=None, preferred_source=None, progress_state=None, thumbnail=None, media_choice=None):
     if progress_state is None:
         progress_state = _ACTIVE_PROGRESS_STATE.get()
     if progress_state is None:
@@ -561,6 +561,8 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                 }
                 if preferred_source and preferred_source != "all":
                     download_kwargs["preferred_source"] = preferred_source
+                if media_choice:
+                    download_kwargs["media_choice"] = media_choice
                 result = downloader.download_episode(url, **download_kwargs)
             if result is False:
                 progress_q.put({"error": "Downloader did not produce a file"})

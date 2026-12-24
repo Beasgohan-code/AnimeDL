@@ -910,6 +910,15 @@ async def on_episode_select(client: Client, callback_query):
         from anime_sources.base import SOURCE_NAMES
         source_label = SOURCE_NAMES.get(preferred, preferred)
 
+    # Provider-routed episodes get real options (quality → audio → subtitles).
+    # Legacy/catalog routes keep the existing card below, unchanged.
+    from animedl.telegram.plugins.callbacks.media import (
+        media_flow_supported, start_media_flow,
+    )
+    ep_url = entries[ep_idx].get("url")
+    if media_flow_supported(ep_url, preferred if preferred != "all" else None):
+        return await start_media_flow(client, callback_query, ep_idx, ep_url)
+
     page = ep_idx // 20
     buttons = [
         [

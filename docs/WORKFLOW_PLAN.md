@@ -1,6 +1,7 @@
 # Interactive search → download workflow: audit and plan
 
-Status: **Phase 1 (audit) and Phase 2 (plan) complete. Phase 3 not started.**
+Status: **Step 1 implemented (provider-reported quality, audio and subtitles).
+Seasons, decrypt/merge stages and per-episode persistence are not started.**
 This document records what the code actually supports today, so the
 workflow work is built on verified data rather than assumptions.
 
@@ -81,3 +82,33 @@ Explicitly out of scope: DRM circumvention or access-control bypass.
   until a provider reports them. They will not be invented.
 - Season support depends on which providers are kept. This ties into the
   dead-site list still awaiting input.
+
+## 4. Step 1 implementation status
+
+Built (verified by tests with mock provider shapes, see
+`tests/test_media_options.py`):
+
+- `anime_sources/media.py`: `normalize()` turns resolved streams and subtitles
+  into `MediaOptions`; `resolve_media_options()` uses the same
+  `res:<provider>:<url>` cache key as the download, so a tap followed by a
+  download makes one provider call.
+- `animedl/telegram/media_flow.py`: owner-scoped, expiring selection sessions
+  with short tokens; stage logic (quality → audio → subtitles → ready); cards
+  and keyboards built only from reported options.
+- `animedl/telegram/plugins/callbacks/media.py`: `mq_ ma_ ms_ mc_ mgo_`
+  handlers. A failed resolve shows the reason and offers `Auto (best)`.
+- `anime_sources/__init__.py` (`download_provider_episode`): optional
+  `audio_preference` (no silent substitution) and `subtitle_urls` (chosen
+  tracks only). It works on a copy of the cached resolve object.
+- `animedltv.py`: `media_choice` plumbing; `media_choice_supported()` gates the
+  flow to the provider route.
+
+Not verified:
+
+- No recorded live provider response was available, so which real qualities,
+  audio labels and subtitle tracks each provider reports is still unknown.
+- Whether the engine actually embeds the chosen subtitle track in the final
+  file is not verified end to end.
+- Legacy and catalog routes keep the old fixed quality card. Their options are
+  not provider-verified; this is a known limitation.
+- Telegram rendering of the new cards has not been checked in a live chat.
