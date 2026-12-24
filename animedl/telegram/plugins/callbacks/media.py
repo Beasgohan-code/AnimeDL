@@ -205,7 +205,11 @@ async def on_media_start(client: Client, callback_query):
     from animedl.telegram.plugins.callbacks.download import start_episode_download
     # A started card stays locked, so a repeat tap cannot queue a second copy.
     # To retry, the user goes Back to the episode, which opens a new session.
-    await start_episode_download(
+    started = await start_episode_download(
         client, callback_query, session["quality"], ep_idx,
         media_choice=mf.media_choice(session),
     )
+    if started is False:
+        # Refused before anything started (e.g. another copy is running, or
+        # access changed): unlock this card so the user can try again.
+        session["started"] = False

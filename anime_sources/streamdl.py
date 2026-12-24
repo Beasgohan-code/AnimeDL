@@ -130,6 +130,10 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
                     title: str, progress_queue, dl_type: str = "sub",
                     quality: str = "auto") -> str:
     """Download one stream (m3u8/mp4) and return the final file path."""
+    # The engine child runs with cwd=task_dir, so every path handed to it must
+    # be absolute.  A relative download folder (the default "anime_downloads")
+    # used to be resolved twice and the output was never found.
+    task_dir = Path(task_dir).absolute()
     task_dir.mkdir(parents=True, exist_ok=True)
 
     # Refuse to start when the volume is already critically full: failing fast
@@ -291,20 +295,19 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
             ff_retry = "ffmpeg"
         # The retry must use ffmpeg's header syntax, not the downloader's -H.
         # _ffmpeg_header_args also combines multiple headers into one value.
+        # Run through the same cancel-aware runner as the primary command: a
+        # plain subprocess call here ignored Cancel and stalled silently.
         try:
-            proc = subprocess.run(
+            code, _retry_lines = _run_download_command(
                 [ff_retry, "-y", *ff_header_args, "-i", stream_url, "-c", "copy",
-                 str(task_dir / f"{save_name}.mkv")],
-                capture_output=True, text=True, env=env, cwd=str(task_dir),
-            )
+                 str(task_dir / f"{save_name}.mkv")])
         except (OSError, subprocess.SubprocessError) as exc:
             # A missing fallback executable must not hide the original binary's
             # diagnostics (or turn a useful download error into FileNotFoundError).
             code = 127
             _cerr = [f"[ffmpeg-retry] {type(exc).__name__}: {exc}"]
         else:
-            code = proc.returncode
-            _cerr = [ln for ln in (proc.stderr or "").strip().splitlines()
+            _cerr = [ln for ln in _retry_lines
                      if ln.strip() and not ln.strip().startswith("lib")]
         _out_tail = _re_tail + ["[ffmpeg-retry]"] + _cerr[-6:]
 

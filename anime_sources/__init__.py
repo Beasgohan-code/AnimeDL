@@ -16,6 +16,8 @@
 import logging
 import os
 import re
+import secrets
+import shutil
 import sys
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
@@ -809,12 +811,19 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
     if requested_number:
         wanted_quality = requested_number
     qual_str = wanted_quality if wanted_quality.isdigit() else "auto"
-    task_dir = download_path / f"{provider_id}_{sanitize(title)[:40]}_{ep_num}_{qual_str}"
+    # A unique directory per run: two runs of one episode/quality used to share
+    # it, and the engine's "files created during this run" lookup could then
+    # pick up the other run's output.  Removed again after success or failure.
+    download_path = Path(download_path).absolute()
+    task_dir = download_path / (
+        f"{provider_id}_{sanitize(title)[:40]}_{ep_num}_{qual_str}_{secrets.token_hex(4)}")
     task_dir.mkdir(parents=True, exist_ok=True)
 
     from config import FORMAT as _F  # re-read inside thread-safe scope
-    if audio_preference in (None, "", "sub"):
-        audio_tag = "JP"
+    if audio_preference in (None, ""):
+        audio_tag = "JP"            # legacy route: unchanged filename
+    elif str(audio_preference).lower() == "sub":
+        audio_tag = "SUB"
     elif str(audio_preference).lower() == "dub":
         audio_tag = "DUB"
     else:
@@ -883,15 +892,15 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
             # Subtitle embedding (hianime/aniwave/zangetsu resolvers ship .vtt
             # tracks — mux them in, stream-copy) — before chapters so the
             # chapter remux carries the sub streams too. Strictly fail-open.
-            _subs = list(getattr(resolved, "subtitles", []) or [])
-            if subtitle_urls is not None:
-                from anime_sources.media import select_subtitle_urls
-                _subs = select_subtitle_urls(_subs, subtitle_urls)
+            from anime_sources.media import subtitle_pairs
+            _pairs = subtitle_pairs(getattr(resolved, "subtitles", None) or [], subtitle_urls)
+            _subs = [url for url, _ in _pairs]
             if _subs:
                 embedded = False
                 try:
                     from anime_sources.subtitles import embed_subtitles
-                    embedded = bool(embed_subtitles(str(final_file), _subs))
+                    embedded = bool(embed_subtitles(
+                        str(final_file), _subs, labels=[label for _, label in _pairs]))
                 except Exception as exc:
                     logging.getLogger(__name__).info("subtitle embedding failed: %s", exc)
                 if embedded:
@@ -908,6 +917,8 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
             except Exception:
                 pass
 
+            if Path(final_file).parent != task_dir:
+                shutil.rmtree(task_dir, ignore_errors=True)
             progress_queue.put({
                 "finished": True,
                 "filename": str(final_file),
@@ -926,6 +937,7 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
             if "disk space" in str(e).lower():
                 break
 
+    shutil.rmtree(task_dir, ignore_errors=True)
     detail = " | ".join(errors) or str(last_error or "download failed")
     progress_queue.put({
         "error": f"{provider.name}: {detail[:1200]} — try another quality/source or retry in a minute."

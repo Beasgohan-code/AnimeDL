@@ -1,6 +1,7 @@
 import re
 import asyncio
 import logging
+import threading
 import time
 
 from wzgram import Client, filters
@@ -345,24 +346,67 @@ async def on_download_quality(client: Client, callback_query):
     return await start_episode_download(client, callback_query, quality, ep_idx)
 
 
+# Episodes that have a download in progress, keyed by (user id, episode URL).
+# A second Start for the same episode, from any card, is refused so two copies
+# never run at once.
+_ACTIVE_EPISODES: set = set()
+_ACTIVE_LOCK = threading.Lock()
+
+
+def _episode_key(user_id, ep_idx):
+    entries = (user_episodes.get(user_id) or {}).get("episodes") or []
+    if not isinstance(ep_idx, int) or not 0 <= ep_idx < len(entries):
+        return None
+    url = entries[ep_idx].get("url")
+    return (user_id, url) if url else None
+
+
 async def start_episode_download(client, callback_query, quality, ep_idx, media_choice=None):
     """Start one episode download.  ``media_choice`` carries real audio/subtitle
-    selections from the media flow; ``None`` keeps the legacy behaviour."""
+    selections from the media flow; ``None`` keeps the legacy behaviour.
+
+    Returns True when a download was started, False when it was refused (an
+    early refusal leaves the caller free to retry)."""
+    user_id = callback_query.from_user.id
+    key = _episode_key(user_id, ep_idx)
+    if key is None:
+        return await _start_episode_download(client, callback_query, quality, ep_idx, media_choice)
+    with _ACTIVE_LOCK:
+        busy = key in _ACTIVE_EPISODES
+        if not busy:
+            _ACTIVE_EPISODES.add(key)
+    if busy:
+        try:
+            await callback_query.answer(
+                "⏳ This episode is already downloading.", show_alert=True)
+        except Exception:
+            pass
+        return False
+    try:
+        return await _start_episode_download(client, callback_query, quality, ep_idx, media_choice)
+    finally:
+        with _ACTIVE_LOCK:
+            _ACTIVE_EPISODES.discard(key)
+
+
+async def _start_episode_download(client, callback_query, quality, ep_idx, media_choice=None):
+    """Body of :func:`start_episode_download`.  Returns True once a download was
+    attempted, False when it was refused before anything started."""
     user_id = callback_query.from_user.id
 
     if user_id not in user_episodes:
         await callback_query.answer("❌ ꜱᴇꜱꜱɪᴏɴ ᴇxᴘɪʀᴇᴅ.")
-        return
+        return False
     entries = user_episodes[user_id].get("episodes") or []
     if not 0 <= ep_idx < len(entries):
         await callback_query.answer("❌ This episode is no longer available.", show_alert=True)
-        return
+        return False
 
     allow_adult = await adult_allowed(user_id)
     if user_episodes[user_id].get("adult") and not allow_adult:
         await callback_query.answer(
             "🔞 18+ access was revoked; download denied.", show_alert=True)
-        return
+        return False
     ep_data = user_episodes[user_id]['episodes'][ep_idx]
     ep_url = ep_data['url']
     preferred_source = user_episodes[user_id].get("preferred_source")
@@ -380,7 +424,7 @@ async def start_episode_download(client, callback_query, quality, ep_idx, media_
         + rich_thinking(),
     )
     if status_msg is None:
-        return
+        return False
     target_chat = callback_query.message.chat.id
     uploaded_msgs, _ = await _handle_download(
         client, callback_query.message, ep_url,
@@ -440,3 +484,5 @@ async def start_episode_download(client, callback_query, quality, ep_idx, media_
         )
     except Exception:
         pass
+
+    return True

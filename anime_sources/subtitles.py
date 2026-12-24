@@ -19,6 +19,7 @@
 
 import logging
 import os
+import re
 import shutil
 import subprocess
 
@@ -63,8 +64,31 @@ def _vtt_to_srt(ffmpeg: str, vtt_path: str, srt_path: str) -> bool:
     return proc.returncode == 0 and os.path.getsize(srt_path) > 0
 
 
+_LANGUAGE_CODES = {
+    "english": "eng", "spanish": "spa", "french": "fra", "german": "deu",
+    "portuguese": "por", "italian": "ita", "arabic": "ara", "russian": "rus",
+    "japanese": "jpn", "korean": "kor", "chinese": "zho", "hindi": "hin",
+    "malayalam": "mal", "tamil": "tam", "telugu": "tel", "indonesian": "ind",
+    "vietnamese": "vie", "thai": "tha", "turkish": "tur", "polish": "pol",
+}
+
+
+def subtitle_language_code(label: str) -> str:
+    """ISO 639-2 code when the label names a language, else ``und``.
+
+    Providers do not report a track language, so a label such as "Track 1"
+    must not be tagged English.
+    """
+    text = str(label or "").lower()
+    for name, code in _LANGUAGE_CODES.items():
+        if re.search(rf"\b{name}\b", text):
+            return code
+    return "und"
+
+
 def embed_subtitles(video_path: str, vtt_urls: list,
-                    lang: str = "eng", title: str = "English") -> bool:
+                    lang: str = "und", title: str = "Subtitles",
+                    labels: list = None) -> bool:
     """Embed up to 2 subtitle tracks into video_path (stream-copy remux).
 
     Returns True when the file was rewritten with subtitle streams.
@@ -86,6 +110,7 @@ def embed_subtitles(video_path: str, vtt_urls: list,
         import tempfile
         workdir = tempfile.mkdtemp(prefix="anisubs")
         srt_files = []
+        srt_labels = []
         try:
             for i, url in enumerate(vtt_urls[:2]):
                 try:
@@ -101,6 +126,7 @@ def embed_subtitles(video_path: str, vtt_urls: list,
                 if not _vtt_to_srt(ffmpeg, vtt, srt):
                     continue
                 srt_files.append(srt)
+                srt_labels.append(labels[i] if labels and i < len(labels) else title)
             if not srt_files:
                 return False
 
@@ -114,8 +140,11 @@ def embed_subtitles(video_path: str, vtt_urls: list,
             cmd += ["-c", "copy",
                     "-c:s", "mov_text" if ext in (".mp4", ".m4v") else "srt"]
             for k in range(len(srt_files)):
-                cmd += [f"-metadata:s:s:{k}", f"language={lang}",
-                        f"-metadata:s:s:{k}", f"title={title}"]
+                track_label = srt_labels[k]
+                track_lang = (subtitle_language_code(track_label) if labels is not None
+                              else lang)
+                cmd += [f"-metadata:s:s:{k}", f"language={track_lang}",
+                        f"-metadata:s:s:{k}", f"title={track_label}"]
             # NOTE: += [tmp_out] — += tmp_out would splat the path into
             # single-character argv items and ffmpeg would exit 234.
             cmd += [tmp_out]

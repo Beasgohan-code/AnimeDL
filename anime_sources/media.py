@@ -183,6 +183,35 @@ def filter_streams_by_audio(streams, audio):
     return kept, bool(kept)
 
 
+def _url_and_label(item, index: int):
+    if isinstance(item, dict):
+        url = _http_url(item.get("url"))
+        label = str(item.get("label") or item.get("lang") or item.get("language") or "").strip()
+    elif isinstance(item, str):
+        url, label = _http_url(item), ""
+    else:
+        url = _http_url(getattr(item, "url", ""))
+        label = str(getattr(item, "label", "") or "").strip()
+    return url, (label or f"Track {index}")
+
+
+def subtitle_pairs(resolved_subtitles, chosen_urls=None) -> list:
+    """``(url, label)`` for each subtitle track the source returned.
+
+    ``chosen_urls is None`` → every track.  A list → only those tracks, in the
+    order chosen.  An empty list → none.  Labels come from the source when it
+    gives one; otherwise they are ``Track N`` (no language is invented).
+    """
+    available = {}
+    for index, item in enumerate(resolved_subtitles or [], start=1):
+        url, label = _url_and_label(item, index)
+        if url and url not in available:
+            available[url] = label
+    if chosen_urls is None:
+        return list(available.items())
+    return [(url, available[url]) for url in chosen_urls if url in available]
+
+
 def select_subtitle_urls(resolved_subtitles, chosen_urls):
     """Keep only chosen subtitle URLs that the provider actually returned.
 

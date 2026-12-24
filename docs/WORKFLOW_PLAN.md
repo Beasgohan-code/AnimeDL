@@ -1,7 +1,9 @@
 # Interactive search → download workflow: audit and plan
 
-Status: **Step 1 implemented and Step 1.5 (media-selection reliability) checked
-with mock tests.** Live provider and Telegram behaviour is not verified.
+Status: **Step 1 implemented, Step 1.5 (reliability) and Step 1.6 (final
+integration) checked.** Verification is local (real engine and FFmpeg on
+generated media) plus mock/callback tests. Live provider and live Telegram
+behaviour is not verified.
 Seasons, decrypt/merge stages and persistent job history are not started.
 This document records what the code actually supports today, so the
 workflow work is built on verified data rather than assumptions.
@@ -175,3 +177,61 @@ without a live service. **LIVE** = checked against a real site or Telegram chat
 - `compileall` and `git diff --check`: clean.
 - Test files: `tests/test_media_selection.py` (Step 1, 28 tests) and
   `tests/test_media_reliability.py` (Step 1.5, 10 tests).
+
+## 6. Step 1.6: final integration verification
+
+Labels:
+* **REAL-LOCAL** - real downloader engine (bundled N_m3u8DL-RE and the ffmpeg
+  fallback, both tried), real FFmpeg embed and real stream probing, against
+  media generated for the test and served from 127.0.0.1. No provider is reached.
+* **CALLBACKS** - real Telegram callback handlers with fake query objects; the
+  upload and transport are replaced. No live Telegram call.
+* **MOCK** - fakes for the provider or downloader.
+* **LIVE** - a real site or Telegram chat. **None done in this step.**
+
+### Bugs found and fixed
+
+| Bug | Effect for the user | Fix | Proof |
+|---|---|---|---|
+| Relative download folder (default `anime_downloads`) was passed to the engine child, which runs inside the task folder | Output never found: "Downloader did not produce a file" / file-making errors | `download_stream` makes the task folder absolute | REAL-LOCAL, `test_relative_download_folder_still_produces_the_file` (fails on the old code) |
+| Cancel ignored during the engine's ffmpeg fallback (plain `subprocess.run`) | Cancel did not stop a transfer; a 33 s transfer ran to the end | Fallback runs through the cancel-aware runner | REAL-LOCAL, `test_cancel_stops_a_real_transfer_and_leaves_no_file[re]` (3 s to stop instead of 33 s) |
+| Every subtitle tagged `language=eng`, `title=English` | A Spanish track was labelled English | Per-track label from the source; language from the label, else `und` (never guessed) | REAL-LOCAL, `test_chosen_spanish_track_is_not_tagged_as_english` |
+| Two runs of one episode/quality shared a task folder | Concurrent runs could pick up each other's output | Unique folder per run; removed after success and after failure | MOCK (`test_each_run_gets_its_own_task_directory`) and REAL-LOCAL (two simultaneous downloads) |
+| Second Start for the same episode (another card) ran a second copy | Two transfers of one episode at once | Per-episode guard in `start_episode_download`; second Start refused with a message | CALLBACKS, `test_duplicate_start_from_two_sessions_for_one_episode_is_refused` |
+| An early refusal left the card locked ("Already started") | No way to retry from that card | Refusal returns False; the card unlocks | CALLBACKS, `test_refused_start_unlocks_the_card_for_retry` |
+| Sub choice named `[JP]` | Wrong audio label in the filename | `[SUB]` for an explicit sub choice; legacy route keeps `[JP]` | REAL-LOCAL, `test_sub_choice_downloads_the_sub_stream_and_names_the_file` |
+| HiAnime: no ZokoAnime server listed → immediate error | "no ZokoAnime server available" (reported by the user) | MegaPlay fallback runs in that case; error names the servers listed | MOCK, `tests/test_hianime_zoko_fallback.py` (fails on the old code) |
+
+### Verified
+
+| Requirement | Result | Label |
+|---|---|---|
+| Authorised provider resolution through media selection and download | The real callbacks, `start_episode_download`, the real downloader route and the real engine run against a fake provider. Only the provider's URL check is patched | REAL-LOCAL + CALLBACKS (PROVIDER seam only) |
+| Audio selection and correct output filename | dub → `[DUB]`, 3 s stream; sub → `[SUB]`, 2 s stream (probed) | REAL-LOCAL |
+| Subtitle selection through FFmpeg embedding and final output | Chosen English track is embedded with title and language; Spanish is not labelled English | REAL-LOCAL |
+| No-subtitle behaviour | "No subtitles" embeds nothing | REAL-LOCAL |
+| Unavailable selected track | Clear error, no file written | REAL-LOCAL |
+| Subtitle fetch failure | Video delivered; user told subtitles were not embedded; no false success | REAL-LOCAL |
+| Quality not offered | Refused, no silent substitution | REAL-LOCAL |
+| Ready, Back, Start, retry, Cancel, expiry | Callbacks registered; Back is `ep_<n>`; expired session refused; owner-only Cancel; "gone" after finish | CALLBACKS |
+| Duplicate Start protection | Same card and across cards; refused start unlocks the card | CALLBACKS |
+| Cache expiry, isolation, concurrent single-flight | Expiry refetches; isolation per episode and provider; concurrent taps make one call | MOCK |
+| Callback data under 64 bytes | Longest is 17 bytes (`dlcancel_<8 hex>`) | CODE |
+
+### Not verified
+
+- **LIVE:** real provider responses, real CDN behaviour, and whether real
+  providers report the audio labels and subtitle formats the tests assume.
+- **LIVE:** Telegram delivery, the live Cancel button, and card rendering in a chat.
+- **LIVE:** the HiAnime fix against the live site. The fix is verified only
+  with a recorded listing shape.
+- The legacy `dl_all` route still tries fixed 360/720/1080; it is not offered
+  from the new cards.
+- The guard does not persist across a bot restart (in-memory, by design for this step).
+- Concurrency tests were run against the fixed code. Not every one was run against the old code.
+
+### Test status
+
+- Full suite: 288 passed, 11 subtests (includes 35 Step 1.6 integration tests,
+  3 HiAnime tests).
+- `compileall` and `git diff --check`: clean.
