@@ -516,7 +516,13 @@ async def handle_setrestart(client: Client, message):
     try:
         parsed = _rel.parse_restart_time(raw)
     except ValueError as e:
-        return await message.reply(f"<blockquote>❌ {e}</blockquote>", parse_mode=ParseMode.HTML)
+        import html as _html
+        return await uikit.reply(message, uikit.panel(
+            "⏰ Invalid Time",
+            uikit.note(_html.escape(str(e), quote=False)),
+            uikit.note("Use 24-hour time, for example <code>/setrestart 04:30</code>, "
+                       "or <code>/setrestart off</code>."),
+            level=3), client=client)
 
     await _rel.set_scheduled_restart(raw if parsed else None)
     if parsed:
