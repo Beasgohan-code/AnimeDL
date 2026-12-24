@@ -666,6 +666,21 @@ async def _dm_copy_flag() -> bool:
         return False
 
 
+async def _adult_catalog_flag() -> bool:
+    """Effective global 18+ catalog switch for the settings panel."""
+    try:
+        import config
+        from config import as_bool
+        default = as_bool(getattr(config, "ALLOW_ADULT", False))
+        try:
+            from animedl.core.database import db as _adb
+            return as_bool(await _adb.get_user_setting(0, "allow_adult", default))
+        except Exception:
+            return default
+    except Exception:
+        return False
+
+
 async def send_settings(client, message, msg_id: int, is_command: bool):
     """Send or edit the interactive settings menu (rich panel + styled buttons)."""
     on_off = lambda v: ("✅ On" if v else "❌ Off")
@@ -687,6 +702,7 @@ async def send_settings(client, message, msg_id: int, is_command: bool):
     except Exception:
         anime = None
 
+    adult_on = await _adult_catalog_flag()
     rows = [
         [uikit.btn(
             f"📤 Upload: {BOT.Setting.stream_upload}",
@@ -711,7 +727,10 @@ async def send_settings(client, message, msg_id: int, is_command: bool):
             uikit.btn(f"⏳ Auto-Del: {on_off(BOT.Setting.auto_delete)}", callback_data="autodelete", style="default"),
         ],
         [uikit.btn(f"📸 Auto-SS: {on_off(BOT.Setting.auto_screenshot)}", callback_data="screenshot", style="default")],
-        [uikit.btn(f"📨 DM Copy: {on_off(bool(await _dm_copy_flag()))}", callback_data="toggle_dm_copy", style="default")],
+        [
+            uikit.btn(f"📨 DM Copy: {on_off(bool(await _dm_copy_flag()))}", callback_data="toggle_dm_copy", style="default"),
+            uikit.btn(f"🔞 18+ Catalog: {on_off(adult_on)}", callback_data="toggle_adult_global", style="primary" if adult_on else "default"),
+        ],
     ]
     if anime:
         rows += [
@@ -757,6 +776,7 @@ async def send_settings(client, message, msg_id: int, is_command: bool):
             ("📸 Photos", uikit.code(BOT.Setting.photo_mode)),
             ("⏳ Auto-delete", uikit.code(f"{BOT.Setting.auto_delete_delay}s" if BOT.Setting.auto_delete else "off")),
             ("📸 Auto-SS", uikit.code(on_off(BOT.Setting.auto_screenshot))),
+            ("🔞 18+ catalog", uikit.code(on_off(adult_on))),
         ] + ([
             ("📡 Auto-download", uikit.code(on_off(anime["ongoing"]))),
             ("🔗 Mapping", uikit.code("📦 batch" if anime["mapping"] else "📄 single")),

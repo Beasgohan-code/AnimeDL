@@ -5,9 +5,9 @@ operations dashboard retained. **No manhua, manga, or manhwa sources are include
 
 ## Anime catalog
 
-- **127 individual scraper modules** in `animedl/scraper/sites/site_*.py`.
+- **135 individual scraper modules** in `animedl/scraper/sites/site_*.py`.
 - Four additional non-duplicate upstream video adapters.
-- AllAnime and AnimePahe built-ins, for **133 catalog sources** total.
+- AllAnime and AnimePahe built-ins, for **141 catalog sources** total.
 - Search, series/episode lookup, stream extraction, and downloads share
   `animedl/scraper/catalog.py`.
 - The upstream reference contains **36 adult anime/hentai entries**; four added
@@ -46,9 +46,9 @@ standard Unicode emoji.
 `/usettings` → **Media preferences** controls Video versus Document delivery,
 MP4/MKV output, and Auto/Custom/Off pictures. MP4 media uses Telegram video
 upload; MKV and other containers remain documents unless a successful remux
-produces MP4. Auto pictures use a real video frame or the provider cover, never
-the repository's static `thumb.jpg`. Conversion and artwork failures fall back
-to the original download without losing the episode.
+produces MP4. Auto pictures use a screenshot from the downloaded MKV/MP4, then
+the provider cover. Conversion and artwork failures fall back to the original
+download without losing the episode.
 
 ## Setup
 

@@ -235,6 +235,7 @@ def start_keyboard(user_id: int = 0, *, is_admin: bool = False, console_url: str
             ui.btn("All commands", "help", icon="📖"),
             ui.btn("About", "adl_about", icon="✦"),
         ],
+        [ui.btn("Download any link", "anylink_info", icon="📥", color="primary")],
     ]
     if is_admin or user_id == _owner_id():
         rows.append([

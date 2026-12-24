@@ -702,8 +702,8 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
     async def prepare_upload(filename, title, cover=""):
         """Prepare the actual episode for the requester's media preferences.
 
-        The old anime path always used ``send_document`` and could fall back to
-        the repository's static ``thumb.jpg``.  Media preferences now have a
+        The old anime path always used ``send_document`` and had a static
+        placeholder image.  Media preferences now have a
         meaningful default (video where Telegram supports it), while a saved
         document choice and MKV output remain explicit.  ``BOT`` is scoped and
         restored because the shared converters read its global classes.
@@ -838,8 +838,18 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                 logger.warning("Anime media preparation failed; using original: %s", exc)
                 fallback = current if os.path.isfile(current) else original_filename
                 cleanup.add(fallback)
+                fallback_thumb = None
+                try:
+                    if is_video_file(fallback):
+                        fallback_thumb = await asyncio.to_thread(
+                            extract_video_frame, fallback,
+                        )
+                        if fallback_thumb:
+                            cleanup.add(fallback_thumb)
+                except Exception:
+                    fallback_thumb = None
                 return result(
-                    fallback, None, title, requested_mode, cleanup,
+                    fallback, fallback_thumb, title, requested_mode, cleanup,
                 ) | {"duration": 0, "width": 0, "height": 0}
 
         try:

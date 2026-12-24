@@ -748,9 +748,13 @@
         const index = start + offset;
         const title = result.title || result.id || "Untitled";
         const source = result.source || result.site || result.provider || "AnimeDL";
+        const cover = safeWebUrl(result.cover || result.image || result.poster || result.thumbnail);
+        const visual = cover
+          ? `<img class="anime-result-cover" src="${esc(cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+          : `<span class="anime-result-number">${index + 1}</span>`;
         return `<button type="button" class="anime-result" data-anime-index="${index}">
-          <span class="anime-result-number">${index + 1}</span>
-          <span class="anime-result-body"><b>${esc(title)}</b><small>${esc(source)} · ${esc(result.type || "ANIME")}</small></span>
+          ${visual}
+          <span class="anime-result-body"><b>${esc(title)}</b><small>${esc(source)} · ${esc(result.type || "ANIME")}${result.adult ? " · 🔞 18+" : ""}</small></span>
           <span class="anime-result-action">Details →</span>
         </button>`;
       }).join("")}</div>
@@ -1644,8 +1648,18 @@
       if (mod && ev.key.toLowerCase() === "k") { ev.preventDefault(); openPalette(); return; }
       if (ev.key === "Escape") { closePalette(); return; }
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
-      if (!typing && ev.key === "/") { ev.preventDefault(); openPalette(); }
-      if (!typing && mod && ev.key.toLowerCase() === "r") { ev.preventDefault(); refresh({ silent: false }); }
+      if (typing || mod) {
+        if (!typing && mod && ev.key.toLowerCase() === "r") { ev.preventDefault(); refresh({ silent: false }); }
+        return;
+      }
+      if (ev.key === "/") { ev.preventDefault(); openPalette(); return; }
+      // Single-key shortcuts promised by the command palette hints.
+      if (ev.key.toLowerCase() === "r") { ev.preventDefault(); refresh({ silent: false }); return; }
+      if (ev.key.toLowerCase() === "t") {
+        ev.preventDefault();
+        state.theme = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+        store.set("theme", state.theme); applyTheme();
+      }
     });
 
     $("#gateForm").addEventListener("submit", (ev) => {

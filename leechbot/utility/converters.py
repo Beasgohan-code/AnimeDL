@@ -8,7 +8,10 @@ File conversion module for video, archive creation, and extraction.
 import os
 import json
 import asyncio
-import GPUtil
+try:  # GPUtil needs distutils, which Python 3.12 no longer ships.
+    import GPUtil
+except Exception:  # noqa: BLE001 - GPU encoding is optional
+    GPUtil = None
 import shutil
 import logging
 import subprocess
@@ -119,7 +122,7 @@ async def videoConverter(file: str, *, update_status: bool = True) -> str:
             pass
 
     try:
-        gpu_available = bool(GPUtil.getAvailable())
+        gpu_available = bool(GPUtil.getAvailable()) if GPUtil is not None else False
     except Exception:
         gpu_available = False
     quality = (["-preset", "slow", "-qp", "0"]

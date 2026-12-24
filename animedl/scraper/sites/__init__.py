@@ -100,10 +100,18 @@ from . import site_jjba as _module_jjba
 from . import site_aniclover as _module_aniclover
 from . import site_animeflv_net as _module_animeflv_net
 from . import site_jkanime as _module_jkanime
-from . import site_animefenix2 as _module_animefenix2
+from . import site_animexin as _module_animexin
 from . import site_animesonlinebr as _module_animesonlinebr
 from . import site_animeyume as _module_animeyume
-from . import site_animekage2 as _module_animekage2
+from . import site_animezone as _module_animezone
+from . import site_anikoto_tv as _module_anikoto_tv
+from . import site_anikoto_cz as _module_anikoto_cz
+from . import site_animesalt_cx as _module_animesalt
+from . import site_anime4i as _module_anime4i
+from . import site_hstream_moe as _module_hstream_moe
+from . import site_hhaven_xxx as _module_hhaven_xxx
+from . import site_hhaven_red as _module_hhaven_red
+from . import site_hcloud as _module_hcloud
 from . import site_htv as _module_htv
 from . import site_hentaiok as _module_hentaiok
 from . import site_hplay as _module_hplay
@@ -228,10 +236,18 @@ MODULES = [
     _module_aniclover,
     _module_animeflv_net,
     _module_jkanime,
-    _module_animefenix2,
+    _module_animexin,
     _module_animesonlinebr,
     _module_animeyume,
-    _module_animekage2,
+    _module_animezone,
+    _module_anikoto_tv,
+    _module_anikoto_cz,
+    _module_animesalt,
+    _module_anime4i,
+    _module_hstream_moe,
+    _module_hhaven_xxx,
+    _module_hhaven_red,
+    _module_hcloud,
     _module_htv,
     _module_hentaiok,
     _module_hplay,

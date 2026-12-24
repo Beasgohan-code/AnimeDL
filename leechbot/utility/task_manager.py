@@ -54,6 +54,9 @@ async def task_starter(message, text: str):
         return None
 
     BOT.State.request_user_id = getattr(getattr(message, "from_user", None), "id", None) or OWNER
+    _chat_id = getattr(getattr(message, "chat", None), "id", None)
+    _from_id = getattr(getattr(message, "from_user", None), "id", None)
+    BOT.State.request_dm = _chat_id if (_chat_id and _chat_id == _from_id) else None
     BOT.State.started = True
     return await message.reply_text(text)
 
@@ -155,6 +158,7 @@ async def _start_next_queued() -> None:
     BOT.Mode.type = item.get("type") or "normal"
     BOT.Mode.gallery = False
     BOT.State.request_user_id = item.get("user_id") or OWNER
+    BOT.State.request_dm = item.get("dm_chat_id")
 
     summary = f"<b>📋 Queued task starting</b>\n\n<blockquote>{len(links)} link(s) • "
     summary += f"{BOT.Mode.mode.capitalize()} as {BOT.Mode.type}</blockquote>"

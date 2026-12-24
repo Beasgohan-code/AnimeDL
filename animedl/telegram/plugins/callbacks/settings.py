@@ -57,6 +57,26 @@ async def on_toggle_dm_copy(client: Client, callback_query):
     await _rerender_unified(client, callback_query)
 
 
+@Client.on_callback_query(filters.regex("^toggle_adult_global$"))
+async def on_toggle_adult_global(client: Client, callback_query):
+    """Owner/admin switch for the whole 18+ catalog, inside Settings."""
+    if not await _authorized(callback_query):
+        return await callback_query.answer("❌ You are not authorized to use this.", show_alert=True)
+    from animedl.telegram.plugins import catalog_ui
+    try:
+        current = await catalog_ui._adult_enabled()
+        new_status = not current
+        await catalog_ui._set_adult(new_status)
+    except Exception as exc:  # noqa: BLE001 - a DB outage must not fake a toggle
+        logger.error("Adult catalog toggle failed: %s", exc)
+        return await callback_query.answer("❌ Could not save the 18+ switch. Try again.", show_alert=True)
+    await _rerender_unified(client, callback_query)
+    await callback_query.answer(
+        f"🔞 18+ catalog {'ON' if new_status else 'OFF'}",
+        show_alert=True,
+    )
+
+
 @Client.on_callback_query(filters.regex("^toggle_mapping_mode$"))
 async def on_toggle_mapping_mode(client: Client, callback_query):
     if not await _authorized(callback_query):

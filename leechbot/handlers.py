@@ -132,6 +132,14 @@ async def handle_url(client, message):
         except Exception:
             pass
 
+    _dm_chat = (
+        getattr(getattr(message, "chat", None), "id", None)
+        if getattr(getattr(message, "chat", None), "id", None)
+        == getattr(getattr(message, "from_user", None), "id", None)
+        else None
+    )
+    BOT.State.request_dm = _dm_chat
+
     if not BOT.State.task_going and BOT.State.started:
         BOT.State.request_user_id = getattr(getattr(message, "from_user", None), "id", None) or OWNER
         temp_source = message.text.splitlines()
@@ -222,6 +230,7 @@ async def handle_url(client, message):
             Queue.add(
                 links, mode=_queued_mode(), upload_type=_queued_type(),
                 user_id=getattr(getattr(message, "from_user", None), "id", None) or OWNER,
+                dm_chat_id=_dm_chat,
             )
             queued = Queue.pending
             msg = await message.reply_text(

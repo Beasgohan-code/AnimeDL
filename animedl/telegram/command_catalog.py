@@ -29,10 +29,10 @@ COMMAND_GROUPS = (
         ("/diag", "Admin: run a download-pipeline diagnostic"),
     )),
     ("Downloads & files", (
-        ("/tupload <url>", "Send a download link to Telegram"),
+        ("/tupload <url>", "Download any link and get the file in your DM"),
         ("/gdupload <url>", "Mirror a download link to Google Drive"),
         ("/drupload <path>", "Upload a local directory"),
-        ("/ytupload <url>", "Download a supported video link"),
+        ("/ytupload <url>", "Download any video link with quality choice"),
         ("/glupload <url>", "Download an image gallery"),
         ("/formats <url>", "Owner: list available formats for a video URL"),
         ("/preview <url>", "Owner: preview a link before downloading"),

@@ -153,6 +153,27 @@ def _caption_for_upload(real_name: str) -> str:
 # =============================================================================
 # Main Upload Function
 # =============================================================================
+async def _copy_to_requester_dm(sent_msg):
+    """Copy an uploaded file into the requester's DM (any-link downloads).
+
+    Files are uploaded into the task log channel (DUMP_ID); when the request
+    came from a private chat, the same upload is copied back to that user.
+    """
+    try:
+        target_dm = getattr(BOT.State, "request_dm", None)
+        sent_chat = getattr(getattr(sent_msg, "chat", None), "id", None)
+        if not target_dm or not sent_chat or target_dm == sent_chat:
+            return
+        from leechbot import app as _app
+        await _app.copy_message(
+            chat_id=target_dm,
+            from_chat_id=sent_chat,
+            message_id=sent_msg.id,
+        )
+    except Exception as exc:  # noqa: BLE001 - DM copy must never fail an upload
+        logger.debug("DM copy failed: %s", exc)
+
+
 async def upload_file(file_path: str, real_name: str, _retry_depth: int = 0):
     """
     Upload file to Telegram.
@@ -254,6 +275,7 @@ async def upload_file(file_path: str, real_name: str, _retry_depth: int = 0):
         # Track sent files
         Transfer.sent_file.append(MSG.sent_msg)
         Transfer.sent_file_names.append(real_name)
+        await _copy_to_requester_dm(MSG.sent_msg)
         try:
             import console_api
             console_api.add_activity(f"Uploaded to Telegram — {real_name}", "ok")
@@ -480,6 +502,8 @@ async def upload_photos_batch(photo_paths: list, remove: bool = False):
 
                 # Update the chaining message to the first of this group
                 MSG.sent_msg = messages[0]
+                for _media_msg in messages:
+                    await _copy_to_requester_dm(_media_msg)
 
                 # Track sent files — names only for photos that made it in,
                 # otherwise the summary lists files the user never received.

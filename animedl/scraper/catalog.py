@@ -22,7 +22,7 @@ from . import site_registry as _site_registry  # loads each individual scraper m
 from . import anime_sites
 from .upstream_adapter import install_upstream
 
-# Add the newer video adapters after the individual 127-site registry is loaded.
+# Add the newer video adapters after the individual 129-site registry is loaded.
 install_upstream()
 
 log = logging.getLogger(__name__)
@@ -371,11 +371,10 @@ async def search_site(key: str, query: str, allow_adult: bool | None = None) -> 
         if marker not in seen:
             seen.add(marker)
             out.append(row)
-    if key in anime_sites.SITES:
-        if out:
-            anime_sites.mark_good(key)
-        else:
-            anime_sites.mark_bad(key)
+    if key in anime_sites.SITES and out:
+        # Only a real answer proves the site works.  A zero-result query is
+        # ambiguous, so it leaves the stored health state unchanged.
+        anime_sites.mark_good(key)
     return out[:40]
 
 
@@ -715,8 +714,9 @@ def _aria2_download(url: str, folder: Path, headers: dict[str, str],
     output = folder / f"video{suffix}"
     command = [
         executable, "--continue=true", "--allow-overwrite=true",
-        "--auto-file-renaming=false", "--max-connection-per-server=8",
-        "--split=8", "--min-split-size=1M", "--console-log-level=warn",
+        "--auto-file-renaming=false", "--max-connection-per-server=16",
+        "--split=16", "--min-split-size=1M", "--console-log-level=warn",
+        "--max-tries=5", "--retry-wait=2", "--file-allocation=none",
         "--dir", str(folder), "--out", output.name,
     ]
     for key, value in (headers or {}).items():
@@ -724,7 +724,7 @@ def _aria2_download(url: str, folder: Path, headers: dict[str, str],
             command.append(f"--header={key}: {value}")
     command.append(url)
     if progress:
-        progress({"status": "Downloading with 8 connections", "title": url})
+        progress({"status": "Downloading with 16 connections", "title": url})
     try:
         result = subprocess.run(command, capture_output=True, timeout=900)
     except Exception as exc:
@@ -732,6 +732,43 @@ def _aria2_download(url: str, folder: Path, headers: dict[str, str],
     if result.returncode != 0 or not output.exists() or output.stat().st_size <= 1024:
         detail = result.stderr.decode("utf-8", "ignore")[-300:]
         raise RuntimeError(f"aria2c could not download the file: {detail}")
+    if progress:
+        progress({"finished": True, "filename": str(output), "title": url})
+    return output
+
+
+def _requests_download(url: str, folder: Path, headers: dict[str, str],
+                       progress: Callable[[dict], None] | None = None) -> Path | None:
+    """Streaming fallback download when aria2c is missing or fails."""
+    if not _is_direct_file(url):
+        return None
+    import requests
+    folder.mkdir(parents=True, exist_ok=True)
+    suffix = Path(urlsplit(url).path).suffix or ".mp4"
+    output = folder / f"video{suffix}"
+    merged = dict(HEADERS)
+    merged.update({k: v for k, v in (headers or {}).items() if v})
+    if progress:
+        progress({"status": "Downloading directly", "title": url})
+    try:
+        with requests.get(url, headers=merged, stream=True, timeout=(10, 60)) as response:
+            response.raise_for_status()
+            total = int(response.headers.get("Content-Length") or 0)
+            done = 0
+            with open(output, "wb") as handle:
+                for chunk in response.iter_content(1024 * 256):
+                    if not chunk:
+                        continue
+                    handle.write(chunk)
+                    done += len(chunk)
+                    if progress:
+                        percent = (done / total * 100) if total else 0
+                        progress({"percent": f"{percent:.1f}%", "downloaded": str(done),
+                                  "total": str(total), "title": url})
+    except Exception as exc:
+        raise RuntimeError(f"direct download failed: {exc}") from exc
+    if not output.exists() or output.stat().st_size <= 1024:
+        raise RuntimeError("direct download produced no data")
     if progress:
         progress({"finished": True, "filename": str(output), "title": url})
     return output
@@ -759,7 +796,13 @@ def _download_blocking(url: str, folder: Path, quality: str, headers: dict[str, 
             if direct:
                 return direct
         except Exception as exc:
-            log.debug("Aria2c direct download failed; trying yt-dlp: %r", exc)
+            log.debug("Aria2c direct download failed; trying direct stream: %r", exc)
+        try:
+            direct = _requests_download(url, folder, headers, progress)
+            if direct:
+                return direct
+        except Exception as exc:
+            log.debug("Direct stream failed; trying yt-dlp: %r", exc)
     if any(marker in url.lower() for marker in (".m3u8", ".mpd")):
         try:
             direct = _ffmpeg_download(url, folder)
@@ -788,15 +831,17 @@ def _download_blocking(url: str, folder: Path, quality: str, headers: dict[str, 
 
     options = {
         "format": _quality_format(quality), "outtmpl": str(folder / "%(title).100s.%(ext)s"),
-        "quiet": True, "no_warnings": True, "noplaylist": True, "retries": 4,
-        "fragment_retries": 8, "concurrent_fragment_downloads": 8,
+        "quiet": True, "no_warnings": True, "noplaylist": True, "retries": 6,
+        "fragment_retries": 12, "concurrent_fragment_downloads": 16,
+        "socket_timeout": 25, "impersonate": "chrome",
+        "extractor_args": {"generic": {"impersonate": ["chrome"]}},
         "http_headers": headers or HEADERS,
         "merge_output_format": "mp4" if shutil.which("ffmpeg") else "mkv",
         "progress_hooks": [hook],
     }
     if shutil.which("aria2c"):
         options["external_downloader"] = "aria2c"
-        options["external_downloader_args"] = ["-x", "8", "-s", "8", "-k", "1M"]
+        options["external_downloader_args"] = ["-x", "16", "-s", "16", "-k", "1M"]
     with yt_dlp.YoutubeDL(options) as downloader:
         downloader.download([url])
     candidates = [p for p in folder.iterdir() if p.is_file() and p.stat().st_size > 1024
@@ -834,8 +879,10 @@ async def download_episode(sid: str, episode: str, quality: str = "auto", title:
 def engine_status() -> list[dict[str, Any]]:
     """Installed download engines shown in the premium status menu."""
     return [
-        {"name": "Aria2c", "installed": bool(shutil.which("aria2c")), "mode": "8-way segmented direct/HLS"},
+        {"name": "Aria2c", "installed": bool(shutil.which("aria2c")), "mode": "16-way segmented direct/HLS"},
         {"name": "yt-dlp", "installed": bool(shutil.which("yt-dlp") or _python_module("yt_dlp")), "mode": "HLS, DASH and embed pages"},
+        {"name": "gallery-dl", "installed": bool(shutil.which("gallery-dl") or _python_module("gallery_dl")), "mode": "image galleries and albums"},
+        {"name": "curl_cffi", "installed": _python_module("curl_cffi"), "mode": "browser TLS fingerprint fallback"},
         {"name": "FFmpeg", "installed": bool(shutil.which("ffmpeg")), "mode": "HLS remux and MP4/MKV output"},
         {"name": "N_m3u8DL-RE", "installed": Path("binary/N_m3u8DL-RE").exists(), "mode": "legacy scrapers"},
     ]

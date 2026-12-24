@@ -219,11 +219,25 @@ def _media_markup(prefs: dict) -> InlineKeyboardMarkup:
     ])
 
 
+def _catalog_stats() -> tuple[int, int]:
+    """Return (sources, 18+ sources) for the settings summary; safe to fail."""
+    try:
+        from animedl.scraper import catalog
+        rows = catalog.source_rows(include_adult=True)
+        return len(rows), sum(1 for row in rows if row.get("adult"))
+    except Exception:
+        return 0, 0
+
+
 def _source_card(prefs: dict) -> str:
     import uikit
+    total, adult_count = _catalog_stats()
+    rows = [("Current", uikit.code(_source_name(prefs.get("source"))))]
+    if total:
+        rows.append(("Library", uikit.code(f"{total} sources · {adult_count} are 18+")))
     return uikit.panel(
         "🌐 Episode & feed source",
-        uikit.kv([("Current", uikit.code(_source_name(prefs.get("source"))))])
+        uikit.kv(rows)
         + uikit.note("Use Choose search source for focused title searches, or Automatic / all sources for the full race. Download menus also offer a preferred provider."),
         level=3,
     )

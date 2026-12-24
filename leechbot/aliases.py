@@ -36,6 +36,7 @@ ALIASES_FILE: Path = config.BASE_DIR / "aliases.json"
 # via /alias; custom aliases are stored in aliases.json.
 DEFAULT_ALIASES: dict = {
     "dl": "tupload",
+    "download": "tupload",
     "tg": "tupload",
     "gd": "gdupload",
     "yt": "ytupload",

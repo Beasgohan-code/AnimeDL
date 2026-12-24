@@ -56,8 +56,8 @@ async def cb_about(client: Client, callback_query):
             "running together with live progress and safe retries."
         )
         + uikit.kv([
-            ("🎬 Anime sources", uikit.code("133")),
-            ("🗂️ Individual adapters", uikit.code("127")),
+            ("🎬 Anime sources", uikit.code("141")),
+            ("🗂️ Individual adapters", uikit.code("135")),
             ("📥 Leech hosts", uikit.code("2000+")),
             ("⚙️ Storage", uikit.code("Database")),
             ("📥 Downloads", uikit.code("Anime, videos, galleries & files")),
@@ -68,6 +68,41 @@ async def cb_about(client: Client, callback_query):
             ("Console", f'<a href="{console}">open</a>' if console else "not configured"),
         ]))
         + uikit.footer()
+    )
+    markup = ui.kb([
+        ui.btn("Back", "start", icon="⬅️"),
+        ui.btn("Close", "adl_close", icon="❌", color="danger"),
+    ])
+    await show_card(client, callback_query, body, markup)
+    try:
+        await callback_query.answer()
+    except Exception:
+        pass
+
+
+@Client.on_callback_query(filters.regex("^anylink_info$"))
+async def cb_anylink(client: Client, callback_query):
+    """Explain the any-link DM download feature."""
+    body = (
+        uikit.heading("📥 Download any link", level=3)
+        + uikit.note(
+            "Send or paste any public link in this chat. Magic prepares it "
+            "and the file comes back here in your DM."
+        )
+        + uikit.kv([
+            ("🎬 Video pages", uikit.code("YouTube, TikTok, X, Vimeo, Reddit")),
+            ("📡 Streams", uikit.code("HLS .m3u8 and DASH .mpd")),
+            ("📁 Files", uikit.code("direct links, ZIP, APK, PDF, images")),
+            ("🗂️ Clouds", uikit.code("Drive, Mega, GoFile, Pixeldrain, Mediafire")),
+            ("🧲 Torrents", uikit.code("magnet links")),
+            ("📸 Galleries", uikit.code("image posts and albums")),
+            ("⚡ Commands", uikit.code("/dl <link> or /tupload <link>")),
+        ])
+        + uikit.note(
+            "Pick <b>Regular</b>, <b>Compress</b>, <b>Extract</b> or "
+            "<b>Unzip+Zip</b> — the uploaded file is copied to this chat too."
+        )
+        + uikit.footer("Any link · DM delivery")
     )
     markup = ui.kb([
         ui.btn("Back", "start", icon="⬅️"),

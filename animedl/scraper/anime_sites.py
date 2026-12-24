@@ -31,6 +31,8 @@ from urllib.parse import quote_plus, urljoin, urlsplit
 import requests
 
 from bs4 import BeautifulSoup
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 log = logging.getLogger("anime.sites")
 
@@ -45,32 +47,101 @@ BASE_HEADERS = {
 
 _local = threading.local()
 
+_BLOCK_MARKERS = (
+    "just a moment", "cf-browser-verification", "challenge-platform",
+    "__cf_chl_", "cf-chl", "attention required", "cf-mitigated: challenge",
+    "ddos-guard", "checking your browser",
+)
+
+_CURL_MOD = False  # False = not loaded yet, None = unavailable
+
+
+def _curl_requests():
+    """Optional browser-fingerprint HTTP client (curl_cffi) when installed."""
+    global _CURL_MOD
+    if _CURL_MOD is False:
+        try:
+            from curl_cffi import requests as curl_requests
+            _CURL_MOD = curl_requests
+        except Exception:
+            _CURL_MOD = None
+    return _CURL_MOD
+
+
 def _session() -> requests.Session:
+    """Thread-local pooled session with automatic retries for transient errors."""
     session = getattr(_local, "session", None)
     if session is None:
+        retry = Retry(
+            total=2, connect=2, read=1, status=1, backoff_factor=0.25,
+            status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods=frozenset({"GET", "HEAD", "OPTIONS", "POST"}),
+            raise_on_status=False,
+        )
         session = requests.Session()
+        adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16,
+                              max_retries=retry)
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+        session.headers.update(BASE_HEADERS)
         _local.session = session
     return session
 
-def _get(url: str, base: str = "", timeout: int = 15, **kw) -> requests.Response | None:
-    headers = {**BASE_HEADERS, **kw.pop("headers", {})}
-    if base:
-        headers["Referer"] = base
+
+def _looks_blocked(response) -> bool:
+    """True for Cloudflare/DDoS-Guard challenge pages and block status codes."""
+    if response is None:
+        return True
+    if getattr(response, "status_code", 0) in (403, 503):
+        return True
     try:
-        return _session().get(url, headers=headers, timeout=timeout, **kw)
+        head = (response.text or "")[:1200].lower()
+    except Exception:
+        return False
+    return any(marker in head for marker in _BLOCK_MARKERS)
+
+
+def _tls_request(method: str, url: str, *, headers: dict, timeout,
+                 **kw):
+    """Retry a blocked request once with a Chrome TLS fingerprint."""
+    curl = _curl_requests()
+    if curl is None:
+        return None
+    try:
+        return curl.request(method, url, headers=headers, timeout=timeout,
+                            impersonate="chrome124", **kw)
     except Exception as exc:
-        log.debug("GET %s failed: %r", url, exc)
+        log.debug("%s %s TLS retry failed: %r", method, url, exc)
         return None
 
-def _post(url: str, base: str = "", timeout: int = 15, **kw) -> requests.Response | None:
+
+def _request(method: str, url: str, base: str = "", timeout=15, **kw):
     headers = {**BASE_HEADERS, **kw.pop("headers", {})}
     if base:
         headers["Referer"] = base
+    response = None
     try:
-        return _session().post(url, headers=headers, timeout=timeout, **kw)
+        response = _session().request(method, url, headers=headers,
+                                      timeout=timeout, **kw)
     except Exception as exc:
-        log.debug("POST %s failed: %r", url, exc)
-        return None
+        log.debug("%s %s failed: %r", method, url, exc)
+    if response is not None and not _looks_blocked(response):
+        return response
+    # Many anime hosts sit behind a TLS fingerprint check.  Plain requests
+    # gets 403/503 even though the page is public; try a browser fingerprint
+    # before giving up, and keep the original answer when that also fails.
+    fallback = _tls_request(method, url, headers=headers, timeout=timeout, **kw)
+    if fallback is not None and (response is None or not _looks_blocked(fallback)):
+        return fallback
+    return response
+
+
+def _get(url: str, base: str = "", timeout: int = 15, **kw) -> requests.Response | None:
+    return _request("GET", url, base=base, timeout=timeout, **kw)
+
+
+def _post(url: str, base: str = "", timeout: int = 15, **kw) -> requests.Response | None:
+    return _request("POST", url, base=base, timeout=timeout, **kw)
 
 def _soup(html: str) -> BeautifulSoup:
     return BeautifulSoup(html or "", "html.parser")
@@ -300,9 +371,12 @@ def _page_meta(soup: BeautifulSoup) -> dict[str, Any]:
             if m:
                 meta["rating"] = float(m.group(1))
     if not meta.get("year"):
-        m = re.search(r"(?:19|20)\d{2}", soup.get_text(" ", strip=True)[:4000])
-        if m:
-            meta["year"] = m.group(0)
+        latest = time.gmtime().tm_year + 2
+        for m in re.finditer(r"\b(19[6-9]\d|20\d{2})\b",
+                             soup.get_text(" ", strip=True)[:4000]):
+            if 1960 <= int(m.group(0)) <= latest:
+                meta["year"] = m.group(0)
+                break
     status_node = soup.select_one(".status, .anime-status")
     if status_node:
         meta["status"] = _clean(status_node.get_text())[:30]
@@ -1190,9 +1264,18 @@ def _generic_search(base: str, name: str, prefix: str, search_path: str,
         add(base + "/", {"q": query})
     for pat in _SEARCH_FALLBACKS:
         add(base + pat.format(q=q))
+    # Keep the complete fallback walk inside the caller's search window.
+    # Sites that answer with a challenge or hang used to burn four sequential
+    # timeouts and get cancelled by the catalog before any result came back.
+    deadline = time.monotonic() + 6.5
     for idx, (url, params) in enumerate(urls[:4]):
+        remaining = deadline - time.monotonic()
+        if remaining < 0.9:
+            break
+        cap = 4.0 if idx == 0 else 2.5
+        request_timeout = max(0.8, min(cap, remaining - 0.6))
         try:
-            r = _get(url, base=base + "/", timeout=10 if idx == 0 else 5, params=params)
+            r = _get(url, base=base + "/", timeout=request_timeout, params=params)
         except Exception:
             r = None
         if not r or r.status_code != 200:
@@ -1582,10 +1665,18 @@ _generic_site("jjba", "JJBA", "https://jjba.lol", "/?q={q}", r"/anime/|/watch/")
 _generic_site("aniclover", "AniClover", "https://aniclover.cc", "/?q={q}", r"/anime/|/watch/"),
 _generic_site("animeflv_net", "AnimeFLV.net", "https://animeflv.net", "/browse?q={q}", r"/anime/"),
 _generic_site("jkanime", "JKAnime.net", "https://jkanime.net", "/buscar/{q}", r"/anime/"),
-_generic_site("animefenix2", "AnimeFenix2", "https://animefenix2.tv", "/?s={q}", r"/anime/"),
+_generic_site("animexin", "AnimeXin", "https://animexin.dev", "/?s={q}", r"/anime/"),
 _generic_site("animesonlinebr", "AnimesOnlineBR", "https://animesonlinebr.com.br", "/?s={q}", r"/anime/"),
 _generic_site("animeyume", "AnimeYume", "https://animeyume.com", "/?s={q}", r"/anime/"),
-_generic_site("animekage2", "AnimeKage2", "https://animekage.com", "/?s={q}", r"/anime/"),
+_generic_site("animezone", "AnimeZone", "https://animezone.pl", "/szukaj?q={q}", r"/pl/series/"),
+_generic_site("anikoto_tv", "Anikoto.tv", "https://anikoto.tv", "/filter?keyword={q}", r"/watch/|/anime/"),
+_generic_site("anikoto_cz", "Anikoto.cz", "https://anikoto.cz", "/filter?keyword={q}", r"/watch/|/anime/"),
+_generic_site("animesalt_cx", "AnimeSalt", "https://animesalt.cx", "/?s={q}", r"/series/|/watch/"),
+_generic_site("anime4i", "Anime4i", "https://anime4i.com", "/?s={q}", r"/anime/"),
+_generic_site("hstream_moe", "HStream.moe", "https://hstream.moe", "/search?q={q}", r"/hentai/", adult=True),
+_generic_site("hhaven_xxx", "HentaiHaven.xxx", "https://hentaihaven.xxx", "/?s={q}", r"/watch/", adult=True),
+_generic_site("hhaven_red", "HentaiHaven.red", "https://hentaihaven.red", "/?s={q}", r"/watch/", adult=True),
+_generic_site("hcloud", "HentaiCloud", "https://hentaicloud.com", "/?s={q}", r"/video/", adult=True),
 _generic_site("htv", "Hentai.tv", "https://hentai.tv", "/?s={q}", r"/video|/watch|/hentai/", adult=True),
 _generic_site("hentaiok", "HentaiOk", "https://hentaiok.com", "/?s={q}", r"/[a-z0-9-]+$", adult=True),
 _generic_site("hplay", "HentaiPlay", "https://hentaiplay.net", "/?s={q}", r"/hentai/", adult=True),
@@ -1703,10 +1794,10 @@ async def search_site(key: str, query: str) -> list[dict[str, Any]]:
     except Exception:
         mark_bad(key)
         return []
+    # A valid empty answer is not an outage.  Marking sites down for queries
+    # with no matches used to hide healthy sources for the whole cooldown.
     if rows:
         mark_good(key)
-    else:
-        mark_bad(key)
     out, seen = [], set()
     for item in rows or []:
         if not isinstance(item, dict) or not item.get("title"):
@@ -1753,8 +1844,6 @@ async def search_all(query: str, adult: bool = False, progress=None,
             else:
                 if rows:
                     mark_good(site.key)
-                else:
-                    mark_bad(site.key)
             done += 1
             if progress:
                 try:

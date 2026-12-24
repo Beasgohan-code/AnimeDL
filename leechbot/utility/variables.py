@@ -117,6 +117,9 @@ class BOT:
         started_at = None
         # Telegram user whose preferences belong to the active/queued task.
         request_user_id = None
+        # Private chat id of the requester, so finished files are also delivered
+        # in their DM (any-link downloads). None for group/owner-only tasks.
+        request_dm = None
 
 
 # =============================================================================
@@ -133,7 +136,7 @@ class DownloadQueue:
         self._current = None
 
     def add(self, links: list, mode: str = "leech", upload_type: str = "normal",
-            name: str = "", user_id: int | None = None):
+            name: str = "", user_id: int | None = None, dm_chat_id: int | None = None):
         """Add a batch of links to the queue.
 
         ``name`` is the human label the UI shows for the item; it is derived
@@ -149,6 +152,7 @@ class DownloadQueue:
             "type": upload_type,
             "name": name,
             "user_id": user_id,
+            "dm_chat_id": dm_chat_id,
             "added_at": datetime.now(),
         })
 
