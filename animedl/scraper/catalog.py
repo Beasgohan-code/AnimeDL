@@ -79,6 +79,22 @@ def _clean(value: Any) -> str:
     return " ".join(str(value or "").split())
 
 
+def _cover_url(value: Any, base: Any = None) -> str:
+    """Return a usable cover URL from a string or nested AniList-style object."""
+    if isinstance(value, dict):
+        value = value.get("large") or value.get("medium") or value.get("url") or value.get("src") or ""
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    value = value.strip()
+    if value.startswith("//"):
+        return "https:" + value
+    if value.startswith(("http://", "https://")):
+        return value
+    if isinstance(base, str) and base.startswith(("http://", "https://")):
+        return urljoin(base, value)
+    return ""
+
+
 def _result(row: dict[str, Any], key: str | None = None) -> dict[str, Any] | None:
     if not isinstance(row, dict) or not row.get("title") or not row.get("id"):
         return None
@@ -92,9 +108,10 @@ def _result(row: dict[str, Any], key: str | None = None) -> dict[str, Any] | Non
             row.get("url") or row.get("canonical") or row.get("canonical_url")
             or row.get("link") or row.get("id") or ""
         ),
-        "cover": str(
+        "cover": _cover_url(
             row.get("cover") or row.get("poster") or row.get("thumbnail")
-            or row.get("image") or row.get("cover_url") or row.get("thumb") or ""
+            or row.get("image") or row.get("cover_url") or row.get("thumb"),
+            row.get("url") or row.get("canonical") or row.get("canonical_url") or row.get("link"),
         ),
         "source": _clean(row.get("source") or key or prefix),
         "site": prefix,

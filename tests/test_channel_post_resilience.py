@@ -75,3 +75,16 @@ def test_ai_search_caption_escapes_query_title_and_source():
     assert "&lt;img src=x&gt;Show &amp; &lt;Co&gt;" in out
     assert "A&lt;B&gt;" in out
     assert "&lt;b&gt;x&lt;/b&gt;" in out
+
+
+def test_catalog_cover_accepts_nested_and_relative_images():
+    from animedl.scraper import catalog
+
+    nested = catalog._result({"id": "x:1", "title": "Show", "url": "https://animepahe.com/anime/s",
+                              "cover": {"large": "https://img.invalid/a.jpg"}}, "animepahe")
+    assert nested["cover"] == "https://img.invalid/a.jpg"
+    relative = catalog._result({"id": "x:2", "title": "Show", "url": "https://animepahe.com/anime/s",
+                                "poster": "/p.jpg"}, "animepahe")
+    assert relative["cover"] == "https://animepahe.com/p.jpg"
+    bogus = catalog._result({"id": "x:3", "title": "Show", "cover": {"large": ""}}, "animepahe")
+    assert bogus["cover"] == ""
