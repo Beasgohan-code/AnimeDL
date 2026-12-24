@@ -174,7 +174,8 @@ async def handle_start(client: Client, message):
             # Format: msgid_chatid OR startId-endId_chatid
             if "_" in decoded:
                 msg_id_part, chat_id = decoded.split("_")
-                status_msg = await client.send_message(message.chat.id, "<blockquote>🔄 <b>ғᴇᴛᴄʜɪɴɢ ғɪʟᴇꜱ...</b></blockquote>", parse_mode=ParseMode.HTML)
+                status_msg = await uikit.send(client, message.chat.id, uikit.panel(
+                    "📥 Fetching your files", uikit.note("Please wait a moment…"), level=3))
 
                 try:
                     # Handle Auto-Delete if enabled (Global Setting)
@@ -208,19 +209,23 @@ async def handle_start(client: Client, message):
 
                     if autodel_time > 0:
                         mins = autodel_time // 60
-                        notify_msg = await client.send_message(
-                            message.chat.id,
-                            f"<blockquote>🗑️ <b>ғɪʟᴇꜱ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ᴀғᴛᴇʀ {mins} ᴍɪɴ ({autodel_time}ꜱ).</b>\n"
-                            "ᴍᴀᴋᴇ ꜱᴜʀᴇ ᴛᴏ ꜱᴀᴠᴇ ᴛʜᴇᴍ ɪɴ ʏᴏᴜʀ 'ꜱᴀᴠᴇᴅ ᴍᴇꜱꜱᴀɢᴇꜱ' ɪғ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴋᴇᴇᴘ ᴛʜᴇᴍ!</blockquote>",
-                            parse_mode=ParseMode.HTML
-                        )
+                        notify_msg = await uikit.send(client, message.chat.id, uikit.panel(
+                            "🗑 Files will be deleted",
+                            uikit.kv([("After", uikit.code(f"{mins} min ({autodel_time} s)"))]),
+                            uikit.note("Save them to your Saved Messages if you want to keep them."),
+                            level=3,
+                        ))
                         from animedl.telegram.download import schedule_deletion
                         asyncio.create_task(schedule_deletion(client, message.chat.id, notify_msg.id, autodel_time))
 
                     await status_msg.delete()
                     return
                 except Exception as e:
-                    await status_msg.edit_text("<blockquote>❌ <b>ᴇʀʀᴏʀ ғᴇᴛᴄʜɪɴɢ ғɪʟᴇ. Pʟᴇᴀsᴇ ᴛʀʏ ᴀɢᴀɪɴ ʟᴀᴛᴇʀ.</b></blockquote>", parse_mode=ParseMode.HTML)
+                    logger.error(f"deep-link file fetch failed: {e}")
+                    await uikit.edit(status_msg, uikit.panel(
+                        "❌ Could not fetch the files",
+                        uikit.note("Something went wrong. Please try again later."),
+                        level=3), client=client)
                     return
         except Exception:
             pass
@@ -576,12 +581,11 @@ async def handle_anime_info(client: Client, message):
         ), client=client)
     name = parts[1].strip()
 
-    sts = await message.reply(
-        "<blockquote>🔍 ꜰᴇᴛᴄʜɪɴɢ ᴀɴɪʟɪsᴛ ɪɴғᴏ...</blockquote>", parse_mode=ParseMode.HTML
-    )
+    sts = await uikit.reply(message, uikit.panel(
+        "🔍 Fetching anime info", uikit.note("Looking up AniList…"), level=3), client=client)
+    ani = None
     try:
         from animedl.core.anilist import TextEditor
-        import asyncio as _asyncio
         ani = TextEditor(name)
         await ani.load_anilist()
         adata = ani.adata or {}
@@ -590,10 +594,10 @@ async def handle_anime_info(client: Client, message):
         adata = {}
 
     if not adata:
-        return await sts.edit_text(
-            "<blockquote>❌ ɴᴏ ᴀɴɪᴍᴇ ғᴏᴜɴᴅ ꜰᴏʀ ᴛʜᴀᴛ ɴᴀᴍᴇ.</blockquote>",
-            parse_mode=ParseMode.HTML,
-        )
+        return await uikit.edit(sts, uikit.panel(
+            "📺 Anime Info",
+            uikit.note("No anime found for that name. Try the romaji or English title."),
+            level=3), client=client)
 
     title = (adata.get("title") or {}).get("romaji") or (adata.get("title") or {}).get("english") or name
     score = adata.get("averageScore")
@@ -610,23 +614,28 @@ async def handle_anime_info(client: Client, message):
     season = adata.get("season")
     season_year = adata.get("seasonYear")
     season_str = f"{str(season).title()} {season_year}" if season or season_year else "N/A"
+    score_str = f"{score}/100" if score is not None else "N/A"
 
-    caption = (
-        f"<blockquote><b>◆ {title} ◆</b></blockquote>\n"
-        f"<blockquote><b>⭐ ꜱᴄᴏʀᴇ:</b> <code>{score}/100</code>\n"
-        f"📼 <b>ᴇᴘɪꜱᴏᴅᴇꜱ:</b> <code>{episodes}</code>\n"
-        f"📡 <b>ꜱᴛᴀᴛᴜꜱ:</b> <code>{status}</code>\n"
-        f"🗓 <b>ꜱᴇᴀꜱᴏɴ:</b> <code>{season_str}</code>\n"
-        f"🎭 <b>ɢᴇɴʀᴇꜱ:</b> <code>{genres}</code></blockquote>\n"
-    )
+    # Every AniList value is user-visible text: escape it before it reaches HTML.
+    esc = uikit.esc
+    body = uikit.kv([
+        ("⭐ Score", uikit.code(score_str)),
+        ("📼 Episodes", uikit.code(episodes)),
+        ("📡 Status", uikit.code(status)),
+        ("🗓 Season", uikit.code(season_str)),
+        ("🎭 Genres", uikit.code(genres)),
+    ])
     if description:
-        caption += f"<blockquote><i>{description}</i></blockquote>\n"
-    caption += "<blockquote><i>ᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ꜱᴇᴀʀᴄʜ ᴅᴏᴡɴʟᴏᴀᴅ ʟɪɴᴋꜱ</i></blockquote>"
+        body += uikit.note(f"<i>{esc(description)}</i>")
+    caption = uikit.panel(f"◆ {esc(title)} ◆", body,
+                          uikit.note("Tap below to search download links"), level=3)
+    # Photo captions are limited to 1024 characters.
+    caption = uikit.clamp_html(caption, 1024)
 
     user_ani_search[message.from_user.id] = name
     keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🔍 ꜱᴇᴀʀᴄʜ & ᴅᴏᴡɴʟᴏᴀᴅ", callback_data="aisearch")],
-        [InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ", callback_data="adl_close")],
+        [InlineKeyboardButton("🔍 Search & download", callback_data="aisearch")],
+        [InlineKeyboardButton("❌ Close", callback_data="adl_close")],
     ])
     poster = None
     try:
@@ -635,12 +644,18 @@ async def handle_anime_info(client: Client, message):
         pass
     try:
         await sts.delete()
-        if poster:
-            await message.reply_photo(poster, caption=caption, reply_markup=keyboard, parse_mode=ParseMode.HTML)
-        else:
-            await message.reply_text(caption, reply_markup=keyboard, parse_mode=ParseMode.HTML)
     except Exception:
-        await message.reply_text(caption, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+        pass
+    try:
+        if poster:
+            await client.send_photo(message.chat.id, poster, caption=caption,
+                                    reply_markup=keyboard, parse_mode=ParseMode.HTML)
+        else:
+            await client.send_message(message.chat.id, caption,
+                                      reply_markup=keyboard, parse_mode=ParseMode.HTML)
+    except Exception:
+        await client.send_message(message.chat.id, caption,
+                                  reply_markup=keyboard, parse_mode=ParseMode.HTML)
 
 
 # ─────────────────────────────────────────────
@@ -650,11 +665,12 @@ async def handle_anime_info(client: Client, message):
 async def handle_nextep(client: Client, message):
     parts = message.text.split(maxsplit=1)
     if len(parts) < 2:
-        return await message.reply(
-            "<blockquote>⏰ <b>Usage:</b> <code>/nextep one piece</code>\n"
-            "Shows when the next episode airs.</blockquote>",
-            parse_mode=ParseMode.HTML,
-        )
+        return await uikit.reply(message, uikit.panel(
+            "⏰ Next Episode",
+            uikit.kv([("Usage", uikit.code("/nextep one piece"))]),
+            uikit.note("Shows when the next episode airs."),
+            level=3,
+        ), client=client)
     query = parts[1].strip()
 
     sts = await uikit.reply(message, uikit.note("⏰ Checking the airing schedule…"), client=client)
@@ -685,7 +701,7 @@ async def handle_nextep(client: Client, message):
             rows.append(("🔊 Next Dub", uikit.code(f"EP {it['next_dub_ep']} in {it.get('dub_countdown') or '?'}")))
         if not it.get("next_sub_ep") and not it.get("next_dub_ep"):
             rows.append(("ℹ️", uikit.code("no scheduled episodes")))
-        body += uikit.heading(f"📺 {it['title']}", level=4) + uikit.kv(rows)
+        body += uikit.heading(f"📺 {uikit.esc(it['title'])}", level=4) + uikit.kv(rows)
     panel = uikit.panel("⏰ Next Episode", body, level=3)
     await uikit.edit(sts, panel, client=client)
 
@@ -714,7 +730,7 @@ async def handle_history(client: Client, message):
             f"⏭ {label[:28]} — EP {ep} ➜ {int(ep) + 1 if ep.isdigit() else 'next'}",
             callback_data=f"wnext_{i}",
         )])
-    rows.append([InlineKeyboardButton("🗑 ᴄʟᴇᴀʀ ʜɪꜱᴛᴏʀʏ", callback_data="wclear")])
+    rows.append([InlineKeyboardButton("🗑 Clear history", callback_data="wclear")])
 
     await uikit.reply(message, uikit.panel(
         "🕘 Continue Watching",
