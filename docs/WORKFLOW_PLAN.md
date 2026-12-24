@@ -141,7 +141,7 @@ without a live service. **LIVE** = checked against a real site or Telegram chat
 | A stale episode list (new search) refuses Start instead of picking by index | `on_media_start` checks the episode URL | MOCK |
 | Ready card has Back to the episode | Keyboard built in `media_flow.py` | CODE |
 | Callback registry: every generated `mq_ ma_ ms_ mc_ mgo_ ep_ dl_ dlcancel_ go_ anime_details_ix_ anime_ix_ sl_ adl_cancel` matches a registered handler | Read from pyrogram `func.handlers` and run through each regex filter | CODE |
-| Callback data stays under 64 bytes (tokens are 8 hex characters) | Longest generated form is `dlcancel_<8 hex>` at 23 bytes | CODE |
+| Callback data stays under 64 bytes (tokens are 8 hex characters) | Longest generated form is `dlcancel_<8 hex>` at 17 bytes | CODE |
 | Legacy episode card: fixed 360/480/720/1080 and "All qualities" removed; Auto and stream-link kept; `dl_<q>_<i>` handlers still registered for old messages | `callbacks/anime.py` | CODE |
 
 ### Fixed in this step
