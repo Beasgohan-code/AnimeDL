@@ -267,13 +267,16 @@ class HianimeSource(BaseProvider):
                         data_hash = m.group(1)
                         mode = other
                         break
-        if not data_hash:
-            raise SourceError("Hianime: no ZokoAnime server available")
+        # No ZokoAnime server listed for either audio mode: go straight to the
+        # MegaPlay route on the same episode id (same as a failed ZokoAnime).
+        zoko_missing = not data_hash
 
         # ── Primary path: ZokoAnime embed (window.__P XOR blob → m3u8) ──
         # ── Fallback path: megaplay/vidwish getSources (weeb-cli port) ──
         streams, subtitles = [], []
         try:
+            if zoko_missing:
+                raise SourceError("no ZokoAnime server listed for sub or dub")
             embed = base64.b64decode(data_hash).decode()
             referer = re.sub(r"^(https?://[^/]*).*", r"\1/", embed)
 
@@ -314,13 +317,20 @@ class HianimeSource(BaseProvider):
                     if s_url:
                         subtitles.append(s_url.group(1).replace("\\/", "/"))
         except Exception as zoko_err:
-            # ZokoAnime failed (embed gone / payload shape changed) →
-            # MegaPlay/Vidwish direct route on the same episode id.
+            # ZokoAnime failed (embed gone / payload shape changed) or was not
+            # listed → MegaPlay/Vidwish direct route on the same episode id.
             from anime_sources.megacloud import megaplay_fallback
-            data_fb = megaplay_fallback(ep_data_id, mode)
+            data_fb = None
+            for try_mode in (mode, "dub" if mode == "sub" else "sub"):
+                data_fb = megaplay_fallback(ep_data_id, try_mode)
+                if data_fb and data_fb.get("file"):
+                    mode = try_mode
+                    break
             if not data_fb or not data_fb.get("file"):
+                offered = sorted(set(re.findall(r'data-server-name="([^"]+)"', servers)))
                 raise SourceError(
                     f"Hianime: ZokoAnime failed ({zoko_err}) and MegaPlay fallback had no stream"
+                    f" (servers listed: {', '.join(offered) or 'none'})"
                 ) from zoko_err
             streams.append({"quality": "auto", "url": data_fb["file"]})
             for tr in (data_fb.get("tracks") or []):
