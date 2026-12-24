@@ -17,6 +17,7 @@ placed in Telegram callback data.
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
@@ -203,6 +204,50 @@ def select_subtitle_urls(resolved_subtitles, chosen_urls):
     return [url for url in chosen_urls if url in available]
 
 
+class _KeyLock:
+    """A per-key lock with a reference count, so the table stays small."""
+    __slots__ = ("lock", "refs")
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.refs = 0
+
+
+_KEY_LOCKS: dict = {}
+_KEY_LOCKS_GUARD = threading.Lock()
+
+
+class _key_guard:
+    """Serialise resolves of one cache key (single flight).
+
+    Two taps on the same episode at the same moment used to call the provider
+    twice.  The second caller now waits, then reads the cache entry the first
+    one stored.  A failed first attempt is not cached, so the second caller
+    simply tries again.
+    """
+
+    def __init__(self, key):
+        self.key = key
+
+    def __enter__(self):
+        with _KEY_LOCKS_GUARD:
+            entry = _KEY_LOCKS.get(self.key)
+            if entry is None:
+                entry = _KEY_LOCKS[self.key] = _KeyLock()
+            entry.refs += 1
+            self.entry = entry
+        self.entry.lock.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.entry.lock.release()
+        with _KEY_LOCKS_GUARD:
+            self.entry.refs -= 1
+            if self.entry.refs <= 0 and _KEY_LOCKS.get(self.key) is self.entry:
+                del _KEY_LOCKS[self.key]
+        return False
+
+
 def resolve_media_options(provider_id: str, url: str, *, provider=None, cached=None) -> MediaOptions:
     """Resolve one episode through its provider and normalise the result.
 
@@ -219,8 +264,10 @@ def resolve_media_options(provider_id: str, url: str, *, provider=None, cached=N
             provider = get_provider(provider_id)
         except Exception as exc:  # unknown or disabled provider
             raise MediaUnavailable(f"source unavailable: {exc}") from exc
+    key = f"res:{provider_id}:{url}"
     try:
-        resolved = cached(f"res:{provider_id}:{url}", provider.resolve, url)
+        with _key_guard(key):
+            resolved = cached(key, provider.resolve, url)
     except Exception as exc:
         raise MediaUnavailable(f"{type(exc).__name__}: {exc}") from exc
 

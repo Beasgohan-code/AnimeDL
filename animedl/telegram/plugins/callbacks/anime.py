@@ -920,15 +920,12 @@ async def on_episode_select(client: Client, callback_query):
         return await start_media_flow(client, callback_query, ep_idx, ep_url)
 
     page = ep_idx // 20
+    # Legacy/catalog routes cannot report which qualities exist, so the card
+    # offers only automatic selection.  The old fixed 360/480/720/1080 and
+    # "All qualities" buttons were not verified against the source and are
+    # removed.  Their callback handlers remain for messages already sent.
     buttons = [
-        [
-            InlineKeyboardButton("360ᴘ",  callback_data=f"dl_360_{ep_idx}"),
-            InlineKeyboardButton("480ᴘ",  callback_data=f"dl_480_{ep_idx}"),
-            InlineKeyboardButton("720ᴘ",  callback_data=f"dl_720_{ep_idx}"),
-            InlineKeyboardButton("1080ᴘ", callback_data=f"dl_1080_{ep_idx}")
-        ],
         [InlineKeyboardButton("ᴀᴜᴛᴏ (ʙᴇꜱᴛ)",    callback_data=f"dl_auto_{ep_idx}")],
-        [InlineKeyboardButton("ᴀʟʟ ǫᴜᴀʟɪᴛɪᴇꜱ", callback_data=f"dl_all_{ep_idx}")],
         [InlineKeyboardButton("🔗 ꜱᴛʀᴇᴀᴍ ʟɪɴᴋ", callback_data=f"sl_{ep_idx}")],
         [InlineKeyboardButton("🌐 Choose download source", callback_data="adl_source_single")],
         [
@@ -943,7 +940,7 @@ async def on_episode_select(client: Client, callback_query):
     quality_card = (
         ui.head(f"📥 Episode {ep_idx + 1}", level=3)
         + ui.note(
-            "Select a quality, stream link, or batch option.<br>"
+            "Auto picks the best stream this source offers.<br>"
             f"Source: <b>{_esc(source_label)}</b>"
         )
         + rich_thinking()

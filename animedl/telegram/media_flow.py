@@ -204,6 +204,7 @@ def keyboard(stage: str, token: str, session, ep_idx: int):
             ui.btn("Change audio", f"mc_{token}_a", icon="🔊"),
         ])
         rows.append([ui.btn("Change subtitles", f"mc_{token}_s", icon="💬")])
+        rows.append([ui.btn("Back", f"ep_{ep_idx}", icon="🔙")])
     return ui.kb(*rows)
 
 

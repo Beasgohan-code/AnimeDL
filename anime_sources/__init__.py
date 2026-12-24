@@ -655,7 +655,9 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
     for _attempt in range(2 if provider is not None and resolved is None and not breaker_open(provider_id) else 0):
         try:
             # cache-hit when the quality menu prefetched this episode already
-            resolved = _cs(f"res:{provider_id}:{url}", provider.resolve, url)
+            from anime_sources.media import _key_guard as _guard
+            with _guard(f"res:{provider_id}:{url}"):
+                resolved = _cs(f"res:{provider_id}:{url}", provider.resolve, url)
             break
         except Exception as e:
             resolve_failures.append(f"{type(e).__name__}: {e}")
@@ -761,6 +763,19 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
         resolved = _copy.copy(resolved)
         resolved.streams = kept
 
+    # An explicit media choice (audio or subtitles) is strict: the file must
+    # match what the user chose, so nothing below may substitute silently.
+    strict_choice = audio_preference is not None or subtitle_urls is not None
+    if subtitle_urls:
+        from anime_sources.media import select_subtitle_urls as _select_subs
+        _offered = _select_subs(list(getattr(resolved, "subtitles", []) or []), subtitle_urls)
+        if len(_offered) != len(set(subtitle_urls)):
+            progress_queue.put({
+                "error": "The selected subtitle track is no longer offered by this source. "
+                         "Choose subtitles again or pick 'No subtitles'."
+            })
+            return False
+
     title = name_override or resolved.title or title_fallback or "Anime"
     ep_num = str(ep_num_override or resolved.ep_num or ep_num_fallback or "1")
     season = str(season_override or resolved.season or "1")
@@ -798,18 +813,27 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
     task_dir.mkdir(parents=True, exist_ok=True)
 
     from config import FORMAT as _F  # re-read inside thread-safe scope
+    if audio_preference in (None, "", "sub"):
+        audio_tag = "JP"
+    elif str(audio_preference).lower() == "dub":
+        audio_tag = "DUB"
+    else:
+        audio_tag = re.sub(r"[^A-Za-z0-9]+", "", str(audio_preference))[:12].upper() or "JP"
     base_name = sanitize(_F.format(
         season=season, episode=ep_num, title=title,
-        quality=f"{qual_str}p", audio="JP",
+        quality=f"{qual_str}p", audio=audio_tag,
     ))
 
     stream = pick(resolved.streams, wanted_quality if wanted_quality.isdigit() else "")
-    if not stream and wanted_quality.isdigit() and resolved.streams:
+    if not stream and wanted_quality.isdigit() and resolved.streams and not strict_choice:
         # quality fallback: requested variant missing → nearest available
         stream = resolved.streams[0]
         progress_queue.put({"status": f"ℹ️ {qual_str}ᴘ ɴᴏᴛ ᴀᴠᴀɪʟᴀʙʟᴇ — ᴜꜱɪɴɢ {stream.get('quality', 'auto')}"})
     if not stream:
-        progress_queue.put({"error": "No stream available on this source."})
+        if strict_choice and wanted_quality.isdigit():
+            progress_queue.put({"error": f"{qual_str}p is not offered for this episode with the chosen audio."})
+        else:
+            progress_queue.put({"error": "No stream available on this source."})
         return False
 
     # A resolved playlist can contain several variants.  If one CDN/embed
@@ -817,6 +841,10 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
     # Keep the attempt count bounded; each downloader already has its own
     # segment/network retries.
     candidates = [stream] + [item for item in resolved.streams if item is not stream]
+    if strict_choice and wanted_quality.isdigit():
+        # Retry other CDN variants of the SAME quality only; never another height.
+        candidates = [item for item in candidates
+                      if quality_number(item.get("quality")) == wanted_quality]
     candidates = candidates[:3]
     save_name = f"{base_name}_{provider_id}"
     last_error = None
@@ -860,12 +888,17 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
                 from anime_sources.media import select_subtitle_urls
                 _subs = select_subtitle_urls(_subs, subtitle_urls)
             if _subs:
+                embedded = False
                 try:
                     from anime_sources.subtitles import embed_subtitles
-                    if embed_subtitles(str(final_file), _subs):
-                        progress_queue.put({"status": "ℹ️ ꜱᴜʙᴛɪᴛʟᴇꜱ ᴇᴍʙᴇᴅᴅᴇᴅ (ᴇɴɢ)"})
-                except Exception:
-                    pass
+                    embedded = bool(embed_subtitles(str(final_file), _subs))
+                except Exception as exc:
+                    logging.getLogger(__name__).info("subtitle embedding failed: %s", exc)
+                if embedded:
+                    progress_queue.put({"status": "ℹ️ ꜱᴜʙᴛɪᴛʟᴇꜱ ᴇᴍʙᴇᴅᴅᴇᴅ"})
+                elif subtitle_urls:
+                    # The user asked for subtitles; say plainly they are missing.
+                    progress_queue.put({"status": "⚠️ ꜱᴜʙᴛɪᴛʟᴇꜱ ᴄᴏᴜʟᴅ ɴᴏᴛ ʙᴇ ᴇᴍʙᴇᴅᴅᴇᴅ — ꜱᴀᴠɪɴɢ ᴡɪᴛʜᴏᴜᴛ ᴛʜᴇᴍ"})
 
             # AniSkip chapters (OP/ED markers for players) — strictly fail-open
             try:

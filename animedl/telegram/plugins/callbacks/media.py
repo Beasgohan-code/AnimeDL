@@ -191,11 +191,21 @@ async def on_media_start(client: Client, callback_query):
         return await callback_query.answer("Choose a quality first.", show_alert=True)
     if session["started"]:
         return await callback_query.answer("Already started.")
+    # The episode list may have been replaced since this card was made (a new
+    # search).  Refuse rather than download a different episode by index.
+    entries = user_episodes.get(user_id, {}).get("episodes") or []
+    ep_idx = session["ep_idx"]
+    if not (0 <= ep_idx < len(entries)) or entries[ep_idx].get("url") != session["ep_url"]:
+        mf.discard_session(token)
+        return await callback_query.answer(
+            "This episode list changed. Open the episode again.", show_alert=True)
     session["started"] = True
     await callback_query.answer()
 
     from animedl.telegram.plugins.callbacks.download import start_episode_download
+    # A started card stays locked, so a repeat tap cannot queue a second copy.
+    # To retry, the user goes Back to the episode, which opens a new session.
     await start_episode_download(
-        client, callback_query, session["quality"], session["ep_idx"],
+        client, callback_query, session["quality"], ep_idx,
         media_choice=mf.media_choice(session),
     )

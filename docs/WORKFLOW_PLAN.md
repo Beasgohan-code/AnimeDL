@@ -1,7 +1,8 @@
 # Interactive search → download workflow: audit and plan
 
-Status: **Step 1 implemented (provider-reported quality, audio and subtitles).
-Seasons, decrypt/merge stages and per-episode persistence are not started.**
+Status: **Step 1 implemented and Step 1.5 (media-selection reliability) checked
+with mock tests.** Live provider and Telegram behaviour is not verified.
+Seasons, decrypt/merge stages and persistent job history are not started.
 This document records what the code actually supports today, so the
 workflow work is built on verified data rather than assumptions.
 
@@ -112,3 +113,65 @@ Not verified:
 - Legacy and catalog routes keep the old fixed quality card. Their options are
   not provider-verified; this is a known limitation.
 - Telegram rendering of the new cards has not been checked in a live chat.
+
+## 5. Step 1.5: media-selection reliability
+
+Labels: **MOCK** = tested with fake providers or downloader (proves our reaction,
+not provider behaviour). **CODE** = verified by reading or running code paths
+without a live service. **LIVE** = checked against a real site or Telegram chat
+(none done here).
+
+### Verified
+
+| Area | Result | Label |
+|---|---|---|
+| Single-flight resolve: concurrent taps on one episode make one provider call | Per-key lock in `anime_sources/media.py`; tested with 4 threads | MOCK |
+| Different episodes resolve in parallel (no global lock) | Tested with 3 slow fake providers | MOCK |
+| Failed resolve is not cached; next caller retries | Tested under concurrency and sequentially | MOCK |
+| Cache isolation per episode URL and per provider id | Keys are `res:<provider>:<url>` | MOCK |
+| Strict quality: explicit 720p with only 480p offered fails, no fallback download | `download_provider_episode` | MOCK |
+| Non-strict legacy path keeps nearest-quality fallback | Unchanged behaviour | MOCK |
+| Audio: no matching track fails with a message, never substitutes | Existing tests | MOCK |
+| Subtitles: a chosen track missing from the source is an error, not dropped | `download_provider_episode` | MOCK |
+| Subtitles: failed embed is announced; no false "embedded" message; file still delivered | Downloader and embed mocked | MOCK |
+| "No subtitles" disables embedding (`subtitle_urls=()`) | Existing tests | MOCK |
+| Filename carries the real audio label (`DUB`), not hard-coded `JP` | `download_provider_episode` | MOCK |
+| Owner-scoped, expiring sessions; unknown tokens answered, not crashed | Existing tests | MOCK |
+| Duplicate Start is refused; a started card stays locked; retry is Back → episode (new session) | `media_handlers` fixture | MOCK |
+| A stale episode list (new search) refuses Start instead of picking by index | `on_media_start` checks the episode URL | MOCK |
+| Ready card has Back to the episode | Keyboard built in `media_flow.py` | CODE |
+| Callback registry: every generated `mq_ ma_ ms_ mc_ mgo_ ep_ dl_ dlcancel_ go_ anime_details_ix_ anime_ix_ sl_ adl_cancel` matches a registered handler | Read from pyrogram `func.handlers` and run through each regex filter | CODE |
+| Callback data stays under 64 bytes (tokens are 8 hex characters) | Longest generated form is `dlcancel_<8 hex>` at 23 bytes | CODE |
+| Legacy episode card: fixed 360/480/720/1080 and "All qualities" removed; Auto and stream-link kept; `dl_<q>_<i>` handlers still registered for old messages | `callbacks/anime.py` | CODE |
+
+### Fixed in this step
+
+- Repeated Start after a finished download could queue a second transfer. Now
+  locked; retry is through Back.
+- Strict media choices fell back to the nearest quality, and "all qualities"
+  could fetch variants of other heights. Strict choices now only retry the same
+  height.
+- Filename always said `JP`, even for dubs.
+- A failed subtitle embed was swallowed and the success message still said
+  "ENG". Now the failure is reported.
+- The Start path used a stale episode index. Now checked against the episode URL.
+
+### Not verified
+
+- **LIVE:** which qualities, audio labels and subtitle tracks each real provider
+  returns. The sandbox has no access to provider sites beyond the reachability
+  checks listed earlier.
+- **LIVE:** that FFmpeg embeds the subtitle track in the final file.
+- **LIVE:** Telegram rendering of the cards and Cancel button.
+- Legacy and catalog routes still have no reported quality data. Their options
+  are reduced to Auto, not verified.
+- The concurrency tests were run against the fixed code only. They were not run
+  against the pre-fix code to confirm they fail there.
+
+### Test status
+
+- Full suite: 250 passed, 11 subtests. The three progress-reliability tests
+  listed in the previous checkpoint now pass.
+- `compileall` and `git diff --check`: clean.
+- Test files: `tests/test_media_selection.py` (Step 1, 28 tests) and
+  `tests/test_media_reliability.py` (Step 1.5, 10 tests).
