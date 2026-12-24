@@ -56,8 +56,8 @@ async def cb_about(client: Client, callback_query):
             "running together with live progress and safe retries."
         )
         + uikit.kv([
-            ("🎬 Anime sources", uikit.code("141")),
-            ("🗂️ Individual adapters", uikit.code("135")),
+            ("🎬 Anime sources", uikit.code("155")),
+            ("🗂️ Individual adapters", uikit.code("149")),
             ("📥 Leech hosts", uikit.code("2000+")),
             ("⚙️ Storage", uikit.code("Database")),
             ("📥 Downloads", uikit.code("Anime, videos, galleries & files")),

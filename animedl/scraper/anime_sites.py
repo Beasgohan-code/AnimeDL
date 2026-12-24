@@ -1182,6 +1182,7 @@ def _parse_search_page(soup: BeautifulSoup, base: str, name: str, prefix: str,
                "sub", "dub", "tv", "movie", "ova", "ona", "special", "episodes", "browse",
                "top airing", "trending anime", "new releases", "new release", "english subbed",
                "uncensored", "categories", "search", "most popular", "latest episodes"}
+    used_titles = set()
     for a in soup.select("a[href]"):
         href = a.get("href") or ""
         if not rx.search(href):
@@ -1221,6 +1222,13 @@ def _parse_search_page(soup: BeautifulSoup, base: str, name: str, prefix: str,
         if not title or len(title) < 2:
             continue
         low = title.lower()
+        if low in used_titles:
+            slug_title = full.rstrip("/").split("/")[-1].split("?")[0].split("#")[0]
+            slug_title = slug_title.replace("-", " ").replace("_", " ").strip().title()
+            if len(slug_title) > 3:
+                title = slug_title
+                low = title.lower()
+        used_titles.add(low)
         if low in generic or re.fullmatch(r"[\d\s.:%]+", title) or re.fullmatch(r"[\d]+\s*(tv|ep|eps|episode|episodes|movies?)", low):
             # prefer the slug as a better title when the card text was generic chrome
             slug = full.rstrip("/").split("/")[-1].split("?")[0]
@@ -1383,6 +1391,146 @@ def _generic_site(key: str, name: str, base: str, search_path: str = "/?s=",
         series=lambda url, b=base, k=key: _generic_series(b, k, url),
         sources=lambda ep, h="": _generic_sources(ep),
     )
+
+
+def _asmhentai_search(query: str) -> list[dict[str, Any]]:
+    r = _get("https://asmhentai.com/", base="https://asmhentai.com/", params={"q": query})
+    if not r or r.status_code != 200:
+        return []
+    soup = _soup(r.text)
+    out, seen = [], set()
+    for a in soup.select("a[href*='/g/']"):
+        href = urljoin("https://asmhentai.com/", a["href"])
+        if href in seen:
+            continue
+        title = _clean(a.get("title") or a.get_text())
+        if title.lower() in {"doujinshi", "manga", "categories", "tags", "artists",
+                             "parodies", "characters", "language", "group"}:
+            title = ""
+        if len(title) < 3:
+            img = a.select_one("img[alt]")
+            title = _clean(img.get("alt")) if img else ""
+        if len(title) < 3:
+            continue
+        seen.add(href)
+        out.append({"id": f"asmhentai:{href}", "title": title[:140], "url": href,
+                    "cover": "", "source": "AsmHentai"})
+        if len(out) >= 15:
+            break
+    return out
+
+
+def _asmhentai_series(url: str) -> dict[str, Any] | None:
+    return _generic_series("https://asmhentai.com", "asmhentai", url)
+
+
+def _underhentai_search(query: str) -> list[dict[str, Any]]:
+    r = _get("https://www.underhentai.net/", base="https://www.underhentai.net/",
+             params={"s": query})
+    if not r or r.status_code != 200:
+        return []
+    soup = _soup(r.text)
+    out, seen = [], set()
+    for a in soup.select("a[href]"):
+        raw = (a.get("href") or "").strip()
+        if not raw or raw.startswith(("#", "?", "javascript:", "mailto:")):
+            continue
+        href = urljoin("https://www.underhentai.net/", raw)
+        if urlsplit(href).netloc.lower() not in ("underhentai.net", "www.underhentai.net"):
+            continue
+        path = urlsplit(href).path.strip("/")
+        if not path or "/" in path or "-" not in path or len(path) < 5:
+            continue
+        title = _clean(a.get("title") or a.get_text())
+        if len(title) < 3:
+            img = a.select_one("img[alt]")
+            title = _clean(img.get("alt")) if img else ""
+        if len(title) < 3:
+            title = path.replace("-", " ").title()
+        norm = href.split("?")[0].split("#")[0].rstrip("/") + "/"
+        if norm in seen:
+            continue
+        seen.add(norm)
+        out.append({"id": f"underhentai:{norm}", "title": title[:140], "url": norm,
+                    "cover": "", "source": "UnderHentai"})
+        if len(out) >= 15:
+            break
+    return out
+
+
+def _underhentai_series(url: str) -> dict[str, Any] | None:
+    return _generic_series("https://www.underhentai.net", "underhentai", url)
+
+
+
+def _hmvmania_search(query: str) -> list[dict[str, Any]]:
+    r = _get("https://hmvmania.com/", base="https://hmvmania.com/", params={"s": query})
+    if not r or r.status_code != 200:
+        return []
+    soup = _soup(r.text)
+    out, seen = [], set()
+    for a in soup.select("a[href*='/video/']"):
+        raw = a.get("href") or ""
+        if "#comment" in raw:
+            raw = raw.split("#", 1)[0]
+        href = urljoin("https://hmvmania.com/", raw)
+        if not re.search(r"/video/[a-z0-9-]+/?$", href, re.I) or href in seen:
+            continue
+        title = _clean(a.get("title") or a.get_text())
+        if len(title) < 3:
+            title = href.rstrip("/").split("/")[-1].replace("-", " ").title()
+        if title.lower() in {"recent comments", "recent posts"}:
+            continue
+        seen.add(href)
+        out.append({"id": f"hmvmania:{href}", "title": title[:140], "url": href,
+                    "cover": "", "source": "HMV Mania"})
+        if len(out) >= 15:
+            break
+    return out
+
+
+def _hmvmania_series(url: str) -> dict[str, Any] | None:
+    return _generic_series("https://hmvmania.com", "hmvmania", url)
+
+
+def _hhaven_co_search(query: str) -> list[dict[str, Any]]:
+    r = _get("https://hentaihaven.co/", base="https://hentaihaven.co/", params={"s": query})
+    if not r or r.status_code != 200:
+        return []
+    soup = _soup(r.text)
+    out, seen = [], set()
+    for a in soup.select("a[href*='/watch/']"):
+        href = urljoin("https://hentaihaven.co/", a["href"]).split("#", 1)[0]
+        if not re.search(r"/watch/[a-z0-9-]+/?$", href, re.I) or href in seen:
+            continue
+        slug = href.rstrip("/").split("/")[-1].replace("-", " ").strip()
+        title = _clean(a.get("title") or a.get_text())
+        if len(title) < 3 or "stream the latest" in title.lower() or len(title) > 70:
+            title = slug.title()
+        seen.add(href)
+        out.append({"id": f"hhaven_co:{href}", "title": title[:140], "url": href,
+                    "cover": "", "source": "HentaiHaven.co"})
+        if len(out) >= 15:
+            break
+    return out
+
+
+def _hhaven_co_series(url: str) -> dict[str, Any] | None:
+    return _generic_series("https://hentaihaven.co", "hhaven_co", url)
+
+
+
+def _haho_search(query: str) -> list[dict[str, Any]]:
+    r = _get("https://haho.moe/", base="https://haho.moe/", params={"s": query}, timeout=9)
+    if not r or r.status_code != 200:
+        return []
+    return _parse_search_page(_soup(r.text), "https://haho.moe", "Haho", "haho",
+                              r"/anime/[a-z0-9]+")
+
+
+def _haho_series(url: str) -> dict[str, Any] | None:
+    return _generic_series("https://haho.moe", "haho", url)
+
 
 def _hentai4free_search(query: str) -> list[dict[str, Any]]:
     r = _get("https://hentai4free.net/", base="https://hentai4free.net/", params={"q": query})
@@ -1673,10 +1821,24 @@ _generic_site("anikoto_tv", "Anikoto.tv", "https://anikoto.tv", "/filter?keyword
 _generic_site("anikoto_cz", "Anikoto.cz", "https://anikoto.cz", "/filter?keyword={q}", r"/watch/|/anime/"),
 _generic_site("animesalt_cx", "AnimeSalt", "https://animesalt.cx", "/?s={q}", r"/series/|/watch/"),
 _generic_site("anime4i", "Anime4i", "https://anime4i.com", "/?s={q}", r"/anime/"),
-_generic_site("hstream_moe", "HStream.moe", "https://hstream.moe", "/search?q={q}", r"/hentai/", adult=True),
 _generic_site("hhaven_xxx", "HentaiHaven.xxx", "https://hentaihaven.xxx", "/?s={q}", r"/watch/", adult=True),
 _generic_site("hhaven_red", "HentaiHaven.red", "https://hentaihaven.red", "/?s={q}", r"/watch/", adult=True),
 _generic_site("hcloud", "HentaiCloud", "https://hentaicloud.com", "/?s={q}", r"/video/", adult=True),
+_generic_site("animeidhentai", "AnimeID Hentai", "https://animeidhentai.com", "/?s={q}", "-episode-\\d+(?:[/?#]|$)", adult=True),
+_mk("asmhentai", "AsmHentai", True, _asmhentai_search, _asmhentai_series),
+_mk("haho", "Haho", True, _haho_search, _haho_series),
+_generic_site("hanime_red", "Hanime.red", "https://hanime.red", "/search?q={q}", "/serie/[a-z0-9-]+", adult=True),
+_generic_site("hentaicheeks", "HentaiCheeks", "https://hentaicheeks.com", "/?s={q}", "/watch/[a-z0-9-]+", adult=True),
+_generic_site("hentaifox_tv", "HentaiFox.tv", "https://hentaifox.tv", "/?s={q}", "/video/[a-z0-9-]+", adult=True),
+_mk("hhaven_co", "HentaiHaven.co", True, _hhaven_co_search, _hhaven_co_series),
+_generic_site("hhaven_li", "HentaiHaven.li", "https://hentaihaven.li", "/?s={q}", "/series/[a-z0-9-]+", adult=True),
+_generic_site("hentai_ht", "Hentai.ht", "https://hentai.ht", "/catalog?q={q}", "/title/\\d+", adult=True),
+_generic_site("hentaiking", "HentaiKing", "https://hentaiking.com", "/?s={q}", "/hentai/[a-z0-9-]+/?$", adult=True),
+_generic_site("henvids", "HenVids", "https://henvids.com", "/search?q={q}", "/hentai/[a-z0-9-]+", adult=True),
+_mk("hmvmania", "HMV Mania", True, _hmvmania_search, _hmvmania_series),
+_mk("underhentai", "UnderHentai", True, _underhentai_search, _underhentai_series),
+_generic_site("allporncomic", "AllPornComic", "https://allporncomic.com", "/?s={q}", "/porncomic/[a-z0-9-]+/?$", adult=True),
+_generic_site("mangahub", "MangaHub", "https://mangahub.io", "/search?q={q}", "/manga/[a-z0-9-]+", adult=True),
 _generic_site("htv", "Hentai.tv", "https://hentai.tv", "/?s={q}", r"/video|/watch|/hentai/", adult=True),
 _generic_site("hentaiok", "HentaiOk", "https://hentaiok.com", "/?s={q}", r"/[a-z0-9-]+$", adult=True),
 _generic_site("hplay", "HentaiPlay", "https://hentaiplay.net", "/?s={q}", r"/hentai/", adult=True),

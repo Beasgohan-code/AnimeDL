@@ -5,9 +5,9 @@ operations dashboard retained. **No manhua, manga, or manhwa sources are include
 
 ## Anime catalog
 
-- **135 individual scraper modules** in `animedl/scraper/sites/site_*.py`.
+- **149 individual scraper modules** in `animedl/scraper/sites/site_*.py`.
 - Four additional non-duplicate upstream video adapters.
-- AllAnime and AnimePahe built-ins, for **141 catalog sources** total.
+- AllAnime and AnimePahe built-ins, for **155 catalog sources** total.
 - Search, series/episode lookup, stream extraction, and downloads share
   `animedl/scraper/catalog.py`.
 - The upstream reference contains **36 adult anime/hentai entries**; four added

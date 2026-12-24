@@ -108,10 +108,24 @@ from . import site_anikoto_tv as _module_anikoto_tv
 from . import site_anikoto_cz as _module_anikoto_cz
 from . import site_animesalt_cx as _module_animesalt
 from . import site_anime4i as _module_anime4i
-from . import site_hstream_moe as _module_hstream_moe
 from . import site_hhaven_xxx as _module_hhaven_xxx
 from . import site_hhaven_red as _module_hhaven_red
 from . import site_hcloud as _module_hcloud
+from . import site_animeidhentai as _module_animeidhentai
+from . import site_asmhentai as _module_asmhentai
+from . import site_haho as _module_haho
+from . import site_hanime_red as _module_hanime_red
+from . import site_hentaicheeks as _module_hentaicheeks
+from . import site_hentaifox_tv as _module_hentaifox_tv
+from . import site_hhaven_co as _module_hhaven_co
+from . import site_hhaven_li as _module_hhaven_li
+from . import site_hentai_ht as _module_hentai_ht
+from . import site_hentaiking as _module_hentaiking
+from . import site_henvids as _module_henvids
+from . import site_hmvmania as _module_hmvmania
+from . import site_underhentai as _module_underhentai
+from . import site_allporncomic as _module_allporncomic
+from . import site_mangahub as _module_mangahub
 from . import site_htv as _module_htv
 from . import site_hentaiok as _module_hentaiok
 from . import site_hplay as _module_hplay
@@ -244,10 +258,24 @@ MODULES = [
     _module_anikoto_cz,
     _module_animesalt,
     _module_anime4i,
-    _module_hstream_moe,
     _module_hhaven_xxx,
     _module_hhaven_red,
     _module_hcloud,
+    _module_animeidhentai,
+    _module_asmhentai,
+    _module_haho,
+    _module_hanime_red,
+    _module_hentaicheeks,
+    _module_hentaifox_tv,
+    _module_hhaven_co,
+    _module_hhaven_li,
+    _module_hentai_ht,
+    _module_hentaiking,
+    _module_henvids,
+    _module_hmvmania,
+    _module_underhentai,
+    _module_allporncomic,
+    _module_mangahub,
     _module_htv,
     _module_hentaiok,
     _module_hplay,
