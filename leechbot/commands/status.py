@@ -8,6 +8,7 @@ All /command handlers for the bot.
 """
 
 import logging
+import re
 import os
 import signal
 import sys
@@ -94,35 +95,40 @@ async def status_command(client, message):
         elif BOT.Mode.gallery:
             mode += " (gallery)"
 
-        active_section = f"""<b>🎯 Active Task</b>
-
-• <b>Mode:</b> <code>{mode}</code>
-• <b>Running:</b> <code>{task_elapsed}</code>
-• <b>Downloaded:</b> <code>{down_total}</code> ({len(Transfer.down_bytes)} chunks)
-• <b>Uploaded:</b> <code>{up_total}</code> ({len(Transfer.up_bytes)} chunks)
-• <b>Remaining:</b> <code>{remaining}</code>
-• <b>Files sent:</b> <code>{len(Transfer.sent_file)}</code>"""
+        # uikit.code escapes its value, so names and links from users are safe here.
+        rows = [
+            ("🎯 Mode", uikit.code(mode)),
+            ("⏱ Running", uikit.code(task_elapsed or "—")),
+            ("⬇️ Downloaded", uikit.code(f"{down_total} ({len(Transfer.down_bytes)} chunks)")),
+            ("⬆️ Uploaded", uikit.code(f"{up_total} ({len(Transfer.up_bytes)} chunks)")),
+            ("📦 Remaining", uikit.code(remaining)),
+            ("📁 Files sent", uikit.code(len(Transfer.sent_file))),
+        ]
         if Messages.status_head:
-            import re
-            head_clean = re.sub(r'<[^>]+>', '', Messages.status_head).replace("\n", " · ")[:120]
-            active_section += f"\n• <b>Current:</b> <code>{head_clean}</code>"
+            head_clean = re.sub(r"<[^>]+>", "", Messages.status_head).replace("\n", " · ")[:120]
+            rows.append(("▶️ Current", uikit.code(head_clean)))
+        active_section = uikit.heading("🎯 Active Task", level=4) + uikit.kv(rows)
     else:
-        active_section = "<b>🎯 Active Task</b>\n\n• <code>No task running</code>"
+        active_section = uikit.heading("🎯 Active Task", level=4) + uikit.note("No task running")
 
     pending = Queue.pending
     current = Queue.current
     if pending or current:
-        queue_lines = [f"<b>📋 Queue</b> (<code>{pending} pending</code>)"]
+        queue_section = uikit.heading(f"📋 Queue · {pending} pending", level=4)
         if current:
-            link = current["links"][0][:60] + ("..." if len(current["links"][0]) > 60 else "")
-            queue_lines.append(f"• 🔄 <b>Current:</b> <code>{link}</code> ({len(current['links'])} link(s))")
-        for line in Queue.list_items()[:5]:
-            queue_lines.append(line)
+            first_link = current["links"][0]
+            link = first_link[:60] + ("…" if len(first_link) > 60 else "")
+            queue_section += uikit.kv([
+                ("🔄 Current", uikit.code(link)),
+                ("🔗 Links", uikit.code(len(current["links"]))),
+            ])
+        items = Queue.list_items()[:5]
+        if items:
+            queue_section += uikit.note("\n".join(items))
         if pending > 5:
-            queue_lines.append(f"• _... and {pending - 5} more_")
-        queue_section = "\n".join(queue_lines)
+            queue_section += uikit.note(f"… and {pending - 5} more")
     else:
-        queue_section = "<b>📋 Queue</b>\n\n• <code>Empty</code>"
+        queue_section = uikit.heading("📋 Queue", level=4) + uikit.note("Queue is empty")
 
     status_panel = uikit.status_panel(active_section, queue_section)
     msg = await uikit.reply(message, status_panel, client=client)
@@ -149,31 +155,20 @@ async def queue_command(client, message):
     items = Queue.list_items()
     current = Queue.current
 
-    active_html = ""
     if current:
-        active_html = (
-            uikit.kv([
-                ("🔄 Active", uikit.code(current.get("name", "Unknown"))),
-                ("📦 Links", uikit.code(len(current.get("links", [])))),
-            ])
-        )
+        active_html = uikit.kv([
+            ("🔄 Active", uikit.code(current.get("name", "Unknown"))),
+            ("📦 Links", uikit.code(len(current.get("links", [])))),
+        ])
     else:
         active_html = uikit.note("No active task")
 
-    queue_html = ""
     if items:
-        queue_html = "".join(f"{item}\n" for item in items[:5])
+        queue_html = uikit.note("\n".join(items[:5]))
         if len(items) > 5:
-            queue_html += f"… and {len(items) - 5} more\n"
+            queue_html += uikit.note(f"… and {len(items) - 5} more")
     else:
         queue_html = uikit.note("📭 Queue is empty")
-
-    session_html = uikit.kv([
-        ("✅ Completed", uikit.code(BotStats.total_tasks)),
-        ("❌ Failed", uikit.code(BotStats.failed_tasks)),
-        ("⬇️ Downloaded", uikit.code(sizeUnit(BotStats.total_downloaded))),
-        ("⬆️ Uploaded", uikit.code(sizeUnit(BotStats.total_uploaded))),
-    ])
 
     queue_panel = uikit.panel(
         "📋 Download Queue",

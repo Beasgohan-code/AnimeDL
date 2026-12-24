@@ -21,6 +21,13 @@ from wzgram.types import Message
 # =============================================================================
 # Bot Configuration Class
 # =============================================================================
+import html as _html_mod
+
+
+def _html_escape(value) -> str:
+    return _html_mod.escape(str(value), quote=False)
+
+
 class BOT:
     """
     Main bot configuration class.
@@ -204,7 +211,7 @@ class DownloadQueue:
             name = item.get("name") or (links[0][:60] if links else "N/A")
             kind = item.get("mode", "leech")
             items.append(
-                f"  {i}. <code>{name}</code> "
+                f"  {i}. <code>{_html_escape(name)}</code> "
                 f"({link_count} link{'s' if link_count != 1 else ''}, {kind})"
             )
         return items

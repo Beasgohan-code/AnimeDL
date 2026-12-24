@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 # Task Starter
 # =============================================================================
-async def task_starter(message, text: str):
+async def task_starter(message, text: str, client=None):
     """
     Initiate a new task.
 
@@ -48,14 +48,20 @@ async def task_starter(message, text: str):
         # Busy: report and leave `started` alone. Setting it here used to arm
         # the "waiting for your links" state for a user who was never given the
         # prompt, which wedged the next request.
-        msg = await message.reply_text("<b>⏳ I'm Already Working! Please Wait...</b>")
+        import uikit
+        msg = await uikit.reply(message, uikit.panel(
+            "⏳ I'm already working",
+            uikit.note("Please wait for the current task to finish."),
+            level=3), client=client)
         await sleep(15)
-        await msg.delete()
+        if msg is not None:
+            await msg.delete()
         return None
 
     BOT.State.request_user_id = getattr(getattr(message, "from_user", None), "id", None) or OWNER
     BOT.State.started = True
-    return await message.reply_text(text)
+    import uikit
+    return await uikit.reply(message, text, client=client)
 
 
 # =============================================================================
