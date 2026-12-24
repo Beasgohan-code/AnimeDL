@@ -235,19 +235,29 @@ def download_stream(stream_url: str, headers: dict, task_dir: Path, save_name: s
 
         threading.Thread(target=_stall_watchdog, daemon=True).start()
         output_tail = []
-        for line in proc.stdout or []:
-            line = line.strip()
-            last_line[0] = time.time()
-            output_tail.append(line)
-            if len(output_tail) > 15:
-                output_tail.pop(0)
-            parsed = parse_progress_line(line)
-            if parsed:
-                progress_queue.put({
-                    **parsed,
-                    "type": dl_type,
-                    "title": title,
-                })
+        try:
+            for line in proc.stdout or []:
+                line = line.strip()
+                last_line[0] = time.time()
+                output_tail.append(line)
+                if len(output_tail) > 15:
+                    output_tail.pop(0)
+                parsed = parse_progress_line(line)
+                if parsed:
+                    progress_queue.put({
+                        **parsed,
+                        "type": dl_type,
+                        "title": title,
+                    })
+        except BaseException:
+            # A cancelled transfer (or an interrupt) must not leave the child
+            # downloader running in the background.
+            try:
+                proc.kill()
+                proc.wait(timeout=10)
+            except Exception:  # noqa: BLE001
+                pass
+            raise
         return proc.wait(), output_tail
 
     # Some binary builds ignore --save-dir and write relative to the CWD —

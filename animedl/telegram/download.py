@@ -2,6 +2,8 @@ import logging
 import html
 from wzgram.enums import ParseMode
 from wzgram import Client
+import secrets
+import threading
 from queue import Queue, Empty
 from threading import Thread
 import asyncio
@@ -27,6 +29,47 @@ class UploadResults(list):
         self.error = None
 
 
+class DownloadCancelled(BaseException):
+    """Stops a cancelled transfer.
+
+    Derives from BaseException so the many ``except Exception`` fallbacks in the
+    provider and downloader code cannot swallow it and try another source.
+    """
+
+
+_LIVE_TITLE = "📥 Downloading…"
+_CANCEL_REGISTRY: dict = {}
+
+
+def _register_cancel(user_id):
+    """Create a cancel token for one live transfer card."""
+    token = secrets.token_hex(4)
+    event = threading.Event()
+    _CANCEL_REGISTRY[token] = {"event": event, "user": user_id}
+    return token, event
+
+
+def _unregister_cancel(token) -> None:
+    _CANCEL_REGISTRY.pop(token, None)
+
+
+def request_cancel(token, user_id) -> str:
+    """Request cancellation; returns ``ok``, ``forbidden`` or ``gone``."""
+    entry = _CANCEL_REGISTRY.get(str(token or ""))
+    if entry is None:
+        return "gone"
+    if user_id is not None and entry.get("user") not in (None, user_id):
+        return "forbidden"
+    entry["event"].set()
+    return "ok"
+
+
+def cancel_keyboard(token):
+    """The ❌ Cancel button attached to the live Downloading card."""
+    from animedl import ui
+    return ui.kb([ui.btn("Cancel", f"dl_cancel_{token}", icon="❌", color="danger")])
+
+
 class _ErrorReportingQueue(Queue):
     """Progress queue that remembers every error reported by the worker.
 
@@ -35,11 +78,14 @@ class _ErrorReportingQueue(Queue):
     which replaced the precise reason shown to the user.
     """
 
-    def __init__(self):
+    def __init__(self, cancel_event=None):
         super().__init__()
         self.errors = []
+        self.cancel_event = cancel_event
 
     def put(self, item, block=True, timeout=None):
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise DownloadCancelled()
         if isinstance(item, dict) and item.get("error"):
             self.errors.append(str(item["error"]))
         super().put(item, block, timeout)
@@ -138,7 +184,7 @@ class _ProgressState:
             return [("status", primary)]
         return [("status", primary), ("user", user)]
 
-    async def publish(self, client, text: str, *, title="📥 Transfer progress", force=False, rendered=False):
+    async def publish(self, client, text: str, *, title=_LIVE_TITLE, force=False, rendered=False, markup=None):
         """Publish one fragment/card to each distinct card, with throttling."""
         if not text:
             return
@@ -152,15 +198,15 @@ class _ProgressState:
                 )
                 now = time.time()
                 first_live_update = (
-                    title == "📥 Transfer progress" and previous_title != title
+                    title == _LIVE_TITLE and previous_title != title
                 )
                 # In a batch, a worker's setup or aggregate fragment must not
                 # overwrite another worker's active percentage card.  The
                 # aggregate final card uses force/rendered and still wins.
                 if (
                     self.shared and not force and not rendered
-                    and previous_title == "📥 Transfer progress"
-                    and title != "📥 Transfer progress"
+                    and previous_title == _LIVE_TITLE
+                    and title != _LIVE_TITLE
                 ):
                     continue
                 if not force and not first_live_update and (
@@ -171,7 +217,7 @@ class _ProgressState:
                     if rendered:
                         from animedl.telegram.rich_cards import show_card
                         updated = await show_card(
-                            client, target, text, edit=hasattr(target, "chat"),
+                            client, target, text, markup, edit=hasattr(target, "chat"),
                         )
                     else:
                         updated = await _show_download_status(
@@ -199,11 +245,34 @@ def _make_progress_bar(percent: float, length: int = 16) -> str:
     return f"<code>{uikit.bar(percent, length)}</code> <b>{percent:.1f}%</b>"
 
 
-def _transfer_progress(title, percent, speed, downloaded, total, *, upload=False) -> str:
-    """Build one safe progress fragment for the shared download-card wrapper.
+class _LiveCard(str):
+    """A complete, pre-rendered live transfer card (not wrapped in a panel)."""
 
-    Keeping this as a fragment (rather than a complete card) lets the existing
-    Richgram/HTML delivery path add its heading and footer exactly once.
+    upload = False
+    cancellable = False
+
+
+def name_hint_for(url) -> str:
+    """Readable card title for a URL when no episode name is known yet."""
+    value = str(url or "").strip()
+    return value if value and not value.startswith(("http://", "https://")) else "Anime episode"
+
+
+def _live_bar(percent: float, length: int = 20) -> str:
+    """Return a box bar such as ``[■■■□□□]`` for live transfer cards."""
+    percent = uikit.clamp_percent(percent)
+    filled = int(round(percent / 100 * length))
+    filled = max(0, min(length, filled))
+    return "[" + "■" * filled + "□" * (length - filled) + "]"
+
+
+def _transfer_progress(title, percent, speed, downloaded, total, *, upload=False,
+                       note: str = "", cancellable: bool = False) -> str:
+    """Build the live download/upload card.
+
+    Layout: heading, file name, box progress bar with percentage, transferred
+    size, then speed and ETA on one line.  Returned as a complete card (see
+    :class:`_LiveCard`) so it is not nested inside another panel.
     """
     from animedl.core.progress import format_eta
 
@@ -214,7 +283,7 @@ def _transfer_progress(title, percent, speed, downloaded, total, *, upload=False
     eta = format_eta(speed, downloaded, total) or "Calculating…"
 
     # Keep an explicitly configured legacy template working for existing
-    # installations.  The built-in/default path below uses the rich card.
+    # installations.
     custom_template = os.getenv("PROGRESS_BAR")
     if custom_template:
         try:
@@ -229,15 +298,27 @@ def _transfer_progress(title, percent, speed, downloaded, total, *, upload=False
         except (KeyError, ValueError):
             pass
 
-    label = "📤 Uploading" if upload else "📥 Downloading"
-    return uikit.progress_panel(
-        f"<b>{label}</b><br>{uikit.code(title or 'Anime episode')}",
-        percent,
-        display(speed),
-        eta,
-        display(downloaded),
-        display(total),
-    )
+    heading = "📤 Uploading…" if upload else _LIVE_TITLE
+    pct = uikit.clamp_percent(percent)
+    size = display(downloaded)
+    if display(total, "") and display(total, "") != "Unknown":
+        size = f"{size} / {display(total)}"
+    lines = [
+        f"<b>{heading}</b>",
+        "",
+        f"📄 {uikit.esc(title or 'Anime episode')}",
+        "",
+        f"<code>{_live_bar(pct)}</code> <b>{pct:.1f}%</b>",
+        "",
+        f"💾 {uikit.esc(size)}",
+        f"⚡ {uikit.esc(display(speed))} · ⏳ {uikit.esc(eta)}",
+    ]
+    if note:
+        lines += ["", f"<i>{uikit.esc(uikit.neutralize_engines(note))}</i>"]
+    card = _LiveCard(uikit.clamp_html("\n".join(lines)))
+    card.upload = bool(upload)
+    card.cancellable = bool(cancellable and not upload)
+    return card
 
 
 async def _show_download_status(client, target, text: str, *, edit: bool = True,
@@ -346,10 +427,12 @@ async def _ensure_log_status(state, client, url):
             return original
         try:
             from wzgram.errors import FloodWait
-            new_status = await _show_download_status(
+            from animedl.telegram.rich_cards import show_card
+            new_status = await show_card(
                 client, configured_chat,
-                f"<blockquote>🔄 <b>Starting download</b><br>Source: {uikit.code(url)}</blockquote>",
-                edit=False, title="📥 Download started",
+                _transfer_progress(name_hint_for(url), 0, None, None, None,
+                                   note="Starting download"),
+                edit=False,
             )
             if new_status is None:
                 state.log_disabled = True
@@ -463,13 +546,13 @@ async def run_episode_batch(client, message, episodes, quality, target_chat,
                 # A separate progress_card here used to overwrite the live
                 # transfer card and produced competing rich-message updates.
                 percent = (done[0] / total * 100) if total else 0
-                fragment = (
-                    f"<blockquote>📦 <b>Batch progress</b><br>"
-                    f"<code>{uikit.bar(percent, 16)}</code> <b>{percent:.1f}%</b><br>"
-                    f"{done[0]}/{total} episode(s) done · Quality: {uikit.code(quality)}</blockquote>"
+                card = _transfer_progress(
+                    f"Batch {done[0]}/{total} · {quality}", percent,
+                    None, None, None,
+                    note=f"{done[0]}/{total} episode(s) done",
                 )
                 await progress_state.publish(
-                    client, fragment, title="📦 Batch download",
+                    client, card, title=_LIVE_TITLE, rendered=True,
                 )
             return msgs or []
 
@@ -524,15 +607,17 @@ async def _handle_download(client: Client, message, url, status_msg, is_playlist
     if download_semaphore.locked():
         await progress_state.publish(
             client,
-            f"<blockquote>⏳ <b>Waiting in queue</b><br>Anime: {uikit.code(name_override or url)}<br>Quality: {uikit.code(quality)}</blockquote>",
-            title="⏳ Download queued",
+            _transfer_progress(name_override or "Anime episode", 0, None, None, None,
+                               note="Waiting in queue"),
+            title="Queued", rendered=True,
         )
 
     async with download_semaphore:
         await progress_state.publish(
             client,
-            f"<blockquote>🔄 <b>Preparing download</b><br>Anime: {uikit.code(name_override or url)}</blockquote>",
-            title="🔄 Preparing download",
+            _transfer_progress(name_override or "Anime episode", 0, None, None, None,
+                               note="Preparing…"),
+            title="Preparing", rendered=True,
         )
         status_msg = progress_state.status_msg
         user_status_msg = progress_state.user_status_msg
@@ -560,7 +645,9 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
         )
     status_msg = progress_state.status_msg
     user_status_msg = progress_state.user_status_msg
-    progress_q = _ErrorReportingQueue()
+    cancel_token, cancel_event = _register_cancel(request_user_id)
+    cancelled = [False]
+    progress_q = _ErrorReportingQueue(cancel_event)
     upload_q = Queue()
     downloader = AnimeTVDownloader(progress_queue=progress_q,
                                    allow_adult=allow_adult)
@@ -583,15 +670,19 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                 if preferred_source and preferred_source != "all":
                     download_kwargs["preferred_source"] = preferred_source
                 result = downloader.download_episode(url, **download_kwargs)
-            if result is False and not progress_q.errors:
+            if result is False and not progress_q.errors and not cancel_event.is_set():
                 # Only fall back to the generic message when the provider did
                 # not already explain why nothing was produced.  Otherwise the
                 # generic text overwrote the real reason in the user's batch.
                 progress_q.put({"error": "Downloader did not produce a file"})
+        except DownloadCancelled:
+            cancelled[0] = True
         except Exception as exc:
             # Worker-thread exceptions otherwise disappear and produce a
             # misleading generic failure.  Feed them to the async monitor.
             progress_q.put({"error": str(exc) or exc.__class__.__name__})
+        finally:
+            _unregister_cancel(cancel_token)
 
     thread = Thread(target=download_target)
     thread.start()
@@ -599,10 +690,12 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
     uploaded_messages = UploadResults()
     active_uploads = [0]
     error = [None]
-    async def _publish(text: str, title: str = "📥 Transfer progress", *, force=False) -> None:
+    async def _publish(text: str, title: str = _LIVE_TITLE, *, force=False, rendered=False, markup=None) -> None:
         """Update each distinct card once, with independent throttling."""
         nonlocal status_msg, user_status_msg
-        await progress_state.publish(client, text, title=title, force=force)
+        await progress_state.publish(
+            client, text, title=title, force=force, rendered=rendered, markup=markup,
+        )
         status_msg = progress_state.status_msg
         user_status_msg = progress_state.user_status_msg
 
@@ -991,6 +1084,7 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                                 primary.get("speed"),
                                 primary.get("downloaded"),
                                 primary.get("total"),
+                                cancellable=True,
                             )
                 except Empty:
                     break
@@ -1020,10 +1114,16 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                     break
 
             if text:
+                live_card = isinstance(text, _LiveCard)
+                is_upload = bool(getattr(text, "upload", False))
+                cancellable = bool(getattr(text, "cancellable", False))
                 text = uikit.neutralize_engines(text)
                 # _ProgressState deduplicates equivalent message objects and
                 # throttles each distinct requester/log card independently.
-                await _publish(text)
+                await _publish(
+                    text, rendered=live_card,
+                    markup=cancel_keyboard(cancel_token) if cancellable else None,
+                )
 
             await asyncio.sleep(0.5)
         thread.join()
@@ -1038,35 +1138,35 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
 
     # ── Final status updates ──
 
-    async def _finish(text: str) -> None:
-        """Write the final state once to each distinct transfer card."""
+    async def _finish(note: str, *, percent: float = 100, upload: bool = True) -> None:
+        """Write the final state once to each distinct transfer card.
+
+        The final state is the same Downloading/Uploading card with a result
+        note, so no separate status layout appears.
+        """
         if progress_state.shared:
             # The batch callback publishes its aggregate final card after all
             # workers finish.  Per-episode completion must not overwrite a
             # different episode's live transfer progress.
             return
-        await _publish(
-            uikit.neutralize_engines(text),
-            title="📥 Download complete", force=True,
+        card = _transfer_progress(
+            name_override or "Anime episode", percent, None, None, None,
+            upload=upload, note=note,
         )
+        await _publish(card, force=True, rendered=True)
 
     if progress_state.targets():
         if uploaded_messages:
             unit = 'episode(s)' if is_playlist else 'file(s)'
-            unit_sc = unit
             suffix = ""
             if error[0]:
-                suffix = f"\n⚠️ ɴᴏᴛᴇ: ᴅᴏᴡɴʟᴏᴀᴅ ʜᴀᴅ ᴇʀʀᴏʀꜱ ʙᴜᴛ {len(uploaded_messages)} {unit_sc} ᴡᴇʀᴇ ꜱᴀᴠᴇᴅ."
-            await _finish(
-                f"<blockquote>✅ <b>ᴅᴏᴡɴʟᴏᴀᴅ &amp; ᴜᴘʟᴏᴀᴅ ᴄᴏᴍᴘʟᴇᴛᴇ!</b>\nᴜᴘʟᴏᴀᴅᴇᴅ {len(uploaded_messages)} {unit_sc} ꜱᴜᴄᴄᴇꜱꜱғᴜʟʟʏ.{suffix}</blockquote>"
-            )
+                suffix = f" · ⚠️ some errors, {len(uploaded_messages)} {unit} saved"
+            await _finish(f"✅ {len(uploaded_messages)} {unit} uploaded{suffix}")
+        elif cancelled[0]:
+            await _finish("❌ Cancelled", percent=0, upload=False)
         elif error[0]:
-            await _finish(
-                f"<blockquote>❌ ᴅᴏᴡɴʟᴏᴀᴅ ᴇʀʀᴏʀ: {uikit.esc(error[0])}</blockquote>"
-            )
+            await _finish(f"❌ {error[0]}", percent=0, upload=False)
         else:
-            await _finish(
-                "<blockquote>❌ ɴᴏ ғɪʟᴇꜱ ᴡᴇʀᴇ ꜱᴜᴄᴄᴇꜱꜱғᴜʟʟʏ ᴜᴘʟᴏᴀᴅᴇᴅ.</blockquote>"
-            )
+            await _finish("❌ No files were uploaded.", percent=0, upload=False)
 
     return uploaded_messages, status_msg

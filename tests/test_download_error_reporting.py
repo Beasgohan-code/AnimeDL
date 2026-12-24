@@ -17,8 +17,8 @@ def test_error_reporting_queue_records_errors_and_passes_items_through():
 def test_generic_fallback_is_conditional_on_a_reported_error():
     import inspect
     source = inspect.getsource(download)
-    assert "if result is False and not progress_q.errors:" in source
-    assert "_ErrorReportingQueue()" in source
+    assert "if result is False and not progress_q.errors and not cancel_event.is_set():" in source
+    assert "_ErrorReportingQueue(cancel_event)" in source
 
 
 def test_batch_summary_shows_the_provider_reason():

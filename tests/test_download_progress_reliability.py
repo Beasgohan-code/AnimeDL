@@ -42,18 +42,28 @@ def test_shared_parser_handles_bytes_segments_and_eta():
     assert parse_progress_line("download complete") is None
 
 
-def test_transfer_fragment_is_escaped_and_not_nested_in_a_card():
+def test_transfer_fragment_is_escaped_and_is_a_complete_card():
     fragment = _transfer_progress(
         "A <title> & more", "42%", "2 MB/s", "50 MB", "100 MB",
     )
-    card = download_status_card(fragment, title="📥 Transfer progress")
-    assert "A &lt;title&gt; &amp; more" in card
-    assert "42.0%" in card
-    assert "<table" in card
-    assert card.count("<blockquote>") == card.count("</blockquote>") == 1
-    assert len(card) <= 3900
+    assert "A &lt;title&gt; &amp; more" in fragment
+    assert "42.0%" in fragment
+    assert "📥 Downloading…" in fragment
+    assert "💾 50 MB / 100 MB" in fragment
+    assert "⚡ 2 MB/s · ⏳" in fragment
+    assert "[■■■■■■■■□□□□□□□□□□□□]" in fragment
+    assert "<table" not in fragment
+    assert len(fragment) <= 3900
     segments = _transfer_progress("Episode", 50, "1 MB/s", "1 seg", "175 seg")
-    assert "1 / 175 segments" in segments
+    assert "1 seg / 175 seg" in segments
+
+
+def test_live_card_bar_is_bounded_and_upload_heading_differs():
+    from animedl.telegram.download import _live_bar, _transfer_progress as tp
+    assert _live_bar(0) == "[" + "□" * 20 + "]"
+    assert _live_bar(100) == "[" + "■" * 20 + "]"
+    assert _live_bar(250) == "[" + "■" * 20 + "]"
+    assert "📤 Uploading…" in tp("Episode", 10, "1 MB/s", "1 MB", "10 MB", upload=True)
 
 
 def test_legacy_markdown_status_is_rendered_as_html_without_asterisks():
@@ -266,7 +276,7 @@ def test_progress_coordinator_deduplicates_telegram_message_identity(monkeypatch
 
     asyncio.run(scenario())
     assert len(calls) == 2
-    assert [call[2] for call in calls] == ["📥 Transfer progress", "done"]
+    assert [call[2] for call in calls] == ["📥 Downloading…", "done"]
     assert all(call[:2] == (10, 7) for call in calls)
 
 
@@ -299,14 +309,21 @@ def test_download_publishes_one_live_and_one_final_card(monkeypatch):
         # message after every edit.
         return Status()
 
+    async def fake_rendered(client, target, text, markup=None, *, edit=True, **kwargs):
+        # Live transfer cards are complete cards and use the rendered path.
+        calls.append((target.id, "📥 Downloading…"))
+        return Status()
+
+    import animedl.telegram.rich_cards as rich_cards
     monkeypatch.setattr(download, "AnimeTVDownloader", Downloader)
     monkeypatch.setattr(download, "_show_download_status", fake_show)
+    monkeypatch.setattr(rich_cards, "show_card", fake_rendered)
     asyncio.run(download._handle_download(
         object(), SimpleNamespace(chat=SimpleNamespace(id=10)),
         "https://example.invalid/episode", Status(), quality="auto", chat_id=10,
     ))
     assert [title for _message_id, title in calls] == [
-        "🔄 Preparing download", "📥 Transfer progress", "📥 Download complete",
+        "📥 Downloading…", "📥 Downloading…", "📥 Downloading…",
     ]
 
 
@@ -322,7 +339,7 @@ def test_batch_final_card_uses_shared_coordinator_without_rewrapping(monkeypatch
     card = "<h3>Batch complete</h3><footer>AnimeDL</footer>"
     calls = []
 
-    async def fake_show_card(client, target, text, **kwargs):
+    async def fake_show_card(client, target, text, markup=None, **kwargs):
         calls.append((target, text, kwargs))
         return target
 

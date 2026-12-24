@@ -7,7 +7,8 @@ from wzgram import Client, filters
 from wzgram.types import InlineKeyboardMarkup
 from animedl.button import Button as InlineKeyboardButton
 import uikit
-from animedl.telegram.rich_cards import download_status_card, show_card
+from animedl.telegram.rich_cards import show_card
+from animedl.telegram.download import _transfer_progress
 from richgram import rich_thinking
 
 from animedl.core.state import user_episodes
@@ -141,11 +142,10 @@ async def on_start_batch_dl(client: Client, callback_query):
     target_chat = callback_query.message.chat.id
     status_msg = await show_card(
         client, callback_query.message.chat.id,
-        download_status_card(
-            f"<blockquote>🔄 <b>Batch download started</b>\n"
-            f"Qualities: {uikit.esc(', '.join(selected_qualities))}\n"
-            f"Episodes: {len(episodes)}</blockquote>"
-        ) + rich_thinking(),
+        _transfer_progress(
+            f"Batch · {len(episodes)} episode(s)", 0, None, None, None,
+            note=f"Preparing · Qualities: {', '.join(selected_qualities)}",
+        ),
     )
     if status_msg is None:
         return
@@ -219,17 +219,18 @@ async def on_start_batch_dl(client: Client, callback_query):
         if batch_errors else ""
     )
     if batch_ok:
-        card = download_status_card(
-            f"<blockquote>✅ <b>Batch download complete!</b>\n"
-            f"📦 Episodes: ✅ {batch_ok}" + (f" · ❌ {batch_fail}" if batch_fail else "") +
-            f"\n⏱ Took: {_took//60}m {_took%60:02d}s\n{_where}{_error_note}</blockquote>"
+        card = _transfer_progress(
+            f"Batch · {batch_ok + batch_fail} episode(s)", 100, None, None, None,
+            upload=True,
+            note=f"✅ {batch_ok} uploaded" + (f" · ❌ {batch_fail} failed" if batch_fail else "")
+                 + f" · took {_took//60}m {_took%60:02d}s",
         )
     else:
-        card = download_status_card(
-            f"<blockquote>❌ <b>Batch failed — nothing was uploaded.</b>\n"
-            f"⏱ After {_took//60}m {_took%60:02d}s\n"
-            f"{_error_note}\n"
-            "💡 Try again or pick another source from /settings.</blockquote>"
+        card = _transfer_progress(
+            "Batch", 0, None, None, None,
+            note=(f"❌ Nothing was uploaded after {_took//60}m {_took%60:02d}s"
+                  + (f" · Last error: {batch_error_summary(batch_errors)}" if batch_errors else "")
+                  + " · try again or pick another source in /settings"),
         )
     await show_batch_status(client, results_list, status_msg, card)
 
@@ -276,10 +277,11 @@ async def on_download_quality(client: Client, callback_query):
         download_options["ep_num_override"] = episode_number
     if preferred_source:
         download_options["preferred_source"] = preferred_source
+    from animedl.telegram.download import _transfer_progress
     status_msg = await show_card(
         client, callback_query.message,
-        download_status_card("<blockquote>🔄 Preparing download...</blockquote>")
-        + rich_thinking(),
+        _transfer_progress(ep_data.get("title") or "Anime episode", 0, None, None, None,
+                           note="Preparing…"),
     )
     if status_msg is None:
         return
@@ -319,9 +321,9 @@ async def on_download_quality(client: Client, callback_query):
         try:
             await show_card(
                 client, status_msg,
-                download_status_card(
-                    "<blockquote>❌ <b>Download failed.</b>\n"
-                    "💡 Try another quality/source from /settings or retry in a minute.</blockquote>"
+                _transfer_progress(
+                    "Download", 0, None, None, None,
+                    note="❌ Download failed · try another quality/source in /settings or retry in a minute",
                 ),
                 edit=True,
             )
