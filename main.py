@@ -244,7 +244,7 @@ def _log_target():
     return None, None
 
 
-async def _announce(text: str):
+async def _announce(text: str, markup=None):
     """Post a lifecycle event (start/stop/restart) to the log target. Non-fatal."""
     target, source = _log_target()
     if target is None:
@@ -255,7 +255,9 @@ async def _announce(text: str):
         return
     try:
         await asyncio.wait_for(
-            app.send_message(target, text, parse_mode=ParseMode.HTML),
+            app.send_message(
+                target, text, parse_mode=ParseMode.HTML, reply_markup=markup,
+            ),
             timeout=8,
         )
     except Exception as e:
@@ -367,10 +369,12 @@ async def run():
 
     # Lifecycle → Telegram log channel (visible on the phone, not just Render)
     _dash = os.environ.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+    from animedl.telegram import lifecycle
     await _announce(
-        f"<blockquote>🟢 <b>ʙᴏᴛ ᴏɴʟɪɴᴇ</b> — ᴠ{config.VERSION}</blockquote>\n"
-        f"<blockquote>⏱ ᴜᴘᴛɪᴍᴇ ᴄʟᴏᴄᴋ ꜱᴛᴀʀᴛᴇᴅ · 💓 ᴋᴇᴇᴘ-ᴀʟɪᴠᴇ ᴀᴄᴛɪᴠᴇ</blockquote>"
-        + (f"\n<blockquote>📊 <a href=\"{_dash}/dashboard\">ᴅᴀꜱʜʙᴏᴀʀᴅ</a></blockquote>" if _dash else "")
+        lifecycle.online_text(
+            config.VERSION, keepalive_enabled=bool(config.KEEP_ALIVE_ENABLED),
+        ),
+        markup=lifecycle.dashboard_markup(f"{_dash}/dashboard" if _dash else None),
     )
     import wzgram
     await wzgram.idle()
@@ -401,10 +405,8 @@ async def run():
         console_api.add_activity(f"Shutdown requested — uptime {_up}m", "warn")
     except Exception:
         pass
-    await _announce(
-        f"<blockquote>🛑 <b>ʙᴏᴛ ꜱᴛᴏᴘᴘᴇᴅ</b> — ᴠ{config.VERSION}</blockquote>\n"
-        f"<blockquote>⏱ ᴜᴘᴛɪᴍᴇ: {_up}ᴍ · ʀᴇꜱᴛᴀʀᴛɪɴɢ/ꜱʟᴇᴇᴘɪɴɢ…</blockquote>"
-    )
+    from animedl.telegram import lifecycle
+    await _announce(lifecycle.stopped_text(config.VERSION, _up))
     await app.stop()
 
 
