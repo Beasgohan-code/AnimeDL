@@ -218,3 +218,40 @@ def test_cancel_handler_maps_result_to_alert(monkeypatch):
         assert other.alerts[0][1] is True
     finally:
         cancel.release(token)
+
+
+def test_failure_card_shows_the_real_error_escaped():
+    from animedl.telegram.plugins.callbacks.download import _failure_card_html
+
+    card = _failure_card_html("HTTP 403 <Forbidden>")
+    assert "HTTP 403 &lt;Forbidden&gt;" in card
+    assert "Try another quality" in card
+    generic = _failure_card_html(None)
+    assert "Download failed" in generic and "HTTP" not in generic
+
+
+def test_no_file_result_carries_the_real_error(monkeypatch):
+    from animedl.telegram import download
+
+    class Downloader:
+        def __init__(self, progress_queue=None, **kwargs):
+            self.progress_queue = progress_queue
+
+        def download_episode(self, *args, **kwargs):
+            return False
+
+    class Status:
+        id = 7
+        chat = SimpleNamespace(id=10)
+
+    async def fake_show(client, target, text, *, edit=True, title="📥 Download", markup=None):
+        return Status()
+
+    monkeypatch.setattr(download, "AnimeTVDownloader", Downloader)
+    monkeypatch.setattr(download, "_show_download_status", fake_show)
+    uploaded, _ = asyncio.run(download._handle_download(
+        object(), SimpleNamespace(chat=SimpleNamespace(id=10)),
+        "https://example.invalid/episode", Status(), quality="720", chat_id=10,
+    ))
+    assert not uploaded
+    assert uploaded.error == "Downloader did not produce a file"

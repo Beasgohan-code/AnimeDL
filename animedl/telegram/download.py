@@ -1072,4 +1072,8 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                 "<blockquote>❌ ɴᴏ ғɪʟᴇꜱ ᴡᴇʀᴇ ꜱᴜᴄᴄᴇꜱꜱғᴜʟʟʏ ᴜᴘʟᴏᴀᴅᴇᴅ.</blockquote>"
             )
 
+    # Keep the real failure reason on the result so the caller's failure card
+    # can show it instead of a generic note.
+    if error[0] and not uploaded_messages.error:
+        uploaded_messages.error = str(error[0])
     return uploaded_messages, status_msg

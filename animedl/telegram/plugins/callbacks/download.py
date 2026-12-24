@@ -240,6 +240,20 @@ async def on_start_batch_dl(client: Client, callback_query):
 #  Single episode download
 # ─────────────────────────────────────────────
 
+def _failure_card_html(detail) -> str:
+    """Failure body: the real error when known, otherwise a generic hint."""
+    if detail:
+        return (
+            "<blockquote>❌ <b>Download failed.</b>\n"
+            f"{uikit.code(str(detail)[:300])}\n"
+            "💡 Try another quality/source from /settings or retry in a minute.</blockquote>"
+        )
+    return (
+        "<blockquote>❌ <b>Download failed.</b>\n"
+        "💡 Try another quality/source from /settings or retry in a minute.</blockquote>"
+    )
+
+
 def _parse_quality_callback(data: str):
     """``dl_<quality>_<idx>`` / ``go_<quality>_<idx>`` → (quality, idx) or None."""
     parts = str(data or "").split("_")
@@ -398,8 +412,7 @@ async def on_download_quality(client: Client, callback_query):
             await show_card(
                 client, status_msg,
                 download_status_card(
-                    "<blockquote>❌ <b>Download failed.</b>\n"
-                    "💡 Try another quality/source from /settings or retry in a minute.</blockquote>"
+                    _failure_card_html(getattr(uploaded_msgs, "error", None)),
                 ),
                 edit=True,
             )
