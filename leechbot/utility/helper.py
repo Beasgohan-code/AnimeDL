@@ -667,8 +667,13 @@ async def _dm_copy_flag() -> bool:
 
 
 async def send_settings(client, message, msg_id: int, is_command: bool):
-    """Send or edit the interactive settings menu (rich panel + styled buttons)."""
-    on_off = lambda v: ("✅ On" if v else "❌ Off")
+    """Owner settings panel: grouped summary and buttons.
+
+    Every button keeps the callback its handler already expects. The upload
+    button sends the mode it switches TO, so pressing it always changes something.
+    """
+    on = lambda v: "✅ On" if v else "❌ Off"
+    tick = lambda v: "✅" if v else "❌"
 
     # Anime-engine settings (merged from the Anime repo) — hidden
     # defensively if the anime core/db is unavailable.
@@ -687,12 +692,28 @@ async def send_settings(client, message, msg_id: int, is_command: bool):
     except Exception:
         anime = None
 
-    rows = [
+    dm_copy = bool(await _dm_copy_flag())
+    media_upload = bool(BOT.Options.stream_upload)
+
+    # --- Uploads -----------------------------------------------------------
+    upload_rows = [
         [uikit.btn(
-            f"📤 Upload: {BOT.Setting.stream_upload}",
-            callback_data="media" if BOT.Options.stream_upload else "document",
+            f"📤 Upload as: {BOT.Setting.stream_upload}",
+            callback_data="document" if media_upload else "media",
             style="primary",
         )],
+        [
+            uikit.btn(f"📸 Photos: {BOT.Setting.photo_mode}", callback_data="photo_mode", style="default"),
+            uikit.btn(f"⏳ Auto-Delete: {tick(BOT.Setting.auto_delete)}", callback_data="autodelete", style="default"),
+        ],
+        [
+            uikit.btn(f"📸 Auto-Screenshot: {tick(BOT.Setting.auto_screenshot)}", callback_data="screenshot", style="default"),
+            uikit.btn(f"📨 DM Copy: {tick(dm_copy)}", callback_data="toggle_dm_copy", style="default"),
+        ],
+    ]
+
+    # --- Media -------------------------------------------------------------
+    media_rows = [
         [
             uikit.btn("🎬 Video", callback_data="video", style="default"),
             uikit.btn("📝 Caption", callback_data="caption", style="default"),
@@ -700,23 +721,20 @@ async def send_settings(client, message, msg_id: int, is_command: bool):
         ],
         [
             uikit.btn("🏷️ Metadata", callback_data="metadata", style="default"),
-            uikit.btn(f"🎬 Output: {str(BOT.Options.video_out).upper()}", callback_data="video", style="default"),
+            uikit.btn(f"🎞 Output: {str(BOT.Options.video_out).upper()}", callback_data="video", style="default"),
         ],
         [
             uikit.btn("➕ Prefix", callback_data="set-prefix", style="default"),
             uikit.btn("➕ Suffix", callback_data="set-suffix", style="default"),
         ],
-        [
-            uikit.btn(f"📸 Photos: {BOT.Setting.photo_mode}", callback_data="photo_mode", style="default"),
-            uikit.btn(f"⏳ Auto-Del: {on_off(BOT.Setting.auto_delete)}", callback_data="autodelete", style="default"),
-        ],
-        [uikit.btn(f"📸 Auto-SS: {on_off(BOT.Setting.auto_screenshot)}", callback_data="screenshot", style="default")],
-        [uikit.btn(f"📨 DM Copy: {on_off(bool(await _dm_copy_flag()))}", callback_data="toggle_dm_copy", style="default")],
     ]
+
+    # --- Anime auto-download -------------------------------------------------
+    anime_rows = []
     if anime:
-        rows += [
+        anime_rows = [
             [uikit.btn(
-                f"📡 Auto-DL: {'✅ On' if anime['ongoing'] else '❌ Off'}",
+                f"📡 Auto-Download: {tick(anime['ongoing'])}",
                 callback_data="toggle_ongoing", style="primary",
             )],
             [
@@ -729,43 +747,48 @@ async def send_settings(client, message, msg_id: int, is_command: bool):
             ],
             [uikit.btn("🎬 Video Quality", callback_data="open_fmt", style="default")],
         ]
-        rows += [
-            [
-                uikit.btn("❰ Back", callback_data="start_back", style="link"),
-                uikit.btn("🔒 Close", callback_data="close", style="danger"),
-            ],
-        ]
-    else:
-        rows += [
-            [
-                uikit.btn("❰ Back", callback_data="start_back", style="link"),
-                uikit.btn("🔒 Close", callback_data="close", style="danger"),
-            ],
-        ]
+
+    footer_row = [
+        uikit.btn("❰ Back", callback_data="start_back", style="link"),
+        uikit.btn("🔒 Close", callback_data="close", style="danger"),
+    ]
+
+    # --- Summary card (grouped, same values as the buttons) ------------------
     body = (
-        uikit.kv([
-            ("📤 Upload mode", uikit.code(BOT.Setting.stream_upload)),
-            ("✂️ Split", uikit.code(BOT.Setting.split_video)),
-            ("🔄 Convert", uikit.code(f"{BOT.Setting.convert_video} ({BOT.Setting.convert_quality})")),
-            ("🎬 Output", uikit.code(str(BOT.Options.video_out).upper())),
-            ("🏷️ Metadata", uikit.code(on_off(BOT.Setting.metadata_enabled))),
-            ("🖼️ File pictures", uikit.code(BOT.Setting.file_picture_mode)),
-            ("📝 Caption", uikit.code(BOT.Setting.caption)),
-            ("➕ Prefix", uikit.code("set" if BOT.Setting.prefix else "none")),
-            ("➕ Suffix", uikit.code("set" if BOT.Setting.suffix else "none")),
-            ("🖼️ Thumbnail", uikit.code(on_off(BOT.Setting.thumbnail))),
-            ("📸 Photos", uikit.code(BOT.Setting.photo_mode)),
-            ("⏳ Auto-delete", uikit.code(f"{BOT.Setting.auto_delete_delay}s" if BOT.Setting.auto_delete else "off")),
-            ("📸 Auto-SS", uikit.code(on_off(BOT.Setting.auto_screenshot))),
-        ] + ([
-            ("📡 Auto-download", uikit.code(on_off(anime["ongoing"]))),
-            ("🔗 Mapping", uikit.code("📦 batch" if anime["mapping"] else "📄 single")),
-            ("🌐 Source", uikit.code(anime["source"])),
-        ] if anime else []))
-        + uikit.buttons(*rows)
-        + uikit.footer()
+        uikit.heading("📤 Uploads", level=4)
+        + uikit.kv([
+            ("Upload as", uikit.code(BOT.Setting.stream_upload)),
+            ("Split", uikit.code(BOT.Setting.split_video)),
+            ("Photos", uikit.code(BOT.Setting.photo_mode)),
+            ("Auto-delete", uikit.code(f"{BOT.Setting.auto_delete_delay}s" if BOT.Setting.auto_delete else "off")),
+            ("Auto-screenshot", uikit.code(on(BOT.Setting.auto_screenshot))),
+            ("DM copy", uikit.code(on(dm_copy))),
+        ])
+        + uikit.heading("🎬 Media", level=4)
+        + uikit.kv([
+            ("Convert", uikit.code(f"{BOT.Setting.convert_video} ({BOT.Setting.convert_quality})")),
+            ("Output", uikit.code(str(BOT.Options.video_out).upper())),
+            ("Metadata", uikit.code(on(BOT.Setting.metadata_enabled))),
+            ("Pictures", uikit.code(BOT.Setting.file_picture_mode)),
+            ("Caption", uikit.code(BOT.Setting.caption)),
+            ("Prefix / suffix", uikit.code(
+                f"{'set' if BOT.Setting.prefix else 'none'} / {'set' if BOT.Setting.suffix else 'none'}")),
+            ("Thumbnail", uikit.code(on(BOT.Setting.thumbnail))),
+        ])
     )
-    settings_panel = uikit.panel("⚙️ Settings — anime + leech", body, level=3, with_footer=False)
+    if anime:
+        body += (
+            uikit.heading("📡 Anime", level=4)
+            + uikit.kv([
+                ("Auto-download", uikit.code(on(anime["ongoing"]))),
+                ("Mapping", uikit.code("📦 batch" if anime["mapping"] else "📄 single")),
+                ("Source", uikit.code(anime["source"])),
+            ])
+        )
+
+    rows = upload_rows + media_rows + anime_rows + [footer_row]
+    body += uikit.buttons(*rows) + uikit.footer()
+    settings_panel = uikit.panel("⚙️ Owner Settings", body, level=3, with_footer=False)
 
     try:
         if is_command:
@@ -776,6 +799,7 @@ async def send_settings(client, message, msg_id: int, is_command: bool):
         logger.error(f"Settings menu error: {e}")
     except Exception as e:
         logger.error(f"Settings menu error: {e}")
+
 
 # =============================================================================
 # Status Bar Update
