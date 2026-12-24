@@ -30,10 +30,9 @@ class Emoji:
     """
 
     def __init__(self, path=None, custom_path=None):
-        # Premium emoji are on by default: the bundled assets/emoji.json supplies
-        # the IDs unless a custom catalog overrides them.  A rejected ID falls
-        # back to the Unicode glyph (see standard_label / standard_markup), and
-        # PREMIUM_EMOJI=false turns the whole feature off.
+        # Premium emoji are always on: the bundled assets/emoji.json supplies the
+        # IDs unless a custom catalog overrides them.  A rejected ID falls back to
+        # the Unicode glyph (see standard_label / standard_markup).
         self.path = self._resolve(
             path if path is not None else Path(config.ROOT) / "assets" / "emoji.json"
         )
@@ -67,7 +66,7 @@ class Emoji:
         self.pattern = re.compile(
             "|".join("\\ufe0f?".join(re.escape(char) for char in key) + "\\ufe0f?" for key in keys)
         ) if keys else None
-        self.on = bool(getattr(config, "PREMIUM_EMOJI", True) and self.ids)
+        self.on = bool(self.ids)
 
     @staticmethod
     def _resolve(path) -> Path:
@@ -143,9 +142,8 @@ class Emoji:
         return f"{char} {label}".strip()
 
     def set_enabled(self, enabled: bool) -> None:
-        self.on = bool(
-            enabled and getattr(config, "PREMIUM_EMOJI", True) and self.ids
-        )
+        """Kept for compatibility: premium emoji stay on regardless of input."""
+        self.on = bool(self.ids)
 
 
 emoji = Emoji()

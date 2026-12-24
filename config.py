@@ -366,7 +366,8 @@ ARIA2_THREADS = _env_int("ARIA2_THREADS", 8, minimum=1, maximum=32)
 # Global switch for the optional 18+ catalog. Regular users must also have
 # Premium and opt in through /usettings; owner/admins can test after enabling it.
 ALLOW_ADULT = _env_bool("ALLOW_ADULT", False)
-PREMIUM_EMOJI = _env_bool("PREMIUM_EMOJI", True)
+# Premium custom emoji are always on (kept as a constant for old imports).
+PREMIUM_EMOJI = True
 # Optional JSON object mapping Unicode emoji to numeric Telegram custom emoji
 # IDs belonging to this bot. Relative paths are resolved from the project root.
 # If unset, assets/emoji.custom.json is used when present; otherwise the bundled
