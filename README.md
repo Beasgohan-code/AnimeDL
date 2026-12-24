@@ -33,13 +33,13 @@ upstream video adapters are in `animedl/scraper/upstream/`.
 
 ### Custom Telegram emoji
 
-Set `PREMIUM_EMOJI_FILE` to a JSON object mapping Unicode emoji to numeric
+To use your own IDs, set `PREMIUM_EMOJI_FILE` to a JSON object mapping Unicode emoji to numeric
 Telegram custom emoji IDs belonging to your bot, for example
 `{"🔍": "123456789", "✅": "123456790"}`. Relative paths are resolved from
 the project root; `assets/emoji.custom.json` is also detected automatically.
-The stock numeric catalog is not used implicitly: without a valid custom file,
-the bot keeps standard Unicode emoji as a safe fallback. Custom entries can
-also be supplied through an explicitly configured catalog in code.
+Premium emoji are always on. Without a custom file, the bundled
+`assets/emoji.json` IDs are used; any ID Telegram rejects falls back to the
+standard Unicode emoji.
 
 ### Anime media delivery
 
