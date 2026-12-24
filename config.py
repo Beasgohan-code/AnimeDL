@@ -369,7 +369,7 @@ ALLOW_ADULT = _env_bool("ALLOW_ADULT", False)
 PREMIUM_EMOJI = _env_bool("PREMIUM_EMOJI", True)
 # Optional JSON object mapping Unicode emoji to numeric Telegram custom emoji
 # IDs belonging to this bot. Relative paths are resolved from the project root.
-# If unset, assets/emoji.custom.json is used when present; otherwise the UI
-# keeps standard Unicode emoji instead of implicitly using stock numeric IDs.
+# If unset, assets/emoji.custom.json is used when present; otherwise the bundled
+# assets/emoji.json stock IDs are used. Rejected IDs fall back to Unicode.
 PREMIUM_EMOJI_FILE = _env_str("PREMIUM_EMOJI_FILE", "")
 RICH_UI = _env_bool("RICH_UI", True)

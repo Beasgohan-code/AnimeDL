@@ -30,12 +30,12 @@ class Emoji:
     """
 
     def __init__(self, path=None, custom_path=None):
-        # The stock file is a reference catalog, not proof that these numeric
-        # IDs belong to this bot.  Only an explicitly supplied path opts into
-        # them; the normal installation keeps safe Unicode emoji.
-        explicit_path = path is not None
+        # Premium emoji are on by default: the bundled assets/emoji.json supplies
+        # the IDs unless a custom catalog overrides them.  A rejected ID falls
+        # back to the Unicode glyph (see standard_label / standard_markup), and
+        # PREMIUM_EMOJI=false turns the whole feature off.
         self.path = self._resolve(
-            path if explicit_path else Path(config.ROOT) / "assets" / "emoji.json"
+            path if path is not None else Path(config.ROOT) / "assets" / "emoji.json"
         )
         if custom_path is None:
             custom_path = getattr(config, "PREMIUM_EMOJI_FILE", "")
@@ -46,11 +46,10 @@ class Emoji:
         self.stock = self._load(self.path)
         self.custom = self._load(self.custom_path)
         self.ids = {}
-        if explicit_path:
-            self.ids.update({
-                key.replace("\ufe0f", ""): str(value)
-                for key, value in self.stock.items()
-            })
+        self.ids.update({
+            key.replace("\ufe0f", ""): str(value)
+            for key, value in self.stock.items()
+        })
         self.ids.update({
             key.replace("\ufe0f", ""): str(value)
             for key, value in self.custom.items()
