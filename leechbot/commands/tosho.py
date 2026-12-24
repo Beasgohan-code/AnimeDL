@@ -159,36 +159,40 @@ async def tosho_search_command(client, message):
 
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
-        await message.reply_text(
-            "<b>⚠️ Usage:</b> <code>/tosho &lt;query&gt;</code>\n\n"
-            "Example: <code>/tosho Frieren 1080p</code>\n"
-            "<i>Direct-download mirror of Nyaa — no torrent client needed.</i>"
-        )
+        await uikit.reply(message, uikit.panel(
+            "📦 AnimeTosho Search",
+            uikit.kv([("Usage", uikit.code("/tosho <query>"))]),
+            uikit.note("Example: <code>/tosho Frieren 1080p</code>. Direct-download mirror of "
+                       "Nyaa; no torrent client needed."),
+            level=3), client=client)
         return
 
     query = parts[1].strip()
-    status = await message.reply_text(
-        f"📦 Searching AnimeTosho for <code>{_html.escape(query)}</code>…"
-    )
+    status = await uikit.reply(message, uikit.panel(
+        "📦 AnimeTosho Search", uikit.kv([("Query", uikit.code(query))]),
+        uikit.note("Searching…"), level=3), client=client)
 
     import asyncio as _aio
     try:
         entries = await _aio.to_thread(search_tosho, query)
     except requests.exceptions.ConnectionError as e:
         if _is_unreachable(e):
-            await status.edit_text(
-                "❌ AnimeTosho is unreachable from this server's network.\n"
-                "💡 Try <code>/nyaasearch " + _html.escape(query) + "</code> — the torrent route uses a different host."
-            )
+            await uikit.edit(status, uikit.panel(
+                "📦 AnimeTosho Unreachable",
+                uikit.note("AnimeTosho cannot be reached from this server's network."),
+                uikit.note(f"Try <code>/nyaasearch {_html.escape(query)}</code> instead: the "
+                           "torrent route uses a different host."),
+                level=3), client=client)
             return
-        await status.edit_text(f"❌ AnimeTosho search failed: <code>{_html.escape(str(e))}</code>")
+        await uikit.edit(status, uikit.error_panel("AnimeTosho search failed.", e), client=client)
         return
     except Exception as e:
-        await status.edit_text(f"❌ AnimeTosho search failed: <code>{_html.escape(str(e))}</code>")
+        await uikit.edit(status, uikit.error_panel("AnimeTosho search failed.", e), client=client)
         return
 
     if not entries:
-        await status.edit_text("❌ No results for that query.")
+        await uikit.edit(status, uikit.panel(
+            "📦 No Results", uikit.note("No results for that query."), level=3), client=client)
         return
 
     TOSHO_RESULTS[message.chat.id] = entries
@@ -201,17 +205,15 @@ async def tosho_search_command(client, message):
         )])
     buttons.append([InlineKeyboardButton("🔒 Close", callback_data="close")])
 
-    import html as _h2
+    # Titles come from a third-party site: escape them as keys, not raw HTML.
     rows = uikit.kv([
-        (e["title"][:48], uikit.code(f"{e['size']} · {'ddl' if e['ddl'] else 'magnet'}"))
+        (_html.escape(e["title"][:48], quote=False),
+         uikit.code(f"{e['size']} · {'ddl' if e['ddl'] else 'magnet'}"))
         for e in entries
     ])
-    await status.edit_text(
-        f"<blockquote>📦 <b>AnimeTosho results:</b> {_h2.escape(query)}</blockquote>\n"
-        + uikit.panel("📦 DDL mirrors", rows, level=3)
-        + "<i>Tap to leech — DDL links stream straight off the storage servers.</i>",
-        reply_markup=InlineKeyboardMarkup(buttons),
-    )
+    await uikit.edit(status, uikit.panel("📦 AnimeTosho Results", rows, uikit.note(
+        "Tap to leech. DDL links stream straight off the storage servers."), level=3),
+        client=client, reply_markup=InlineKeyboardMarkup(buttons))
 
 
 # =============================================================================

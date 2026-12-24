@@ -80,12 +80,14 @@ def search_nyaa(query: str, limit: int = 8) -> list:
     return out
 
 
-def _panel(entries: list) -> str:
+def _panel(entries: list, hint: str = "") -> str:
     rows = [
         (f"🌱 {e['seeders']} · 💾 {e['size']}", uikit.code(e["title"][:70]))
         for e in entries
     ]
     body = uikit.kv(rows) if rows else uikit.note("No torrents found.")
+    if hint:
+        body += uikit.note(hint)
     return uikit.panel("🧲 Nyaa — season packs & raws", body, level=3)
 
 
@@ -103,14 +105,17 @@ async def nyaa_search_command(client, message):
 
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
-        msg = await message.reply_text(
-            "<b>⚠️ Usage:</b> <code>/nyaasearch &lt;query&gt;</code>\n\n"
-            "Example: <code>/nyaasearch Frieren 1080p</code>",
-        )
+        await uikit.reply(message, uikit.panel(
+            "🧲 Nyaa Search",
+            uikit.kv([("Usage", uikit.code("/nyaasearch <query>"))]),
+            uikit.note("Example: <code>/nyaasearch Frieren 1080p</code>"),
+            level=3), client=client)
         return
 
     query = parts[1].strip()
-    status = await message.reply_text(f"🧲 Searching Nyaa for <code>{_html.escape(query)}</code>…")
+    status = await uikit.reply(message, uikit.panel(
+        "🧲 Nyaa Search", uikit.kv([("Query", uikit.code(query))]),
+        uikit.note("Searching…"), level=3), client=client)
 
     import asyncio as _aio
 
@@ -118,19 +123,23 @@ async def nyaa_search_command(client, message):
         entries = await _aio.to_thread(search_nyaa, query)
     except requests.exceptions.ConnectionError as e:
         if "resolve" in str(e).lower() or "name or service" in str(e).lower() or "max retries" in str(e).lower():
-            await status.edit_text(
-                "❌ Nyaa is unreachable from this server's network.\n"
-                "💡 Try <code>/tosho " + _html.escape(query) + "</code> — AnimeTosho mirrors the same torrents as direct downloads."
-            )
+            await uikit.edit(status, uikit.panel(
+                "🧲 Nyaa Unreachable",
+                uikit.note("Nyaa cannot be reached from this server's network."),
+                uikit.note(f"Try <code>/tosho {_html.escape(query)}</code> instead: AnimeTosho "
+                           "mirrors the same torrents as direct downloads."),
+                level=3), client=client)
             return
-        await status.edit_text(f"❌ Nyaa search failed: <code>{_html.escape(str(e))}</code>")
+        await uikit.edit(status, uikit.error_panel("Nyaa search failed.", e), client=client)
         return
     except Exception as e:
-        await status.edit_text(f"❌ Nyaa search failed: <code>{_html.escape(str(e))}</code>")
+        await uikit.edit(status, uikit.error_panel("Nyaa search failed.", e), client=client)
         return
 
     if not entries:
-        await status.edit_text("❌ No torrents found for that query.")
+        await uikit.edit(status, uikit.panel(
+            "🧲 No Torrents", uikit.note("No torrents were found for that query."), level=3),
+            client=client)
         return
 
     NYAA_RESULTS[message.chat.id] = entries
@@ -140,13 +149,8 @@ async def nyaa_search_command(client, message):
         buttons.append([InlineKeyboardButton(label, callback_data=f"nya_{i}")])
     buttons.append([InlineKeyboardButton("🔒 Close", callback_data="close")])
 
-    import html as _h2
-    await status.edit_text(
-        f"<blockquote>🧲 <b>Nyaa results for:</b> {_h2.escape(query)}</blockquote>\n\n"
-        + _panel(entries)
-        + "<i>Tap a torrent to start the download.</i>",
-        reply_markup=InlineKeyboardMarkup(buttons),
-    )
+    await uikit.edit(status, _panel(entries, "Tap a torrent to start the download."),
+                     client=client, reply_markup=InlineKeyboardMarkup(buttons))
 
 
 # =============================================================================

@@ -22,6 +22,7 @@ from leechbot.utility.helper import (
 )
 from leechbot.utility.handler import cancelTask
 import config
+import uikit
 
 logger = logging.getLogger(__name__)
 
@@ -89,11 +90,10 @@ async def speed_command(client, message):
     ])
 
     current = config.BANDWIDTH_LIMIT or "Unlimited"
-    await message.reply_text(
-        f"<b>⚡ Bandwidth Limiter</b>\n\n"
-        f"<b>Current Limit:</b> <code>{current}</code>\n\n"
-        f"Set maximum download speed to avoid saturating your connection.\n"
-        f"This applies to all supported downloads.",
-        reply_markup=keyboard,
-    )
+    await uikit.reply(message, uikit.panel(
+        "⚡ Bandwidth Limit",
+        uikit.kv([("Current", uikit.code(current))]),
+        uikit.note("Set the maximum download speed to avoid saturating your connection. "
+                   "It applies to all supported downloads."),
+        level=3), client=client, reply_markup=keyboard)
 
