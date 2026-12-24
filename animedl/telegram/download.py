@@ -27,6 +27,24 @@ class UploadResults(list):
         self.error = None
 
 
+class _ErrorReportingQueue(Queue):
+    """Progress queue that remembers every error reported by the worker.
+
+    Providers report precise failures (for example "No stream available") and
+    then return ``False``.  The caller used to add a generic error afterwards,
+    which replaced the precise reason shown to the user.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.errors = []
+
+    def put(self, item, block=True, timeout=None):
+        if isinstance(item, dict) and item.get("error"):
+            self.errors.append(str(item["error"]))
+        super().put(item, block, timeout)
+
+
 class EpisodeBatchResults(list):
     """List-compatible batch results with errors and shared UI state."""
 
@@ -542,7 +560,7 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
         )
     status_msg = progress_state.status_msg
     user_status_msg = progress_state.user_status_msg
-    progress_q = Queue()
+    progress_q = _ErrorReportingQueue()
     upload_q = Queue()
     downloader = AnimeTVDownloader(progress_queue=progress_q,
                                    allow_adult=allow_adult)
@@ -565,7 +583,10 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                 if preferred_source and preferred_source != "all":
                     download_kwargs["preferred_source"] = preferred_source
                 result = downloader.download_episode(url, **download_kwargs)
-            if result is False:
+            if result is False and not progress_q.errors:
+                # Only fall back to the generic message when the provider did
+                # not already explain why nothing was produced.  Otherwise the
+                # generic text overwrote the real reason in the user's batch.
                 progress_q.put({"error": "Downloader did not produce a file"})
         except Exception as exc:
             # Worker-thread exceptions otherwise disappear and produce a
