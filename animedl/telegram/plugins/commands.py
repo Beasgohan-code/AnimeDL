@@ -71,28 +71,40 @@ async def handle_autodel(client: Client, message):
     args = message.command
     if len(args) < 2:
         current_val = await db.get_user_setting(0, "autodel_time", 0)
-        status = f"{current_val} ꜱᴇᴄᴏɴᴅꜱ" if current_val > 0 else "ᴅɪꜱᴀʙʟᴇᴅ"
-        return await message.reply(
-            f"<blockquote>🕒 <b>ᴄᴜʀʀᴇɴᴛ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ (ɢʟᴏʙᴀʟ):</b> {status}\n\n"
-            "ᴜꜱᴀɢᴇ: <code>/autodel 600</code> (ꜱᴇᴛꜱ ɪᴛ ᴛᴏ 10 ᴍɪɴᴜᴛᴇꜱ)\n"
-            "ᴜꜱᴇ <code>/autodel 0</code> ᴛᴏ ᴅɪꜱᴀʙʟᴇ.</blockquote>",
-            parse_mode=ParseMode.HTML
-        )
+        status = f"{current_val} seconds" if current_val > 0 else "disabled"
+        return await uikit.reply(message, uikit.panel(
+            "🕒 Global Auto-Delete",
+            uikit.kv([("Current", uikit.code(status))]),
+            uikit.kv([("Usage", uikit.code("/autodel 600"))]),
+            uikit.note("600 seconds is 10 minutes. Send /autodel 0 to turn it off."),
+            level=3), client=client)
 
     try:
         seconds = int(args[1])
-        if seconds < 0:
-            return await message.reply("<blockquote>❌ ᴘʟᴇᴀꜱᴇ ᴇɴᴛᴇʀ ᴀ ᴘᴏꜱɪᴛɪᴠᴇ ɴᴜᴍʙᴇʀ.</blockquote>", parse_mode=ParseMode.HTML)
-
-        await db.set_user_setting(0, "autodel_time", seconds)
-
-        if seconds > 0:
-            mins = seconds // 60
-            await message.reply(f"<blockquote>✅ <b>ɢʟᴏʙᴀʟ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ ꜱᴇᴛ:</b> {seconds} ꜱᴇᴄᴏɴᴅꜱ (~{mins} ᴍɪɴꜱ).\nғɪʟᴇꜱ ꜱᴇɴᴛ ᴛᴏ ᴀʟʟ ᴜꜱᴇʀꜱ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ᴀғᴛᴇʀ ᴛʜɪꜱ ᴛɪᴍᴇ.</blockquote>", parse_mode=ParseMode.HTML)
-        else:
-            await message.reply("<blockquote>✅ <b>ɢʟᴏʙᴀʟ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ ᴅɪꜱᴀʙʟᴇᴅ.</b></blockquote>", parse_mode=ParseMode.HTML)
     except ValueError:
-        await message.reply("<blockquote>❌ ɪɴᴠᴀʟɪᴅ ғᴏʀᴍᴀᴛ. ᴜꜱᴇ: <code>/autodel 600</code></blockquote>", parse_mode=ParseMode.HTML)
+        return await uikit.reply(message, uikit.panel(
+            "⚠️ Invalid Value",
+            uikit.note("Send a number of seconds, for example <code>/autodel 600</code>."),
+            level=3), client=client)
+    if seconds < 0:
+        return await uikit.reply(message, uikit.panel(
+            "⚠️ Invalid Value", uikit.note("Enter a positive number of seconds."),
+            level=3), client=client)
+
+    await db.set_user_setting(0, "autodel_time", seconds)
+
+    if seconds > 0:
+        mins = seconds // 60
+        await uikit.reply(message, uikit.panel(
+            "✅ Auto-Delete Set",
+            uikit.kv([("Delay", uikit.code(f"{seconds} seconds (about {mins} min)"))]),
+            uikit.note("Files sent to users will be deleted after this time."),
+            level=3), client=client)
+    else:
+        await uikit.reply(message, uikit.panel(
+            "✅ Auto-Delete Disabled",
+            uikit.note("Files sent to users will stay in the chat."),
+            level=3), client=client)
 
 @Client.on_message(filters.command(["ongoing", "schedule"]))
 @check_ban
@@ -358,13 +370,14 @@ async def handle_diag(client: Client, message):
     from anime_sources import search_provider
     from anime_sources.base import cached_streams
     steps = []
+
     def mark(ok, name, detail=""):
         steps.append(("✅" if ok else "❌", name, detail))
 
-    status = await message.reply(
-        "<blockquote>🔬 ʀᴜɴɴɪɴɢ ғᴜʟʟ ᴅᴏᴡɴʟᴏᴀᴅ-ᴘɪᴘᴇʟɪɴᴇ ᴅɪᴀɢ… (~30ꜱ)</blockquote>",
-        parse_mode=ParseMode.HTML,
-    )
+    status = await uikit.reply(message, uikit.panel(
+        "🔬 Download Pipeline Diagnostic",
+        uikit.note("Running a full test of the download pipeline. This takes up to 30 seconds."),
+        level=3), client=client)
 
     # stage 1: search
     results = []
@@ -413,22 +426,24 @@ async def handle_diag(client: Client, message):
     try:
         from anime_sources.megacloud import _decryption_key
         k = _decryption_key()
-        mark(bool(k), "MegaCloud key service", f"key {k[:6]}…" if k else "ALL key repos unreachable")
+        mark(bool(k), "MegaCloud key service", f"key {k[:6]}…" if k else "all key repos unreachable")
     except Exception as e:
         mark(False, "MegaCloud key service", str(e)[:60])
 
-    body = "\n".join(f"{s} <b>{n}</b> — <i>{d}</i>" if d else f"{s} <b>{n}</b>" for s, n, d in steps)
     all_ok = all(s == "✅" for s, _, _ in steps)
-    verdict = "🟢 ᴇᴠᴇʀʏᴛʜɪɴɢ ᴡᴏʀᴋꜱ — ᴅᴏᴡɴʟᴏᴀᴅꜱ ꜱʜᴏᴜʟᴅ ꜱᴜᴄᴄᴇᴇᴅ" if all_ok else              "🔴 ꜰɪx ᴛʜᴇ ʀᴇᴅ ʟɪɴᴇ(ꜱ) ᴀʙᴏᴠᴇ — ꜱᴇɴᴅ ᴛʜɪꜱ ᴡʜᴏʟᴇ ᴍᴇꜱꜱᴀɢᴇ ᴛᴏ ꜱᴜᴘᴘᴏʀᴛ"
-    panel = (
-        f"<blockquote>🔬 <b>ᴅᴏᴡɴʟᴏᴀᴅ-ᴘɪᴘᴇʟɪɴᴇ ᴅɪᴀɢ</b> · ᴠ{config.VERSION}</blockquote>\n"
-        f"<blockquote>{body}</blockquote>\n"
-        f"<blockquote>{verdict}</blockquote>"
+    rows = [(f"{s} {n}", uikit.code(d) if d else "—") for s, n, d in steps]
+    verdict = (uikit.note("🟢 Everything works. Downloads should succeed.") if all_ok
+               else uikit.note("🔴 Fix the failing step above. Send this report to support."))
+    panel = uikit.panel(
+        f"🔬 Download Pipeline Diagnostic · v{config.VERSION}",
+        uikit.kv(rows),
+        verdict,
+        level=3,
     )
     try:
-        await status.edit_text(panel, parse_mode=ParseMode.HTML)
+        await uikit.edit(status, panel, client=client)
     except Exception:
-        await message.reply(panel, parse_mode=ParseMode.HTML)
+        await uikit.reply(message, panel, client=client)
 
 
 #  /sources — live probe of every anime source
@@ -439,6 +454,7 @@ async def handle_sources(client: Client, message):
     which sources are actually alive right now — the only ground truth
     that matters, since blocks are per-IP/per-region."""
     import concurrent.futures as _cf
+    import html as _html
     from anime_sources import search_provider
     from anime_sources.base import SOURCE_CYCLE, SOURCE_NAMES
     from anime_sources.hianime import BASES as HIANIME_BASES
@@ -456,10 +472,10 @@ async def handle_sources(client: Client, message):
         except Exception as e:
             return src, f"❌ {describe_source_error(e)}"
 
-    status = await message.reply(
-        "<blockquote>🩺 ᴘʀᴏʙɪɴɢ ᴀʟʟ ꜱᴏᴜʀᴄᴇꜱ... (ᴍᴀx ~15ꜱ)</blockquote>",
-        parse_mode=ParseMode.HTML,
-    )
+    status = await uikit.reply(message, uikit.panel(
+        "🩺 Source Health",
+        uikit.note("Probing every source in parallel from this server. This takes up to 15 seconds."),
+        level=3), client=client)
     with _cf.ThreadPoolExecutor(max_workers=len(order)) as pool:
         futs = {pool.submit(_probe, s): s for s in order}
         verdicts = {}
@@ -470,25 +486,31 @@ async def handle_sources(client: Client, message):
             except Exception as e:
                 verdicts[futs[f]] = f"❌ probe crash: {type(e).__name__}"
 
-    # canonical cycle order — plain rebuild, no sorting tricks
-    rows = [(SOURCE_NAMES.get(s, s), verdicts[s]) for s in order if s in verdicts]
-    body = "\n".join(f"• {n} — {v}" for n, v in rows)
-    overrides = (
-        f"🛠 ғɪx ᴀ ᴅᴇᴀᴅ ꜱᴏᴜʀᴄᴇ: ꜱᴇᴛ ᴇɴᴠ ᴏɴ ʀᴇɴᴅᴇʀ\n"
-        f"<code>ANIMEDL_HIANIME_BASE=https://hianime.bz</code>\n"
-        f"<code>GOGO_BASE=…</code> · <code>ANIMEDL_ANIWAVE_BASE=…</code>\n"
-        f"<code>ANIMEDL_ANIMEGG_BASE=…</code> · <code>ANIMEDL_AWI_BASE=…</code>\n"
-        f"ᴍɪʀʀᴏʀꜱ ᴛʀɪᴇᴅ ғᴏʀ ʜɪᴀɴɪᴍᴇ: {len(HIANIME_BASES)}"
-    )
-    panel = (
-        "<blockquote>🩺 <b>ꜱᴏᴜʀᴄᴇ ʜᴇᴀʟᴛʜ</b> (ʟɪᴠᴇ ғʀᴏᴍ ᴛʜɪꜱ ꜱᴇʀᴠᴇʀ)</blockquote>\n"
-        f"<blockquote>{body}</blockquote>\n"
-        f"<blockquote>{overrides}</blockquote>"
+    # Verdicts carry raw error text from the sites: escape them as cell values.
+    rows = [(_html.escape(SOURCE_NAMES.get(s, s), quote=False),
+             _html.escape(verdicts[s], quote=False))
+            for s in order if s in verdicts]
+    hints = uikit.kv([
+        ("ANIMEDL_HIANIME_BASE", uikit.code("https://hianime.bz")),
+        ("GOGO_BASE", uikit.code("…")),
+        ("ANIMEDL_ANIWAVE_BASE", uikit.code("…")),
+        ("ANIMEDL_ANIMEGG_BASE", uikit.code("…")),
+        ("ANIMEDL_AWI_BASE", uikit.code("…")),
+    ])
+    panel = uikit.panel(
+        "🩺 Source Health",
+        uikit.note("Live from this server."),
+        uikit.kv(rows),
+        uikit.heading("Fix a dead source", level=4),
+        uikit.note("Set these on the host (for example Render environment variables):"),
+        hints,
+        uikit.note(f"HiAnime mirrors tried: {len(HIANIME_BASES)}"),
+        level=3,
     )
     try:
-        await status.edit_text(panel, parse_mode=ParseMode.HTML)
+        await uikit.edit(status, panel, client=client)
     except Exception:
-        await message.reply(panel, parse_mode=ParseMode.HTML)
+        await uikit.reply(message, panel, client=client)
 
 
 #  /setrestart — schedule the daily hygiene restart
