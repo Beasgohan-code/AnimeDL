@@ -109,31 +109,8 @@ def _settings_markup(prefs: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def _settings_text(prefs: dict) -> str:
-    until = html.escape(str(prefs.get("until") or "")[:10])
-    if prefs["premium"]:
-        premium_line = f"💎 Premium: <b>active until {until or 'date unavailable'}</b>"
-        source_line = f"🔞 18+ anime/hentai sources: <b>{'ON' if prefs['nsfw'] else 'OFF'}</b>"
-        hint = "Tap a setting to change it; personal choices are saved to your account."
-    else:
-        premium_line = "💎 Premium: <b>not active</b> — /premium for info"
-        source_line = "🔞 18+ anime/hentai sources: <b>Premium only</b>"
-        hint = "Premium unlocks 18+ sources. Media and source preferences are available below."
-    media = prefs.get("media") or _default_media()
-    media_line = (
-        f"🎬 Output: <b>{html.escape(str(media.get('video_out', 'mp4')).upper())}</b> · "
-        f"Pictures: <b>{html.escape(str(media.get('file_picture_mode', 'Auto')))}</b> · "
-        f"Metadata: <b>{'ON' if media.get('metadata_enabled') else 'OFF'}</b>"
-    )
-    return (
-        f"<blockquote>⚙️ <b>Your settings</b> · AnimeDL v{VERSION}</blockquote>\n"
-        f"<blockquote>{premium_line}\n{source_line}\n{media_line}</blockquote>\n"
-        f"<i>{html.escape(hint)}</i>"
-    )
-
-
 def _settings_card(prefs: dict) -> str:
-    """Rich settings panel; ``_settings_text`` remains for classic callers."""
+    """Personal settings panel (the main /usettings card)."""
     import uikit
 
     until = html.escape(str(prefs.get("until") or "")[:10])
@@ -396,20 +373,3 @@ def _premium_card(prefs: dict, user_id: int) -> str:
         level=3,
     )
 
-
-def _premium_text(prefs: dict, user_id: int) -> str:
-    if prefs["premium"]:
-        until = html.escape(str(prefs.get("until") or "")[:10])
-        return (
-            "<blockquote>💎 <b>AnimeDL Premium active</b></blockquote>\n"
-            f"<blockquote>✦ Valid until: <b>{until or 'date unavailable'}</b>\n"
-            "✦ Unlocks: 🔞 18+ anime/hentai sources\n"
-            "✦ Manage it: /usettings → Media preferences</blockquote>"
-        )
-    return (
-        "<blockquote>💎 <b>AnimeDL Premium</b></blockquote>\n"
-        "<blockquote>✦ Unlocks 🔞 18+ anime/hentai sources\n"
-        "✦ Ask the bot owner to activate it for your account\n"
-        f"✦ Your ID: <code>{user_id}</code></blockquote>\n"
-        "<i>Contact the bot owner if you need help with Premium.</i>"
-    )

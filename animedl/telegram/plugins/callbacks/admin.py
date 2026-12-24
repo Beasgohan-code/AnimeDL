@@ -338,105 +338,110 @@ async def handle_admin_states(client: Client, message: Message):
 
     # ── ADDCHNL ──
     elif state == "addchnl":
+        import uikit
+
+        async def _card(title, *sections, level=3):
+            return await uikit.reply(message, uikit.panel(title, *sections, level=level), client=client)
+
         if not text:
-            return await message.reply("<b>❌ ᴘʟᴇᴀꜱᴇ ꜱᴇɴᴅ ᴀ ᴠᴀʟɪᴅ ᴄʜᴀɴɴᴇʟ ɪᴅ.</b>")
+            return await _card("➕ Add force-join channel",
+                               uikit.note("Send the channel ID, for example -1001234567890."))
 
         parts = text.split()
         try:
             channel_id = int(parts[0])
         except ValueError:
-            return await message.reply("<b>❌ ɪɴᴠᴀʟɪᴅ ᴄʜᴀɴɴᴇʟ ɪᴅ!</b>")
+            return await _card("⚠️ Invalid channel ID",
+                               uikit.note("Send a number such as -1001234567890."))
 
         all_channels     = await db.show_channels()
         channel_ids_only = [cid if isinstance(cid, int) else cid[0] for cid in all_channels]
         if channel_id in channel_ids_only:
             try:
                 chat = await client.get_chat(channel_id)
-                await message.reply(
-                    f"<b>ᴄʜᴀɴɴᴇʟ ᴀʟʀᴇᴀᴅʏ ᴇxɪꜱᴛꜱ:</b>\n"
-                    f"<b>ɴᴀᴍᴇ:</b> {_html.escape(chat.title or '')}\n<b>ɪᴅ:</b> <code>{channel_id}</code>"
-                )
-            except:
-                await message.reply(
-                    f"<b>ᴄʜᴀɴɴᴇʟ ᴀʟʀᴇᴀᴅʏ ᴇxɪꜱᴛꜱ:</b> <code>{channel_id}</code>"
-                )
+                name = uikit.esc(chat.title or str(channel_id))
+            except Exception:
+                name = uikit.esc(str(channel_id))
             del admin_states[user_id]
-            return
+            return await _card("ℹ️ Already in the list",
+                               uikit.kv([("Channel", name), ("ID", uikit.code(channel_id))]),
+                               uikit.note("Change its mode from 📡 Force-join."))
 
         try:
-            chat   = await client.get_chat(channel_id)
+            chat = await client.get_chat(channel_id)
             if chat.type != ChatType.CHANNEL:
-                await message.reply("<b>❌ ᴏɴʟʏ ᴘᴜʙʟɪᴄ ᴏʀ ᴘʀɪᴠᴀᴛᴇ ᴄʜᴀɴɴᴇʟꜱ ᴀʀᴇ ᴀʟʟᴏᴡᴇᴅ.</b>")
                 del admin_states[user_id]
-                return
+                return await _card("⚠️ Not a channel",
+                                   uikit.note("Only public or private channels can be added."))
 
             member = await client.get_chat_member(chat.id, "me")
             if member.status not in [ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER]:
-                await message.reply("<b>❌ ʙᴏᴛ ᴍᴜꜱᴛ ʙᴇ ᴀɴ ᴀᴅᴍɪɴ ɪɴ ᴛʜᴀᴛ ᴄʜᴀɴɴᴇʟ.</b>")
                 del admin_states[user_id]
-                return
+                return await _card("⚠️ Bot is not an admin",
+                                   uikit.note("Add the bot as an admin of that channel first."))
 
             try:
                 link = await client.export_chat_invite_link(chat.id)
             except Exception:
-                link = f"https://t.me/{chat.username}" if chat.username else f"https://t.me/c/{str(chat.id)[4:]}"
+                link = f"https://t.me/{chat.username}" if chat.username else None
 
             await db.add_fsub_channel(channel_id)
-            await message.reply(
-                f"<b>✅ ꜰᴏʀᴄᴇ-ꜱᴜʙ ᴄʜᴀɴɴᴇʟ ᴀᴅᴅᴇᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ!</b>\n\n"
-                f"<b>ɴᴀᴍᴇ:</b> <a href='{link}'>{_html.escape(chat.title or '')}</a>\n"
-                f"<b>ɪᴅ:</b> <code>{channel_id}</code>",
-                link_preview_options=LinkPreviewOptions(is_disabled=True)
-            )
+            name = uikit.esc(chat.title or str(channel_id))
+            label = (f'<a href="{_html.escape(link, quote=True)}">{name}</a>' if link else name)
+            await _card("✅ Force-join channel added",
+                        uikit.kv([("Channel", label), ("ID", uikit.code(channel_id))]),
+                        uikit.note("It starts OFF. Turn it on from 📡 Force-join."))
         except Exception as e:
-            await message.reply(
-                f"<b>❌ ꜰᴀɪʟᴇᴅ ᴛᴏ ᴀᴅᴅ ᴄʜᴀɴɴᴇʟ:</b>\n<code>{channel_id}</code>\n\n{e}"
-            )
+            await uikit.reply(message, uikit.error_panel("Could not add the channel", e), client=client)
 
         del admin_states[user_id]
         return
 
     # ── DELCHNL ──
     elif state == "delchnl":
+        import uikit
+
+        async def _card(title, *sections, level=3):
+            return await uikit.reply(message, uikit.panel(title, *sections, level=level), client=client)
+
         if not text:
-            return await message.reply("<b>❌ ᴘʟᴇᴀꜱᴇ ꜱᴇɴᴅ ᴀ ᴠᴀʟɪᴅ ᴄʜᴀɴɴᴇʟ ɪᴅ ᴏʀ 'all'.</b>")
+            return await _card("➖ Remove force-join channel",
+                               uikit.note("Send the channel ID to remove, or type all."))
 
         parts = text.split()
         all_channels = await db.show_channels()
         if parts[0].lower() == "all":
             if not all_channels:
-                await message.reply("<b>❌ ɴᴏ ꜰᴏʀᴄᴇ-ꜱᴜʙ ᴄʜᴀɴɴᴇʟꜱ ꜰᴏᴜɴᴅ.</b>")
+                await _card("ℹ️ Nothing to remove", uikit.note("There are no force-join channels."))
             else:
                 for ch_id in all_channels:
                     await db.remove_fsub_channel(ch_id)
-                await message.reply("<b>✅ ᴀʟʟ ꜰᴏʀᴄᴇ-ꜱᴜʙ ᴄʜᴀɴɴᴇʟꜱ ʜᴀᴠᴇ ʙᴇᴇɴ ʀᴇᴍᴏᴠᴇᴅ.</b>")
+                await _card("✅ All channels removed",
+                            uikit.note(f"{len(all_channels)} force-join channel(s) were removed."))
             del admin_states[user_id]
             return
 
         try:
             ch_id = int(parts[0])
         except ValueError:
-            await message.reply("<b>❌ ɪɴᴠᴀʟɪᴅ ᴄʜᴀɴɴᴇʟ ɪᴅ</b>")
+            await _card("⚠️ Invalid channel ID", uikit.note("Send a number such as -1001234567890."))
             del admin_states[user_id]
             return
 
+        try:
+            chat = await client.get_chat(ch_id)
+            name = uikit.esc(chat.title or str(ch_id))
+        except Exception:
+            name = uikit.esc(str(ch_id))
+
         if ch_id in all_channels:
             await db.remove_fsub_channel(ch_id)
-            try:
-                chat = await client.get_chat(ch_id)
-                await message.reply(
-                    f"<b>✅ ᴄʜᴀɴɴᴇʟ ʀᴇᴍᴏᴠᴇᴅ:</b>\n<b>ɴᴀᴍᴇ:</b> {_html.escape(chat.title or '')}\n<b>ɪᴅ:</b> <code>{ch_id}</code>"
-                )
-            except:
-                await message.reply(f"<b>✅ ᴄʜᴀɴɴᴇʟ ʀᴇᴍᴏᴠᴇᴅ:</b> <code>{ch_id}</code>")
+            await _card("✅ Channel removed",
+                        uikit.kv([("Channel", name), ("ID", uikit.code(ch_id))]))
         else:
-            try:
-                chat = await client.get_chat(ch_id)
-                await message.reply(
-                    f"<b>❌ ᴄʜᴀɴɴᴇʟ ɴᴏᴛ ꜰᴏᴜɴᴅ ɪɴ ꜰᴏʀᴄᴇ-ꜱᴜʙ ʟɪꜱᴛ:</b>\n<b>ɴᴀᴍᴇ:</b> {_html.escape(chat.title or '')}\n<b>ɪᴅ:</b> <code>{ch_id}</code>"
-                )
-            except:
-                await message.reply(f"<b>❌ ᴄʜᴀɴɴᴇʟ ɴᴏᴛ ꜰᴏᴜɴᴅ ɪɴ ꜰᴏʀᴄᴇ-ꜱᴜʙ ʟɪꜱᴛ:</b> <code>{ch_id}</code>")
+            await _card("ℹ️ Not in the list",
+                        uikit.kv([("Channel", name), ("ID", uikit.code(ch_id))]),
+                        uikit.note("Only channels in the force-join list can be removed."))
 
         del admin_states[user_id]
         return
