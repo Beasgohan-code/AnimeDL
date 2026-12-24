@@ -8,6 +8,7 @@ All /command handlers for the bot.
 """
 
 import logging
+import html
 import os
 import signal
 import sys
@@ -22,6 +23,7 @@ from leechbot.utility.helper import (
 )
 from leechbot.utility.handler import cancelTask
 import config
+import uikit
 
 logger = logging.getLogger(__name__)
 
@@ -33,20 +35,24 @@ logger = logging.getLogger(__name__)
 async def cancel_command(client, message):
     if BOT.State.task_going:
         await cancelTask("User cancelled the task")
-        msg = await message.reply_text("<b>🚫 Task Cancelled</b> ✓")
+        msg = await uikit.reply(message, uikit.panel(
+            "🚫 Task Cancelled", uikit.note("The active task was stopped."), level=3), client=client)
     elif Queue.pending:
         # Nothing is running, but links are waiting. Saying "no active task"
         # here used to be a dead end — the only way to stop the queue was
         # /cancel_all, which also kills a running task it may have started.
         count = Queue.pending
         Queue.clear()
-        msg = await message.reply_text(
-            f"<b>📭 Queue cleared</b> — {count} waiting task(s) dropped.\n"
-            "<blockquote>Nothing was running, so no download was interrupted.</blockquote>"
-        )
+        msg = await uikit.reply(message, uikit.panel(
+            "📭 Queue Cleared",
+            uikit.note(f"{count} waiting task(s) dropped. Nothing was running, "
+                       "so no download was interrupted."), level=3), client=client)
     else:
-        msg = await message.reply_text("<b>ℹ️ No Active Task To Cancel</b>")
+        msg = await uikit.reply(message, uikit.panel(
+            "ℹ️ Nothing to Cancel", uikit.note("No task is running and the queue is empty."),
+            level=3), client=client)
     await message_deleter(message, msg)
+
 
 # =============================================================================
 # /cancel_all
@@ -60,29 +66,39 @@ async def cancel_all_command(client, message):
 
     if BOT.State.task_going:
         await cancelTask("User cancelled all tasks")
-        msg = await message.reply_text("<b>🚫 All tasks cancelled and queue cleared.</b>")
+        msg = await uikit.reply(message, uikit.panel(
+            "🚫 All Tasks Cancelled",
+            uikit.note("The active task was stopped and the queue is empty."), level=3),
+            client=client)
     else:
-        msg = await message.reply_text("<b>📭 Queue cleared. No active task to cancel.</b>")
+        msg = await uikit.reply(message, uikit.panel(
+            "📭 Queue Cleared", uikit.note("No active task to cancel."), level=3), client=client)
 
     await message_deleter(message, msg)
+
 
 # =============================================================================
 # /admin
 # =============================================================================
+def _allowed_rows():
+    """Allowed-user rows for the /admin card (IDs are numbers, safe to show)."""
+    if not config.ALLOWED_USERS:
+        return uikit.note("No users are allowed yet.")
+    return uikit.kv([(f"User {i}", uikit.code(uid)) for i, uid in enumerate(config.ALLOWED_USERS, 1)])
+
+
 @app.on_message(filters.command("admin") & filters.private)
 async def admin_command(client, message):
     if message.chat.id != OWNER:
         return
 
+    usage = uikit.note("Use <code>/admin add &lt;user_id&gt;</code>, "
+                       "<code>/admin remove &lt;user_id&gt;</code> or <code>/admin list</code>.")
+
     if len(message.command) < 2:
-        users_list = "\n".join([f"• <code>{uid}</code>" for uid in config.ALLOWED_USERS]) or "<code>None</code>"
-        msg = await message.reply_text(
-            f"<b>👥 Admin Panel</b>\n\n"
-            f"<b>Allowed Users:</b>\n{users_list}\n\n"
-            f"<code>/admin add &lt;user_id&gt;</code> — Allow a user\n"
-            f"<code>/admin remove &lt;user_id&gt;</code> — Deny a user\n"
-            f"<code>/admin list</code> — Show allowed users",
-        )
+        msg = await uikit.reply(message, uikit.panel(
+            "👥 Admin Panel", uikit.heading("Allowed users", level=4), _allowed_rows(), usage,
+            level=3), client=client)
         await message_deleter(message, msg)
         return
 
@@ -93,31 +109,33 @@ async def admin_command(client, message):
             new_uid = int(message.command[2])
             if new_uid not in config.ALLOWED_USERS:
                 config.ALLOWED_USERS.append(new_uid)
-                msg = await message.reply_text(f"✅ User <code>{new_uid}</code> added to allowed list ✓")
+                body = uikit.note(f"User {uikit.code(new_uid)} can now use the bot.")
+                title = "✅ User Added"
             else:
-                msg = await message.reply_text(f"ℹ️ User <code>{new_uid}</code> is already allowed")
+                body = uikit.note(f"User {uikit.code(new_uid)} is already allowed.")
+                title = "ℹ️ Already Allowed"
         except ValueError:
-            msg = await message.reply_text("⚠️ Invalid user ID")
-
+            body, title = uikit.note("That is not a valid user ID."), "⚠️ Invalid User ID"
     elif action == "remove" and len(message.command) >= 3:
         try:
             rm_uid = int(message.command[2])
             if rm_uid in config.ALLOWED_USERS:
                 config.ALLOWED_USERS.remove(rm_uid)
-                msg = await message.reply_text(f"✅ User <code>{rm_uid}</code> removed from allowed list ✓")
+                body = uikit.note(f"User {uikit.code(rm_uid)} can no longer use the bot.")
+                title = "✅ User Removed"
             else:
-                msg = await message.reply_text(f"ℹ️ User <code>{rm_uid}</code> is not in the allowed list")
+                body = uikit.note(f"User {uikit.code(rm_uid)} was not in the allowed list.")
+                title = "ℹ️ Not In List"
         except ValueError:
-            msg = await message.reply_text("⚠️ Invalid user ID")
-
+            body, title = uikit.note("That is not a valid user ID."), "⚠️ Invalid User ID"
     elif action == "list":
-        users_list = "\n".join([f"• <code>{uid}</code>" for uid in config.ALLOWED_USERS]) or "<code>None</code>"
-        msg = await message.reply_text(f"<b>👥 Allowed Users:</b>\n{users_list}")
-
+        title, body = "👥 Allowed Users", _allowed_rows()
     else:
-        msg = await message.reply_text("<b>⚠️ Usage:</b> <code>/admin add|remove|list [user_id]</code>")
+        title, body = "⚠️ Admin Usage", usage
 
+    msg = await uikit.reply(message, uikit.panel(title, body, level=3), client=client)
     await message_deleter(message, msg)
+
 
 # =============================================================================
 # /broadcast
@@ -192,6 +210,7 @@ async def broadcast_command(client, message):
 # =============================================================================
 @app.on_message(filters.command("cookies") & filters.private)
 async def cookies_command(client, message):
+    import asyncio
     import subprocess
 
     cookies_file = getattr(config, "YTDL_COOKIES_FILE", "")
@@ -200,49 +219,43 @@ async def cookies_command(client, message):
     file_ok = cookies_file and os.path.isfile(cookies_file)
     uploaded_ok = os.path.isfile(default_path)
 
-    pot_installed = False
-    try:
-        result = subprocess.run(
-            ["pip", "show", "bgutil-ytdlp-pot-provider"],
-            capture_output=True, text=True, timeout=10
-        )
-        pot_installed = result.returncode == 0
-    except Exception:
-        pass
+    def _pot_installed() -> bool:
+        try:
+            result = subprocess.run(
+                ["pip", "show", "bgutil-ytdlp-pot-provider"],
+                capture_output=True, text=True, timeout=10)
+            return result.returncode == 0
+        except Exception:
+            return False
 
-    auth_lines = []
-    if pot_installed:
-        auth_lines.append("✅ <b>Automatic authentication</b> — active")
-    else:
-        auth_lines.append("❌ <b>Automatic authentication</b> — unavailable")
+    # pip can take seconds; run it off the event loop so other commands keep working.
+    pot_installed = await asyncio.to_thread(_pot_installed)
 
+    rows = [("Automatic authentication",
+             "✅ active" if pot_installed else "❌ unavailable")]
     if file_ok:
-        auth_lines.append(f"✅ <b>Cookies file</b> (env) — <code>{cookies_file}</code>")
+        rows.append(("Cookies file (env)", uikit.code(cookies_file)))
     elif uploaded_ok:
-        auth_lines.append(f"✅ <b>Cookies file</b> (uploaded) — <code>{default_path}</code>")
+        rows.append(("Cookies file (uploaded)", uikit.code(default_path)))
     else:
-        auth_lines.append("⚠️ <b>Cookies</b> — not configured (fallback)")
+        rows.append(("Cookies", "⚠️ not configured (fallback)"))
 
-    status = "\n".join(auth_lines)
-
-    text = f"""<b>🍪 Video Site Authentication Status</b>
-
-{status}
-
-<b>─── How It Works ───</b>
-• <b>Automatic authentication</b> — runs in the background
-• <b>Cookies</b> (manual fallback) — only needed if automatic authentication fails
-
-<b>If YouTube Still Fails:</b>
-Upload a <code>cookies.txt</code> file here as a backup:
-1. Install <a href="https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc">Get cookies.txt LOCALLY</a>
-2. Go to <code>youtube.com</code> • click extension • <b>Export</b>
-3. Send the file here
-
-Automatic authentication will retry when it is available."""
-
-    msg = await message.reply_text(text, link_preview_options=types.LinkPreviewOptions(is_disabled=True))
+    body = (
+        uikit.kv(rows)
+        + uikit.heading("How it works", level=4)
+        + uikit.note("Automatic authentication runs in the background. A cookies file is a "
+                     "manual fallback, needed only if automatic authentication fails.")
+        + uikit.heading("If YouTube still fails", level=4)
+        + uikit.note('Upload a <code>cookies.txt</code> file here as a backup. Install '
+                     '<a href="https://chromewebstore.google.com/detail/get-cookiestxt-locally/'
+                     'cclelndahbckbenkjhflpdbgdldlbecc">Get cookies.txt LOCALLY</a>, open '
+                     '<code>youtube.com</code>, click the extension, choose <b>Export</b>, '
+                     'then send the file here.')
+    )
+    msg = await uikit.reply(message, uikit.panel("🍪 Video Site Authentication", body, level=3),
+                            client=client)
     await message_deleter(message, msg)
+
 
 # =============================================================================
 # /setcookies
@@ -252,25 +265,24 @@ async def setcookies_command(client, message):
     if message.chat.id != OWNER:
         return
 
-    text = """<b>🍪 Upload Cookies File</b>
-
-Send me your <code>cookies.txt</code> file <b>as a document</b> (not as text).
-
-<b>Chrome / Edge / Brave:</b>
-1. Install <a href="https://chromewebstore.google.com/detail/get-cookiestxt-locally/cclelndahbckbenkjhflpdbgdldlbecc">Get cookies.txt LOCALLY</a>
-2. Go to <code>youtube.com</code> (make sure you're logged in)
-3. Click extension icon • <b>Export</b> • saves <code>cookies.txt</code>
-4. Upload that file here
-
-<b>Firefox:</b>
-1. Install <a href="https://addons.mozilla.org/en-US/firefox/addon/cookies-txt/">cookies.txt</a>
-2. Go to <code>youtube.com</code> (logged in)
-3. Click extension • <b>Export</b> • upload here
-
-⚠️ <b>Security:</b> Cookies contain your session tokens. The bot stores them locally and never shares them. Delete with <code>/clearcookies</code> if needed."""
-
-    msg = await message.reply_text(text, link_preview_options=types.LinkPreviewOptions(is_disabled=True))
+    link = ('<a href="https://chromewebstore.google.com/detail/get-cookiestxt-locally/'
+            'cclelndahbckbenkjhflpdbgdldlbecc">Get cookies.txt LOCALLY</a>')
+    body = (
+        uikit.note("Send your <code>cookies.txt</code> file <b>as a document</b>, not as text.")
+        + uikit.heading("Chrome, Edge or Brave", level=4)
+        + uikit.note(f"1. Install {link}<br>2. Open <code>youtube.com</code> while logged in"
+                     "<br>3. Click the extension, then <b>Export</b><br>4. Upload that file here")
+        + uikit.heading("Firefox", level=4)
+        + uikit.note('1. Install <a href="https://addons.mozilla.org/en-US/firefox/addon/'
+                     'cookies-txt/">cookies.txt</a><br>2. Open <code>youtube.com</code> while '
+                     'logged in<br>3. Click the extension, then <b>Export</b>, and upload here')
+        + uikit.note("⚠️ Cookies contain your session tokens. The bot stores them locally and "
+                     "never shares them. Delete them with <code>/clearcookies</code>.")
+    )
+    msg = await uikit.reply(message, uikit.panel("🍪 Upload Cookies File", body, level=3),
+                            client=client)
     await message_deleter(message, msg)
+
 
 # =============================================================================
 # /clearcookies
@@ -284,13 +296,19 @@ async def clearcookies_command(client, message):
     if os.path.isfile(cookie_path):
         try:
             os.remove(cookie_path)
-            msg = await message.reply_text("<b>✅ Cookies file deleted.</b>")
+            msg = await uikit.reply(message, uikit.panel(
+                "✅ Cookies Deleted", uikit.note("The saved cookies file was removed."), level=3),
+                client=client)
         except OSError as e:
-            msg = await message.reply_text(f"<b>❌ Failed:</b> <code>{e}</code>")
+            msg = await uikit.reply(message, uikit.error_panel(
+                "The cookies file could not be deleted.", e), client=client)
     else:
-        msg = await message.reply_text("<b>ℹ️ No cookies file to delete.</b>")
+        msg = await uikit.reply(message, uikit.panel(
+            "ℹ️ No Cookies", uikit.note("There is no cookies file to delete."), level=3),
+            client=client)
 
     await message_deleter(message, msg)
+
 
 # =============================================================================
 # /restart
@@ -348,10 +366,11 @@ async def logs_command(client, message):
     log_file = LOG_FILE or str(config.LOGS_PATH / "leechbot.log")
 
     if not os.path.isfile(log_file):
-        msg = await message.reply_text(
-            f"<b>📋 Logs</b>\n\n<code>Log file not found: {log_file}</code>\n\n"
-            "<i>File logging may be disabled (read-only filesystem).</i>",
-        )
+        msg = await uikit.reply(message, uikit.panel(
+            "📋 Logs",
+            uikit.kv([("File", uikit.code(log_file))]),
+            uikit.note("File logging may be disabled (read-only filesystem)."),
+            level=3), client=client)
         await message_deleter(message, msg)
         return
 
@@ -371,32 +390,29 @@ async def logs_command(client, message):
         if not tail_lines:
             tail_lines = ["(log file is empty)"]
 
-        log_text = (
-            f"📋 Last <code>{len(tail_lines)}</code> log lines\n"
-            f"<code>({log_file})</code>\n\n"
-            f"<pre>\n" + "\n".join(tail_lines) + "\n</pre>"
-        )
-
+        # Log lines are raw text: escape them, or a "<" or "&" breaks the HTML.
+        shown = "\n".join(html.escape(line, quote=False) for line in tail_lines)
+        head = uikit.panel(
+            "📋 Recent Logs",
+            uikit.kv([("Lines", uikit.code(len(tail_lines))), ("File", uikit.code(log_file))]),
+            level=3, with_footer=False)
+        log_text = head + f"<pre>{shown}</pre>"
         if len(log_text) > 4000:
-            half = (4000 - 200) // 2
-            log_text = (
-                f"📋 Last <code>{len(tail_lines)}</code> log lines (truncated)\n"
-                f"<code>({log_file})</code>\n\n"
-                f"<pre>\n"
-                + "\n".join(tail_lines[:half // 80])
-                + "\n\n... [truncated] ...\n\n"
-                + "\n".join(tail_lines[-(half // 80):])
-                + "\n</pre>"
-            )
+            # Keep the head and the tail, dropping the middle so the card fits.
+            keep = max(1, (4000 - len(head) - 200) // 2 // 80)
+            shown = ("\n".join(html.escape(l, quote=False) for l in tail_lines[:keep])
+                     + "\n\n… truncated …\n\n"
+                     + "\n".join(html.escape(l, quote=False) for l in tail_lines[-keep:]))
+            log_text = head + f"<pre>{shown}</pre>"
 
-        msg = await message.reply_text(log_text)
+        msg = await uikit.reply(message, log_text, client=client)
         await message_deleter(message, msg)
     except Exception as e:
         logger.error(f"Failed to read log file: {e}")
-        msg = await message.reply_text(
-            f"<b>❌ Error reading logs:</b>\n<code>{e}</code>",
-        )
+        msg = await uikit.reply(message, uikit.error_panel("Could not read the log file.", e),
+                                client=client)
         await message_deleter(message, msg)
+
 
 # =============================================================================
 # /update
@@ -408,23 +424,27 @@ async def update_command(client, message):
     if message.chat.id != OWNER:
         return
 
-    msg = await message.reply_text("<b>🔄 Checking for updates...</b>")
+    msg = await uikit.reply(message, uikit.panel(
+        "🔄 Update", uikit.note("Checking for updates…"), level=3), client=client)
 
     info = check_for_updates()
     version = get_local_version()
     local = info["local"]
 
     if not info["available"]:
-        await msg.edit_text(
-            f"<b>✅ Already up to date!</b>\n\n"
-            f"<b>Version:</b> <code>{version}</code>\n"
-            f"<b>Commit:</b> <code>{local}</code>"
-        )
+        await uikit.edit(msg, uikit.panel(
+            "✅ Already Up To Date",
+            uikit.kv([("Version", uikit.code(version)), ("Commit", uikit.code(local))]),
+            level=3), client=client)
         await message_deleter(message, msg)
         return
 
     changelog = get_changelog_since(local)
-    changelog_text = f"\n\n<b>📋 Changes:</b>\n<pre>\n{changelog[:1500]}\n</pre>" if changelog else ""
+    changelog_text = ""
+    if changelog:
+        # Commit messages are free text: escape them so they cannot break the card.
+        changelog_text = (uikit.heading("Changes", level=4)
+                          + f"<pre>{html.escape(changelog[:1500], quote=False)}</pre>")
 
     keyboard = InlineKeyboardMarkup([
         [
@@ -433,11 +453,11 @@ async def update_command(client, message):
         ]
     ])
 
-    await msg.edit_text(
-        f"<b>🔄 Update Available!</b>\n\n"
-        f"<b>Current:</b> <code>{local}</code>\n"
-        f"<b>Latest:</b> <code>{info['remote']}</code>\n"
-        f"<b>Behind:</b> <code>{info['behind']} commits</code>"
-        f"{changelog_text}",
-        reply_markup=keyboard,
-    )
+    body = uikit.kv([
+        ("Current", uikit.code(local)),
+        ("Latest", uikit.code(info["remote"])),
+        ("Behind", uikit.code(f"{info['behind']} commits")),
+    ]) + changelog_text
+    await uikit.edit(msg, uikit.panel("🔄 Update Available", body, level=3),
+                     client=client, reply_markup=keyboard)
+
