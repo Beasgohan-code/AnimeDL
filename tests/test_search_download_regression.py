@@ -171,7 +171,7 @@ def test_live_search_shows_first_results_without_reordering_indexes(monkeypatch)
             for row in markups[-1].inline_keyboard for button in row
             if getattr(button, "callback_data", None)
         ]
-        assert "anime_ix_0" in callbacks and "anime_ix_1" in callbacks
+        assert "anime_details_ix_0" in callbacks and "anime_details_ix_1" in callbacks
         assert meta["done"] == 2 and meta["outcomes"]["b"] == "1 found"
     finally:
         user_search_results.pop(991, None)

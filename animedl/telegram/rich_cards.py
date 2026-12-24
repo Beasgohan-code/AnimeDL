@@ -653,10 +653,9 @@ def progress_card(title: str, status: str, percent: float = 0, pairs=()) -> str:
 
 
 def result_keyboard(results: list[dict], page: int = 0, *, page_size: int = PAGE_SIZE, query: str = "", notice: str | None = None, caption_safe: bool = False, labeler=None):
-    """Keep global indexes and provide separate details/episode actions.
+    """Keep global indexes; one details button per result.
 
-    The title opens the new rich details card.  The companion Episodes button
-    retains ``anime_ix_*`` so existing messages and download flows keep working.
+    The row opens the rich details card (thumbnail + Browse episodes).
     The same query/notice and content-aware layout are used as ``search_card``.
     """
     pages = search_pages(query, results, page_size=page_size, notice=notice, caption_safe=caption_safe)
@@ -674,9 +673,10 @@ def result_keyboard(results: list[dict], page: int = 0, *, page_size: int = PAGE
             title = str(row.get("title") or row.get("id") or "Untitled").replace("\n", " ")
             label, _ = _compact_display(title, 42)
             label = f"{index + 1}. {label}"
+        # One row per result: the details card carries the thumbnail and the
+        # "Browse episodes" button, so no second per-row button is needed.
         rows.append([
             ui.btn(label, f"anime_details_ix_{index}", icon="ℹ️", color="primary"),
-            ui.btn("Episodes", f"anime_ix_{index}", icon="📺"),
         ])
     nav = []
     if page > 0:

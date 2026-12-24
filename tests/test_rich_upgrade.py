@@ -77,9 +77,10 @@ def test_result_pages_keep_global_callback_indexes_and_escape_titles():
         for button in row
         if getattr(button, "callback_data", None)
     ]
-    assert "anime_ix_8" in callbacks
-    assert "anime_ix_15" in callbacks
-    assert "anime_ix_0" not in callbacks
+    assert "anime_details_ix_8" in callbacks
+    assert "anime_details_ix_15" in callbacks
+    assert "anime_details_ix_0" not in callbacks
+    assert not any(str(d).startswith("anime_ix_") for d in callbacks)
     assert "search_page_2" in callbacks
     assert all(len(str(data).encode()) <= 64 for data in callbacks)
     card = search_card("<query>", rows, page=1)
