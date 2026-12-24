@@ -5,117 +5,115 @@ from animedl.button import Button as InlineKeyboardButton
 from config import *
 from animedl.core.database import db
 from .admin import admin
+import re
+import uikit
+from animedl.telegram.rich_cards import show_card
 
 # ─────────────────────────────────────────────
-#  Force-sub mode callbacks  (was /fsub_mode)
+#  Force-join hub (admin panel → 📡 Force-join)
+#
+#  Every callback here is admin-only.  Before this, the per-channel toggle
+#  callbacks had no admin check, so any user who crafted the callback data
+#  could switch force-join on or off.
 # ─────────────────────────────────────────────
+
+_TOGGLE_RE = re.compile(r"^rfs_toggle_(-?\d+)_(on|off)$")
+
+
+async def _channel_rows(client, channels):
+    """(channel_id, raw title, mode) for every configured force-join channel.
+
+    The raw title is used for button labels (plain text); cards escape it.
+    """
+    rows = []
+    for ch_id in channels:
+        mode = await db.get_channel_mode(ch_id)
+        try:
+            chat = await client.get_chat(ch_id)
+            title = chat.title or str(ch_id)
+        except Exception:
+            title = f"Unavailable ({ch_id})"
+        rows.append((ch_id, title, mode))
+    return rows
+
+
+async def fsub_hub(client):
+    """Return (card_html, markup) for the force-join screen."""
+    channels = await db.show_channels()
+    rows = await _channel_rows(client, channels)
+    enforced = sum(1 for _, _, mode in rows if mode == "on")
+
+    body = uikit.kv([
+        ("Channels", uikit.code(len(rows))),
+        ("Enforced", uikit.code(f"{enforced} of {len(rows)}")),
+    ])
+    body += uikit.note(
+        "🟢 ON: members must join the channel before they can use the bot.\n"
+        "🔴 OFF: the channel stays listed but is not enforced."
+    )
+    buttons = []
+    if rows:
+        body += uikit.heading("📡 Channels", level=4)
+        body += uikit.kv([
+            (f"{'🟢' if mode == 'on' else '🔴'} {uikit.esc(title)}",
+             uikit.code(f"{'ON' if mode == 'on' else 'OFF'} · {ch_id}"))
+            for ch_id, title, mode in rows
+        ])
+        for ch_id, title, mode in rows:
+            new_mode = "off" if mode == "on" else "on"
+            short = title[:22]
+            label = (f"🔴 Turn OFF · {short}" if mode == "on"
+                     else f"🟢 Turn ON · {short}")
+            buttons.append([InlineKeyboardButton(label, callback_data=f"rfs_toggle_{ch_id}_{new_mode}")])
+    else:
+        body += uikit.note("No force-join channels yet. Add one to start enforcing.")
+
+    buttons.append([
+        InlineKeyboardButton("➕ Add channel", callback_data="admin_addchnl_prompt"),
+        InlineKeyboardButton("➖ Remove channel", callback_data="admin_delchnl_prompt"),
+    ])
+    buttons.append([InlineKeyboardButton("📜 List channels", callback_data="admin_listchnl")])
+    buttons.append([InlineKeyboardButton("⬅️ Dashboard", callback_data="admin_panel")])
+    return uikit.panel("📡 Force-join", body, level=3), InlineKeyboardMarkup(buttons)
+
 
 @Client.on_callback_query(filters.regex("^fsub_mode$") & admin)
 async def cb_fsub_mode(client: Client, callback_query):
-    channels = await db.show_channels()
-    if not channels:
-        return await callback_query.answer("❌ ɴᴏ ꜰᴏʀᴄᴇ-ꜱᴜʙ ᴄʜᴀɴɴᴇʟꜱ ꜰᴏᴜɴᴅ.", show_alert=True)
-
-    buttons = []
-    for ch_id in channels:
-        try:
-            chat   = await client.get_chat(ch_id)
-            mode   = await db.get_channel_mode(ch_id)
-            status = "🟢" if mode == "on" else "🔴"
-            buttons.append([InlineKeyboardButton(f"{status} {chat.title}", callback_data=f"rfs_ch_{ch_id}")])
-        except:
-            buttons.append([InlineKeyboardButton(f"⚠️ {ch_id} (ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ)", callback_data=f"rfs_ch_{ch_id}")])
-
-    buttons.append([InlineKeyboardButton("ᴄʟᴏꜱᴇ ✖️", callback_data="adl_close")])
-    await callback_query.edit_message_text(
-        "<b>⚡ ꜱᴇʟᴇᴄᴛ ᴀ ᴄʜᴀɴɴᴇʟ ᴛᴏ ᴛᴏɢɢʟᴇ ꜰᴏʀᴄᴇ-ꜱᴜʙ ᴍᴏᴅᴇ:</b>",
-        reply_markup=InlineKeyboardMarkup(buttons),
-        link_preview_options=LinkPreviewOptions(is_disabled=True)
-    )
+    html_text, markup = await fsub_hub(client)
+    await show_card(client, callback_query, html_text, markup)
 
 
-@Client.on_callback_query(filters.regex("^rfs_ch_"))
+@Client.on_callback_query(filters.regex("^fsub_back$") & admin)
+async def cb_fsub_back(client: Client, callback_query):
+    html_text, markup = await fsub_hub(client)
+    await show_card(client, callback_query, html_text, markup)
+
+
+# Older buttons pointed at a per-channel screen; it is now the hub itself.
+@Client.on_callback_query(filters.regex(r"^rfs_ch_") & admin)
 async def cb_rfs_channel(client: Client, callback_query):
-    cid = int(callback_query.data.split("_")[2])
-    try:
-        chat     = await client.get_chat(cid)
-        mode     = await db.get_channel_mode(cid)
-        status   = "ON" if mode == "on" else "OFF"
-        new_mode = "off" if mode == "on" else "on"
-        buttons  = [
-            [InlineKeyboardButton(
-                f"ꜰᴏʀᴄᴇꜱᴜʙ ᴍᴏᴅᴇ {'OFF' if mode == 'on' else 'ON'}",
-                callback_data=f"rfs_toggle_{cid}_{new_mode}"
-            )],
-            [InlineKeyboardButton("ʙᴀᴄᴋ", callback_data="fsub_back")]
-        ]
-        await callback_query.message.edit_text(
-            f"<b>ᴄʜᴀɴɴᴇʟ:</b> {chat.title}\n<b>ᴄᴜʀʀᴇɴᴛ ꜰᴏʀᴄᴇ-ꜱᴜʙ ᴍᴏᴅᴇ:</b> {status}",
-            reply_markup=InlineKeyboardMarkup(buttons),
-            parse_mode=ParseMode.HTML
-        )
-    except Exception:
-        await callback_query.answer("ꜰᴀɪʟᴇᴅ ᴛᴏ ꜰᴇᴛᴄʜ ᴄʜᴀɴɴᴇʟ ɪɴꜰᴏ", show_alert=True)
+    html_text, markup = await fsub_hub(client)
+    await show_card(client, callback_query, html_text, markup)
 
 
-@Client.on_callback_query(filters.regex("^rfs_toggle_"))
+@Client.on_callback_query(filters.regex(r"^rfs_toggle_") & admin)
 async def cb_rfs_toggle(client: Client, callback_query):
-    parts    = callback_query.data.split("_")[2:]
-    cid      = int(parts[0])
-    action   = parts[1]
-    mode     = "on" if action == "on" else "off"
+    match = _TOGGLE_RE.match(callback_query.data or "")
+    if not match:
+        return await callback_query.answer("Unknown action", show_alert=True)
+    cid, mode = int(match.group(1)), match.group(2)
+
+    # Only channels already in the force-join list can be changed.
+    if cid not in await db.show_channels():
+        return await callback_query.answer("That channel is not in the force-join list.", show_alert=True)
+    if getattr(db, "fsub_data", None) is None:
+        return await callback_query.answer("Force-join needs MongoDB; try again later.", show_alert=True)
 
     await db.set_channel_mode(cid, mode)
-    await callback_query.answer(f"ꜰᴏʀᴄᴇ-ꜱᴜʙ ꜱᴇᴛ ᴛᴏ {'ON' if mode == 'on' else 'OFF'}")
+    await callback_query.answer(f"Force-join {'ON' if mode == 'on' else 'OFF'}")
+    html_text, markup = await fsub_hub(client)
+    await show_card(client, callback_query, html_text, markup)
 
-    chat     = await client.get_chat(cid)
-    status   = "ON" if mode == "on" else "OFF"
-    new_mode = "off" if mode == "on" else "on"
-    buttons  = [
-        [InlineKeyboardButton(
-            f"ꜰᴏʀᴄᴇꜱᴜʙ ᴍᴏᴅᴇ {'OFF' if mode == 'on' else 'ON'}",
-            callback_data=f"rfs_toggle_{cid}_{new_mode}"
-        )],
-        [InlineKeyboardButton("ʙᴀᴄᴋ", callback_data="fsub_back")]
-    ]
-    await callback_query.message.edit_text(
-        f"<b>ᴄʜᴀɴɴᴇʟ:</b> {chat.title}\n<b>ᴄᴜʀʀᴇɴᴛ ꜰᴏʀᴄᴇ-ꜱᴜʙ ᴍᴏᴅᴇ:</b> {status}",
-        reply_markup=InlineKeyboardMarkup(buttons),
-        parse_mode=ParseMode.HTML
-    )
-
-
-@Client.on_callback_query(filters.regex("^fsub_back$"))
-async def cb_fsub_back(client: Client, callback_query):
-    channels = await db.show_channels()
-    buttons  = []
-    for cid in channels:
-        try:
-            chat   = await client.get_chat(cid)
-            mode   = await db.get_channel_mode(cid)
-            status = "✅" if mode == "on" else "❌"
-            buttons.append([InlineKeyboardButton(f"{status} {chat.title}", callback_data=f"rfs_ch_{cid}")])
-        except Exception:
-            continue
-
-    if not buttons:
-        # The admin-only "add channel" prompt would be a dead tap for
-        # non-admins, so only offer it inside an admin-gated flow.
-        is_admin = (callback_query.from_user.id == OWNER_ID
-                    or await db.is_admin(callback_query.from_user.id))
-        if is_admin:
-            buttons.append([InlineKeyboardButton("➕ ᴀᴅᴅ ᴀ ᴄʜᴀɴɴᴇʟ",
-                                                 callback_data="admin_addchnl_prompt")])
-        else:
-            buttons.append([InlineKeyboardButton("ɴᴏ ᴄʜᴀɴɴᴇʟꜱ ᴀᴅᴅᴇᴅ ʏᴇᴛ",
-                                                 callback_data="adl_close")])
-
-    await callback_query.message.edit_text(
-        "ꜱᴇʟᴇᴄᴛ ᴀ ᴄʜᴀɴɴᴇʟ ᴛᴏ ᴛᴏɢɢʟᴇ ɪᴛꜱ ꜰᴏʀᴄᴇ-ꜱᴜʙ ᴍᴏᴅᴇ:",
-        reply_markup=InlineKeyboardMarkup(
-            buttons + [[InlineKeyboardButton("ᴄʟᴏꜱᴇ", callback_data="adl_close")]]
-        )
-    )
 
 # ─────────────────────────────────────────────
 #  Chat member events

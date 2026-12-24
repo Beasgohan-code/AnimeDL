@@ -1,5 +1,6 @@
 import re
 import time
+import html as _html
 import asyncio
 from datetime import date, timedelta
 
@@ -118,42 +119,51 @@ async def cb_admin_panel(client: Client, callback_query):
     total_users = await db.total_users_count()
     end_t       = time.time()
 
-    uptime      = time.strftime("%Hʜ%Mᴍ%Sꜱ", time.gmtime(time.time() - BOT_START_TIME))
+    uptime      = time.strftime("%Hh %Mm %Ss", time.gmtime(time.time() - BOT_START_TIME))
     ping        = (end_t - start_t) * 1000
+
+    try:
+        fsub_count = len(await db.show_channels())
+    except Exception:
+        fsub_count = 0
 
     buttons = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("🚫 ʙᴀɴ",           callback_data="admin_ban_prompt"),
-            InlineKeyboardButton("✅ ᴜɴʙᴀɴ",         callback_data="admin_unban_prompt")
+            InlineKeyboardButton("🚫 Ban user", callback_data="admin_ban_prompt"),
+            InlineKeyboardButton("✅ Unban user", callback_data="admin_unban_prompt"),
         ],
         [
-            InlineKeyboardButton("📋 ʙᴀɴ ʟɪꜱᴛ",      callback_data="admin_banned_list"),
-            InlineKeyboardButton("📡 ꜰꜱᴜʙ",          callback_data="fsub_mode")
+            InlineKeyboardButton("📋 Ban list", callback_data="admin_banned_list"),
+            InlineKeyboardButton("📢 Broadcast", callback_data="admin_broadcast"),
         ],
         [
-            InlineKeyboardButton("📢 ʙʀᴏᴀᴅᴄᴀꜱᴛ",    callback_data="admin_broadcast"),
-            InlineKeyboardButton("📊 ꜱᴛᴀᴛꜱ",         callback_data="admin_stats")
+            InlineKeyboardButton("📡 Force-join", callback_data="fsub_mode"),
+            InlineKeyboardButton("📊 Stats", callback_data="admin_stats"),
         ],
         [
-            InlineKeyboardButton("➕ ᴀᴅᴅ ᴄʜᴀɴɴᴇʟ",   callback_data="admin_addchnl_prompt"),
-            InlineKeyboardButton("➖ ᴅᴇʟ ᴄʜᴀɴɴᴇʟ",   callback_data="admin_delchnl_prompt")
+            InlineKeyboardButton("➕ Add channel", callback_data="admin_addchnl_prompt"),
+            InlineKeyboardButton("➖ Remove channel", callback_data="admin_delchnl_prompt"),
         ],
-        [InlineKeyboardButton("📜 ʟɪꜱᴛ ᴄʜᴀɴɴᴇʟꜱ",  callback_data="admin_listchnl")],
-        [InlineKeyboardButton("❌ ᴄʟᴏꜱᴇ",            callback_data="adl_close"),
-         InlineKeyboardButton("⬅️ ʙᴀᴄᴋ",  callback_data="start")]
+        [InlineKeyboardButton("📜 List channels", callback_data="admin_listchnl")],
+        [
+            InlineKeyboardButton("❌ Close", callback_data="adl_close"),
+            InlineKeyboardButton("⬅️ Back", callback_data="start"),
+        ],
     ])
     import uikit
     body = (
-        uikit.note("Welcome to the admin dashboard. Choose a moderation or statistics action below.")
-        + uikit.kv([
+        uikit.kv([
             ("Uptime", uikit.code(uptime)),
             ("Ping", uikit.code(f"{ping:.3f} ms")),
             ("Users", uikit.code(total_users)),
+            ("Force-join", uikit.code(f"{fsub_count} channel(s)")),
         ])
-        + uikit.details(
-            "How to use",
-            uikit.note("Ban/unban by user ID · broadcast to users · manage force-sub channels · view stats."),
-        )
+        + uikit.heading("🛡 Moderation", level=4)
+        + uikit.note("Ban or unban users by ID, and review the ban list.")
+        + uikit.heading("📡 Force-join", level=4)
+        + uikit.note("Turn force-join on or off per channel, add or remove channels, and list them.")
+        + uikit.heading("📣 Tools", level=4)
+        + uikit.note("Broadcast to every user, and view bot statistics.")
     )
     await _edit_admin(client, callback_query, body, reply_markup=buttons, title="⚙️ Admin panel")
 
@@ -344,7 +354,7 @@ async def handle_admin_states(client: Client, message: Message):
                 chat = await client.get_chat(channel_id)
                 await message.reply(
                     f"<b>ᴄʜᴀɴɴᴇʟ ᴀʟʀᴇᴀᴅʏ ᴇxɪꜱᴛꜱ:</b>\n"
-                    f"<b>ɴᴀᴍᴇ:</b> {chat.title}\n<b>ɪᴅ:</b> <code>{channel_id}</code>"
+                    f"<b>ɴᴀᴍᴇ:</b> {_html.escape(chat.title or '')}\n<b>ɪᴅ:</b> <code>{channel_id}</code>"
                 )
             except:
                 await message.reply(
@@ -374,7 +384,7 @@ async def handle_admin_states(client: Client, message: Message):
             await db.add_fsub_channel(channel_id)
             await message.reply(
                 f"<b>✅ ꜰᴏʀᴄᴇ-ꜱᴜʙ ᴄʜᴀɴɴᴇʟ ᴀᴅᴅᴇᴅ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ!</b>\n\n"
-                f"<b>ɴᴀᴍᴇ:</b> <a href='{link}'>{chat.title}</a>\n"
+                f"<b>ɴᴀᴍᴇ:</b> <a href='{link}'>{_html.escape(chat.title or '')}</a>\n"
                 f"<b>ɪᴅ:</b> <code>{channel_id}</code>",
                 link_preview_options=LinkPreviewOptions(is_disabled=True)
             )
@@ -415,7 +425,7 @@ async def handle_admin_states(client: Client, message: Message):
             try:
                 chat = await client.get_chat(ch_id)
                 await message.reply(
-                    f"<b>✅ ᴄʜᴀɴɴᴇʟ ʀᴇᴍᴏᴠᴇᴅ:</b>\n<b>ɴᴀᴍᴇ:</b> {chat.title}\n<b>ɪᴅ:</b> <code>{ch_id}</code>"
+                    f"<b>✅ ᴄʜᴀɴɴᴇʟ ʀᴇᴍᴏᴠᴇᴅ:</b>\n<b>ɴᴀᴍᴇ:</b> {_html.escape(chat.title or '')}\n<b>ɪᴅ:</b> <code>{ch_id}</code>"
                 )
             except:
                 await message.reply(f"<b>✅ ᴄʜᴀɴɴᴇʟ ʀᴇᴍᴏᴠᴇᴅ:</b> <code>{ch_id}</code>")
@@ -423,7 +433,7 @@ async def handle_admin_states(client: Client, message: Message):
             try:
                 chat = await client.get_chat(ch_id)
                 await message.reply(
-                    f"<b>❌ ᴄʜᴀɴɴᴇʟ ɴᴏᴛ ꜰᴏᴜɴᴅ ɪɴ ꜰᴏʀᴄᴇ-ꜱᴜʙ ʟɪꜱᴛ:</b>\n<b>ɴᴀᴍᴇ:</b> {chat.title}\n<b>ɪᴅ:</b> <code>{ch_id}</code>"
+                    f"<b>❌ ᴄʜᴀɴɴᴇʟ ɴᴏᴛ ꜰᴏᴜɴᴅ ɪɴ ꜰᴏʀᴄᴇ-ꜱᴜʙ ʟɪꜱᴛ:</b>\n<b>ɴᴀᴍᴇ:</b> {_html.escape(chat.title or '')}\n<b>ɪᴅ:</b> <code>{ch_id}</code>"
                 )
             except:
                 await message.reply(f"<b>❌ ᴄʜᴀɴɴᴇʟ ɴᴏᴛ ꜰᴏᴜɴᴅ ɪɴ ꜰᴏʀᴄᴇ-ꜱᴜʙ ʟɪꜱᴛ:</b> <code>{ch_id}</code>")
@@ -535,27 +545,37 @@ async def cb_delchnl_prompt(client: Client, callback_query):
 
 @Client.on_callback_query(filters.regex("^admin_listchnl$") & admin)
 async def cb_listchnl(client: Client, callback_query):
+    import uikit
     channels = await db.show_channels()
     if not channels:
-        return await callback_query.answer("❌ Nᴏ ғᴏʀᴄᴇ-sᴜʙ ᴄʜᴀɴɴᴇʟs ғᴏᴜɴᴅ.", show_alert=True)
+        return await callback_query.answer("No force-join channels yet.", show_alert=True)
 
-    result = "≡ <b>Fsᴜʙ Cʜᴀɴɴᴇʟs:</b>\n<blockquote>"
+    rows = []
     for ch_id in channels:
         try:
-            chat   = await client.get_chat(ch_id)
-            link   = chat.invite_link or await client.export_chat_invite_link(chat.id)
-            result += f"<b>✦</b> <a href='{link}'>{chat.title}</a> [<code>{ch_id}</code>]\n"
+            chat = await client.get_chat(ch_id)
         except Exception:
-            result += f"<b>✦</b> <code>{ch_id}</code> — ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ\n"
-    result += "</blockquote>"
+            rows.append(("Unavailable", uikit.code(ch_id)))
+            continue
+        # A missing invite link must not hide a channel that does exist.
+        link = chat.invite_link
+        if not link:
+            try:
+                link = await client.export_chat_invite_link(chat.id)
+            except Exception:
+                link = None
+        name = uikit.esc(chat.title or str(ch_id))
+        label = f'<a href="{_html.escape(link, quote=True)}">{name}</a>' if link else name
+        rows.append((label, uikit.code(ch_id)))
 
+    body = uikit.kv(rows)
     await _edit_admin(
-        client, callback_query, result,
-        link_preview_options=LinkPreviewOptions(is_disabled=True),
+        client, callback_query, body,
         reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("⬅️ ʙᴀᴄᴋ", callback_data="admin_panel")]
+            [InlineKeyboardButton("⬅️ Back", callback_data="fsub_mode")],
+            [InlineKeyboardButton("🏠 Dashboard", callback_data="admin_panel")],
         ]),
-        title="📋 Moderation list",
+        title="📜 Force-join channels",
     )
 
 
