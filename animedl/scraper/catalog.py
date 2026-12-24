@@ -700,7 +700,8 @@ def _quality_format(quality: str) -> str:
 
 
 def _is_direct_file(url: str) -> bool:
-    return urlsplit(url).path.lower().endswith((".mp4", ".webm", ".mkv", ".mov", ".avi"))
+    path = urlsplit(url).path.rstrip("/").lower()
+    return path.endswith((".mp4", ".webm", ".mkv", ".mov", ".avi", ".m4v", ".flv", ".ts"))
 
 
 def _aria2_download(url: str, folder: Path, headers: dict[str, str],
@@ -710,7 +711,7 @@ def _aria2_download(url: str, folder: Path, headers: dict[str, str],
     if not executable or not _is_direct_file(url):
         return None
     folder.mkdir(parents=True, exist_ok=True)
-    suffix = Path(urlsplit(url).path).suffix or ".mp4"
+    suffix = Path(urlsplit(url).path.rstrip("/")).suffix or ".mp4"
     output = folder / f"video{suffix}"
     command = [
         executable, "--continue=true", "--allow-overwrite=true",
@@ -744,7 +745,7 @@ def _requests_download(url: str, folder: Path, headers: dict[str, str],
         return None
     import requests
     folder.mkdir(parents=True, exist_ok=True)
-    suffix = Path(urlsplit(url).path).suffix or ".mp4"
+    suffix = Path(urlsplit(url).path.rstrip("/")).suffix or ".mp4"
     output = folder / f"video{suffix}"
     merged = dict(HEADERS)
     merged.update({k: v for k, v in (headers or {}).items() if v})
@@ -774,17 +775,91 @@ def _requests_download(url: str, folder: Path, headers: dict[str, str],
     return output
 
 
-def _ffmpeg_download(url: str, folder: Path) -> Path | None:
+def _curl_stream_download(url: str, folder: Path, headers: dict[str, str],
+                          progress: Callable[[dict], None] | None = None) -> Path | None:
+    """Browser-fingerprint streaming fallback for hotlink/TLS-protected files."""
+    if not _is_direct_file(url):
+        return None
+    from curl_cffi import requests as curl_requests
+    folder.mkdir(parents=True, exist_ok=True)
+    suffix = Path(urlsplit(url).path.rstrip("/")).suffix or ".mp4"
+    output = folder / f"video{suffix}"
+    merged = dict(HEADERS)
+    merged.update({k: v for k, v in (headers or {}).items() if v})
+    if progress:
+        progress({"status": "Downloading with browser profile", "title": url})
+    try:
+        with curl_requests.get(url, headers=merged, stream=True, timeout=(10, 60),
+                               impersonate="chrome124") as response:
+            if response.status_code != 200:
+                raise RuntimeError(f"HTTP {response.status_code}")
+            total = int(response.headers.get("Content-Length") or 0)
+            done = 0
+            with open(output, "wb") as handle:
+                for chunk in response.iter_content(1024 * 256):
+                    if not chunk:
+                        continue
+                    handle.write(chunk)
+                    done += len(chunk)
+                    if progress:
+                        percent = (done / total * 100) if total else 0
+                        progress({"percent": f"{percent:.1f}%", "downloaded": str(done),
+                                  "total": str(total), "title": url})
+    except Exception as exc:
+        raise RuntimeError(f"browser-profile download failed: {exc}") from exc
+    if not output.exists() or output.stat().st_size <= 1024:
+        raise RuntimeError("browser-profile download produced no data")
+    if progress:
+        progress({"finished": True, "filename": str(output), "title": url})
+    return output
+
+
+def _ffmpeg_download(url: str, folder: Path, headers: dict[str, str] | None = None,
+                     progress: Callable[[dict], None] | None = None) -> Path | None:
     executable = shutil.which("ffmpeg")
     if not executable or not any(marker in url.lower() for marker in (".m3u8", ".mpd")):
         return None
     folder.mkdir(parents=True, exist_ok=True)
     output = folder / "video.mp4"
-    result = subprocess.run([executable, "-y", "-loglevel", "error", "-i", url,
-                             "-c", "copy", str(output)], capture_output=True, timeout=900)
+    command = [executable, "-y", "-loglevel", "error",
+               "-reconnect", "1", "-reconnect_streamed", "1",
+               "-reconnect_delay_max", "5"]
+    merged = {k: v for k, v in (headers or {}).items() if v}
+    if merged:
+        command.extend(["-headers", "".join(f"{k}: {v}\r\n" for k, v in merged.items())])
+    command.extend(["-i", url, "-c", "copy", str(output)])
+    if progress:
+        progress({"status": "Downloading HLS stream", "title": url})
+    result = subprocess.run(command, capture_output=True, timeout=900)
     if result.returncode != 0 or not output.exists() or output.stat().st_size <= 1024:
         raise RuntimeError("ffmpeg could not download the HLS stream")
+    if progress:
+        progress({"finished": True, "filename": str(output), "title": url})
     return output
+
+
+def _nm3u8dl_download(url: str, folder: Path) -> Path | None:
+    """DASH/HLS fallback through N_m3u8DL-RE when the binary is installed."""
+    executable = shutil.which("N_m3u8DL-RE")
+    if not executable:
+        local = Path("binary/N_m3u8DL-RE")
+        executable = str(local) if local.exists() else None
+    if not executable or not any(m in url.lower() for m in (".m3u8", ".mpd")):
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        result = subprocess.run(
+            [executable, url, "--save-dir", str(folder), "--save-name", "video",
+             "--auto-select", "--download-retry-count", "5", "--no-log"],
+            capture_output=True, timeout=900,
+        )
+    except Exception as exc:
+        raise RuntimeError(f"N_m3u8DL-RE failed: {exc}") from exc
+    candidates = [p for p in folder.iterdir() if p.is_file() and p.stat().st_size > 1024
+                  and p.suffix.lower() in (".mp4", ".mkv", ".ts", ".m4s")]
+    if result.returncode != 0 or not candidates:
+        raise RuntimeError("N_m3u8DL-RE could not download the stream")
+    return max(candidates, key=lambda p: p.stat().st_size)
 
 
 def _download_blocking(url: str, folder: Path, quality: str, headers: dict[str, str],
@@ -802,14 +877,26 @@ def _download_blocking(url: str, folder: Path, quality: str, headers: dict[str, 
             if direct:
                 return direct
         except Exception as exc:
-            log.debug("Direct stream failed; trying yt-dlp: %r", exc)
-    if any(marker in url.lower() for marker in (".m3u8", ".mpd")):
+            log.debug("Direct stream failed; trying browser profile: %r", exc)
         try:
-            direct = _ffmpeg_download(url, folder)
+            direct = _curl_stream_download(url, folder, headers, progress)
             if direct:
                 return direct
         except Exception as exc:
-            log.debug("ffmpeg HLS download failed; trying yt-dlp: %r", exc)
+            log.debug("Browser profile stream failed; trying yt-dlp: %r", exc)
+    if any(marker in url.lower() for marker in (".m3u8", ".mpd")):
+        try:
+            direct = _ffmpeg_download(url, folder, headers, progress)
+            if direct:
+                return direct
+        except Exception as exc:
+            log.debug("ffmpeg HLS download failed; trying N_m3u8DL-RE: %r", exc)
+        try:
+            direct = _nm3u8dl_download(url, folder)
+            if direct:
+                return direct
+        except Exception as exc:
+            log.debug("N_m3u8DL-RE failed; trying yt-dlp: %r", exc)
     try:
         import yt_dlp
     except ImportError as exc:
@@ -865,10 +952,19 @@ async def download_episode(sid: str, episode: str, quality: str = "auto", title:
         root = Path("downloads")
     folder = root / re.sub(r"[^A-Za-z0-9_.-]", "_", f"{sid}_{episode}")[:140]
     errors = []
-    for url in sources[:8]:
+    site = anime_sites.SITES.get(str(sid).split(":", 1)[0])
+    base_ref = (getattr(site, "base_url", "") or "") if site else ""
+    for url in sources[:12]:
         try:
             headers = dict(HEADERS)
-            headers["Referer"] = url if not urlsplit(url).path.endswith((".mp4", ".m3u8", ".webm")) else ""
+            direct_url = urlsplit(url).path.rstrip("/").lower().endswith(
+                (".mp4", ".m3u8", ".webm", ".mpd", ".mkv", ".m4v", ".flv", ".ts"))
+            headers["Referer"] = base_ref or ("" if direct_url else url)
+            if base_ref:
+                try:
+                    headers["Origin"] = base_ref.rstrip("/")
+                except Exception:
+                    pass
             return await asyncio.to_thread(_download_blocking, url, folder, quality, headers, progress)
         except Exception as exc:
             errors.append(str(exc))
@@ -884,7 +980,7 @@ def engine_status() -> list[dict[str, Any]]:
         {"name": "gallery-dl", "installed": bool(shutil.which("gallery-dl") or _python_module("gallery_dl")), "mode": "image galleries and albums"},
         {"name": "curl_cffi", "installed": _python_module("curl_cffi"), "mode": "browser TLS fingerprint fallback"},
         {"name": "FFmpeg", "installed": bool(shutil.which("ffmpeg")), "mode": "HLS remux and MP4/MKV output"},
-        {"name": "N_m3u8DL-RE", "installed": Path("binary/N_m3u8DL-RE").exists(), "mode": "legacy scrapers"},
+        {"name": "N_m3u8DL-RE", "installed": bool(shutil.which("N_m3u8DL-RE")) or Path("binary/N_m3u8DL-RE").exists(), "mode": "HLS/DASH fallback"},
     ]
 
 

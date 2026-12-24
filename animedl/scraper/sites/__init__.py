@@ -126,6 +126,14 @@ from . import site_hmvmania as _module_hmvmania
 from . import site_underhentai as _module_underhentai
 from . import site_allporncomic as _module_allporncomic
 from . import site_mangahub as _module_mangahub
+from . import site_hentai4k as _module_hentai4k
+from . import site_hentaisea as _module_hentaisea
+from . import site_hhaven_me as _module_hhaven_me
+from . import site_hentai_stream as _module_hentai_stream
+from . import site_hentaivideo_tv as _module_hentaivideo_tv
+from . import site_hqhentai as _module_hqhentai
+from . import site_hentaihd as _module_hentaihd
+from . import site_hanime_moe as _module_hanime_moe
 from . import site_htv as _module_htv
 from . import site_hentaiok as _module_hentaiok
 from . import site_hplay as _module_hplay
@@ -276,6 +284,14 @@ MODULES = [
     _module_underhentai,
     _module_allporncomic,
     _module_mangahub,
+    _module_hentai4k,
+    _module_hentaisea,
+    _module_hhaven_me,
+    _module_hentai_stream,
+    _module_hentaivideo_tv,
+    _module_hqhentai,
+    _module_hentaihd,
+    _module_hanime_moe,
     _module_htv,
     _module_hentaiok,
     _module_hplay,

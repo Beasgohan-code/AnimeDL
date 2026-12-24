@@ -157,13 +157,13 @@ _JUNK_TOKENS = ("trailer", "preview", "_snapshot", "poster", "sample", "sprite")
 
 _MEDIA_EXTS = (".m3u8", ".mp4", ".webm")
 
-_RX_M3U8 = re.compile(r"(?:https?:)?//[^\s\"'<>]+?\.m3u8(?:\?[^\s\"'<>]*)?(?=[\"'\s<>)]|$)")
+_RX_M3U8 = re.compile(r"(?:https?:)?//[^\s\"'<>]+?\.m3u8(?:/)?(?:\?[^\s\"'<>]*)?(?=[\"'\s<>)]|$)")
 
-_RX_MP4 = re.compile(r"(?:https?:)?//[^\s\"'<>]+?\.mp4(?:\?[^\s\"'<>]*)?(?=[\"'\s<>)]|$)")
+_RX_MP4 = re.compile(r"(?:https?:)?//[^\s\"'<>]+?\.mp4(?:/)?(?:\?[^\s\"'<>]*)?(?=[\"'\s<>)]|$)")
 
-_RX_WEBM = re.compile(r"(?:https?:)?//[^\s\"'<>]+?\.webm(?:\?[^\s\"'<>]*)?(?=[\"'\s<>)]|$)")
+_RX_WEBM = re.compile(r"(?:https?:)?//[^\s\"'<>]+?\.webm(?:/)?(?:\?[^\s\"'<>]*)?(?=[\"'\s<>)]|$)")
 
-_RX_REL_MEDIA = re.compile(r"[\"'](\/(?!\/)[^\"'\s<>]+?\.(?:m3u8|mp4|webm)(?:\?[^\"'\s<>]*)?)[\"']")
+_RX_REL_MEDIA = re.compile(r"[\"'](\/(?!\/)[^\"'\s<>]+?\.(?:m3u8|mp4|webm)(?:/)?(?:\?[^\"'\s<>]*)?)[\"']")
 
 _PACKED_RX = re.compile(r"\}\(\s*'(?P<p>(?:\\.|[^'\\])*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'(?P<s>(?:\\.|[^'\\])*)'\.split\('\|'\)")
 
@@ -310,6 +310,17 @@ def _streams_from_html(html: str, page_url: str = "") -> list[str]:
                 add(direct, v)
 
     # iframes (embed players) — skip ad/analytics widgets
+    # Some themes keep the player tag inside a JavaScript template string, so
+    # BeautifulSoup never sees an <iframe> element.  Scan the raw HTML too.
+    for m in re.finditer(r'<iframe[^>]+?(?:src|data-src)\s*=\s*["\']([^"\']+)["\']', html, re.I):
+        u = m.group(1)
+        low = u.lower()
+        if not u or any(x in low for x in ("googletagmanager", "doubleclick", "discord", "facebook", "magsrv")):
+            continue
+        host = urlsplit(u if "://" in u else "https:" + u if u.startswith("//") else u).netloc.lower()
+        if any(x in host for x in _AD_HOSTS) or "ads" in host.split(".")[0]:
+            continue
+        add(embeds, u)
     for tag in soup.select("iframe[src], iframe[data-src]"):
         u = tag.get("src") or tag.get("data-src") or ""
         low = u.lower()
@@ -1839,6 +1850,14 @@ _mk("hmvmania", "HMV Mania", True, _hmvmania_search, _hmvmania_series),
 _mk("underhentai", "UnderHentai", True, _underhentai_search, _underhentai_series),
 _generic_site("allporncomic", "AllPornComic", "https://allporncomic.com", "/?s={q}", "/porncomic/[a-z0-9-]+/?$", adult=True),
 _generic_site("mangahub", "MangaHub", "https://mangahub.io", "/search?q={q}", "/manga/[a-z0-9-]+", adult=True),
+_generic_site("hentai4k", "Hentai4K", "https://hentai4k.com", "/?s={q}", r"/video/[0-9]+/[a-z0-9-]+", adult=True),
+_generic_site("hentaisea", "HentaiSea", "https://hentaisea.com", "/search?q={q}", r"/video/[a-z0-9-]+", adult=True),
+_generic_site("hhaven_me", "HentaiHaven.me", "https://v2.hentaihaven.me", "/?s={q}", r"/hentai/[a-z0-9-]+", adult=True),
+_generic_site("hentai_stream", "Hentai.stream", "https://hentai.stream", "/?s={q}", r"/video/[a-z0-9-]+", adult=True),
+_generic_site("hentaivideo_tv", "HentaiVideo.tv", "https://www.hentaivideo.tv", "/?s={q}", r"hentaivideo\.tv/[a-z0-9]+-[a-z0-9-]+/?$", adult=True),
+_generic_site("hqhentai", "HQHentai", "https://hqhentai.net", "/?s={q}", r"hqhentai\.net/(?!busca)[a-z0-9]+-[a-z0-9-]+/?$", adult=True),
+_generic_site("hentaihd", "HentaiHD", "https://hentaihd.net", "/?s={q}", r"/anime/[a-z0-9-]+/?$", adult=True),
+_generic_site("hanime_moe", "Hanime.moe", "https://hanime.moe", "/?s={q}", r"/series/[a-z0-9-]+", adult=True),
 _generic_site("htv", "Hentai.tv", "https://hentai.tv", "/?s={q}", r"/video|/watch|/hentai/", adult=True),
 _generic_site("hentaiok", "HentaiOk", "https://hentaiok.com", "/?s={q}", r"/[a-z0-9-]+$", adult=True),
 _generic_site("hplay", "HentaiPlay", "https://hentaiplay.net", "/?s={q}", r"/hentai/", adult=True),
