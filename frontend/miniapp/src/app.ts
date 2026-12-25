@@ -43,7 +43,7 @@ interface SearchResult { id: string; title: string; source: string; type: string
 interface Episode { index: number; number: string; title: string }
 interface Details { description: string; status: string; type: string; year: string; score: string; source: string; genres: string[] }
 interface SeriesResponse { ok: boolean; title: string; cover: string; adult: boolean; details: Details; episode_count: number; episodes: Episode[] }
-interface DownloadLinkResponse { ok: boolean; url?: string; expires_in?: number }
+interface DownloadLinkResponse { ok: boolean; url?: string; expires_in?: number; hint?: string }
 interface UsersResponse { ok: boolean; page: number; size: number; total: number; items: PublicUser[] }
 interface ApiError { ok?: boolean; error?: string }
 interface ApiResult<T> { status: number; body: T & ApiError }
@@ -456,7 +456,7 @@ const DOWNLOAD_ERRORS: Record<string, string> = {
   unauthorized: "Your session ended. Reopen the app from the bot.",
   bad_index: "This episode can't be queued.",
   bad_id: "This title can't be queued.",
-  bot_username_missing: "Downloads are not configured yet. Ask the bot owner.",
+  bot_username_missing: "Downloads are not available right now. Please try again later.",
 };
 
 async function requestDownload(seriesId: string, index: number, button: HTMLButtonElement): Promise<void> {
@@ -469,8 +469,9 @@ async function requestDownload(seriesId: string, index: number, button: HTMLButt
     });
     const url = res.body.url;
     if (res.status !== 200 || !res.body.ok || !url) {
-      const code = (res.body as { error?: string }).error || "";
-      toast(DOWNLOAD_ERRORS[code] || "Could not start the download. Try again.");
+      const body = res.body as { error?: string; hint?: string };
+      // The server sends setup detail only to admins; members get the plain message.
+      toast(body.hint || DOWNLOAD_ERRORS[body.error || ""] || "Could not start the download. Try again.");
       return;
     }
     haptic("medium");

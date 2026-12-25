@@ -615,5 +615,18 @@ def test_download_link_refuses_when_bot_username_is_unset(env, monkeypatch):
     async def scenario(client, _):
         resp = await _post_link(client, env, {"id": "p:1", "index": 0})
         assert resp.status == 503
-        assert (await resp.json())["error"] == "bot_username_missing"
+        body = await resp.json()
+        assert body["error"] == "bot_username_missing"
+        assert "hint" not in body  # a regular member gets no server details
+    _run(env, scenario)
+
+
+def test_owner_gets_the_setup_hint_when_bot_username_is_unset(env, monkeypatch):
+    monkeypatch.setattr(config, "BOT_USERNAME", "")
+
+    async def scenario(client, _):
+        resp = await _post_link(client, env, {"id": "p:1", "index": 0}, user=OWNER)
+        body = await resp.json()
+        assert resp.status == 503
+        assert "BOT_USERNAME" in body["hint"] and "restart" in body["hint"]
     _run(env, scenario)

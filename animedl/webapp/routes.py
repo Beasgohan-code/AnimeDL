@@ -375,7 +375,13 @@ async def h_download_link(request):
 
     bot = str(getattr(config, "BOT_USERNAME", "") or "").strip().lstrip("@")
     if not bot:
-        return _json({"ok": False, "error": "bot_username_missing"}, status=503)
+        payload = {"ok": False, "error": "bot_username_missing"}
+        # Setup details are for the owner and admins only.
+        if await _is_admin(user_id):
+            payload["hint"] = ("Set BOT_USERNAME to the bot's username (without @) in the "
+                               "server environment, then restart the service. The value "
+                               "is read at startup.")
+        return _json(payload, status=503)
 
     from animedl.webapp import handoff
     token = handoff.create(user_id, sid, index)

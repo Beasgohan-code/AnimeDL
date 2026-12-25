@@ -403,7 +403,7 @@ const DOWNLOAD_ERRORS = {
     unauthorized: "Your session ended. Reopen the app from the bot.",
     bad_index: "This episode can't be queued.",
     bad_id: "This title can't be queued.",
-    bot_username_missing: "Downloads are not configured yet. Ask the bot owner.",
+    bot_username_missing: "Downloads are not available right now. Please try again later.",
 };
 async function requestDownload(seriesId, index, button) {
     button.disabled = true;
@@ -415,8 +415,9 @@ async function requestDownload(seriesId, index, button) {
         });
         const url = res.body.url;
         if (res.status !== 200 || !res.body.ok || !url) {
-            const code = res.body.error || "";
-            toast(DOWNLOAD_ERRORS[code] || "Could not start the download. Try again.");
+            const body = res.body;
+            // The server sends setup detail only to admins; members get the plain message.
+            toast(body.hint || DOWNLOAD_ERRORS[body.error || ""] || "Could not start the download. Try again.");
             return;
         }
         haptic("medium");
