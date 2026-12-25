@@ -425,7 +425,7 @@ async function requestDownload(seriesId, index, button) {
             tg.openTelegramLink(url);
         else
             window.open(url, "_blank", "noopener");
-        toast("Opened in your Telegram chat. Pick the quality there.");
+        toast("Opened in Telegram. Continue in the chat to download.");
     }
     catch {
         toast("Offline. Check your connection and try again.");
