@@ -8,13 +8,15 @@ Routes:
   GET  /api/v1/app/users          all-users page data, admins and owner only
   GET  /api/v1/app/search?q=&source=  anime search (session; adult only when the bot's /adult is on)
   GET  /api/v1/app/sources        selectable sources (adult ones only when allowed)
-  GET  /api/v1/app/series?id=     title, cover and episode list (no media links)
+  GET  /api/v1/app/series?id=     title, cover, details and episode list (no media links)
+  GET  /api/v1/app/search/stream  live search as server-sent events (result, source, done)
 
 A session is `Authorization: Bearer <token>`; the token is issued by /session
 and checked by animedl.webapp.auth. The shared console WEB_TOKEN does not grant
 access here.
 """
 
+import re
 from pathlib import Path
 
 from aiohttp import web
@@ -229,6 +231,122 @@ async def h_search(request):
                   "count": len(items), "results": items})
 
 
+async def h_search_stream(request):
+    """Live search: server-sent events, one `result` per fresh hit, then `done`."""
+    user_id = _session_user(request)
+    if user_id is None:
+        return _json({"ok": False, "error": "unauthorized"}, status=401)
+    query = str(request.query.get("q", "")).strip()
+    if len(query) < 2 or len(query) > 120:
+        return _json({"ok": False, "error": "bad_query"}, status=400)
+
+    import asyncio
+    import json as _json_mod
+    from animedl.core.result_details import normalize_result
+    from animedl.scraper import catalog
+
+    adult_ok = await _adult_allowed()
+    try:
+        keys = _source_keys(str(request.query.get("source", "all"))[:40], adult_ok)
+    except ValueError:
+        return _json({"ok": False, "error": "unknown_source"}, status=400)
+
+    response = web.StreamResponse(headers={
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+    })
+    await response.prepare(request)
+    queue: asyncio.Queue = asyncio.Queue()
+    seen: set[str] = set()
+
+    def push(event, payload):
+        queue.put_nowait((event, payload))
+
+    async def on_found(fresh_rows, total_rows):
+        for row in fresh_rows or []:
+            item = normalize_result(row, include_episodes=False)
+            if item.get("adult") and not adult_ok:
+                continue
+            key = item.get("id") or item.get("title")
+            if key in seen:
+                continue
+            seen.add(key)
+            push("result", _public_result(item))
+        push("progress", {"found": len(seen)})
+
+    def on_source(key, outcome, done, total):
+        push("source", {"key": str(key)[:40], "outcome": str(outcome)[:20],
+                        "done": int(done or 0), "total": int(total or 0)})
+
+    async def run():
+        try:
+            await catalog.search_all(query, keys=keys, deadline=_SEARCH_DEADLINE,
+                                     allow_adult=adult_ok, on_found=on_found, on_source=on_source)
+            push("done", {"count": len(seen)})
+        except Exception:
+            push("error", {"error": "search_unavailable"})
+
+    task = asyncio.ensure_future(run())
+    try:
+        while True:
+            try:
+                event, payload = await asyncio.wait_for(queue.get(), timeout=15)
+            except asyncio.TimeoutError:
+                await response.write(b": keep-alive\n\n")
+                continue
+            await response.write(
+                f"event: {event}\ndata: {_json_mod.dumps(payload, ensure_ascii=False)}\n\n".encode("utf8"))
+            if event in ("done", "error"):
+                break
+    except (ConnectionResetError, asyncio.CancelledError):
+        pass
+    finally:
+        task.cancel()
+    try:
+        await response.write_eof()
+    except Exception:
+        pass
+    return response
+
+
+_BR_RE = re.compile(r"<\s*br\s*/?\s*>", re.IGNORECASE)
+_TAG_RE = re.compile(r"<[^>]{0,200}>")
+
+
+def _plain_text(value: str) -> str:
+    """Provider HTML to plain text: <br> becomes a newline, other tags are dropped."""
+    import html as _html
+
+    value = _BR_RE.sub("\n", value)
+    value = _TAG_RE.sub("", value)
+    return _html.unescape(value).strip()
+
+
+def _details(info: dict) -> dict:
+    """Public details for the title page. Strings are capped; nothing is invented."""
+    from animedl.core.result_details import normalize_result
+
+    item = normalize_result(info, include_episodes=False)
+    genres = [str(g)[:40] for g in (item.get("genres") or [])][:20]
+
+    def text(name, limit=200):
+        value = item.get(name)
+        if value in (None, ""):
+            return ""
+        return _plain_text(str(value))[:limit]
+
+    return {
+        "description": text("description", 1500),
+        "status": text("status", 60),
+        "type": text("type", 40),
+        "year": text("year", 10) or text("seasonYear", 10),
+        "score": text("averageScore", 10),
+        "source": text("source", 60),
+        "genres": genres,
+    }
+
+
 def _episode_row(row: dict, index: int) -> dict:
     """Title and number only. Media links are never returned to the app."""
     number = ""
@@ -262,11 +380,13 @@ async def h_series(request):
 
     episodes = [_episode_row(e, i) for i, e in enumerate(info.get("episodes") or [])][:2000]
     cover = str(info.get("cover") or "")
+    details = _details(info)
     return _json({
         "ok": True,
         "title": str(info.get("title") or sid)[:300],
         "cover": cover if cover.startswith("https://") else "",
         "adult": bool(info.get("adult")),
+        "details": details,
         "episode_count": len(episodes),
         # Providers do not expose season structure, so none is invented here.
         "seasons": None,
@@ -286,4 +406,5 @@ def routes():
         ("GET", "/api/v1/app/search", h_search),
         ("GET", "/api/v1/app/sources", h_sources),
         ("GET", "/api/v1/app/series", h_series),
+        ("GET", "/api/v1/app/search/stream", h_search_stream),
     ]

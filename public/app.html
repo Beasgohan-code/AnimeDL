@@ -144,6 +144,14 @@
   .res { cursor: pointer; }
   .res:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   .note { color: var(--muted); font-size: 13px; margin: 8px 2px 4px; }
+  .livebar { display: flex; align-items: center; gap: 10px; min-height: 22px; margin: 10px 4px 2px; color: var(--muted); font-size: 13px; }
+  .livebar .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 0 rgba(134,239,172,.6); animation: pulse 1.6s infinite; }
+  .livebar.done .dot { animation: none; background: var(--muted); }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(134,239,172,.55); } 70% { box-shadow: 0 0 0 10px rgba(134,239,172,0); } 100% { box-shadow: 0 0 0 0 rgba(134,239,172,0); } }
+  .details { margin: 4px 0 10px; }
+  .details p { color: var(--ink); opacity: .9; font-size: 14px; margin: 0 0 10px; white-space: pre-line; }
+  .facts { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .fact { padding: 4px 10px; border-radius: 999px; font-size: 12px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); color: var(--muted); }
 
   /* episode sheet */
   .sheet-wrap {
@@ -247,6 +255,7 @@
         </div>
       </div>
       <div class="chips" id="schips" role="radiogroup" aria-label="Source"></div>
+      <div class="livebar" id="livebar" aria-live="polite"></div>
       <div id="sresults"></div>
     </section>
 
@@ -260,6 +269,7 @@
             <p id="sheet-meta"></p>
           </div>
         </div>
+        <div class="details" id="sheet-details"></div>
         <p class="note" id="sheet-note">Providers do not list seasons, so episodes appear as the source lists them.</p>
         <div id="sheet-eps" class="eps"></div>
       </div>
@@ -546,6 +556,7 @@
     if (cover) { img.src = cover; img.hidden = false; } else { img.removeAttribute("src"); img.hidden = true; }
     var eps = $("sheet-eps");
     eps.innerHTML = "";
+    $("sheet-details").innerHTML = "";
     eps.appendChild(el("div", "spinner"));
     sheet.classList.remove("hidden");
     haptic("medium");
@@ -558,6 +569,7 @@
         return;
       }
       var d = res.body;
+      renderDetails(d.details || {});
       $("sheet-title").textContent = d.title || title || "Episodes";
       $("sheet-meta").textContent = d.episode_count + " episode" + (d.episode_count === 1 ? "" : "s") + (d.adult ? " · 18+" : "");
       if (!d.episodes.length) return eps.appendChild(el("p", "note", "No episodes listed for this title."));
@@ -573,53 +585,110 @@
       eps.appendChild(el("p", "note", "Offline."));
     });
   }
+  function renderDetails(det) {
+    var box = $("sheet-details");
+    box.innerHTML = "";
+    if (det.description) box.appendChild(el("p", null, det.description));
+    var facts = el("div", "facts");
+    [det.type, det.status, det.year, det.score ? "★ " + det.score : "", det.source]
+      .concat(det.genres || [])
+      .filter(Boolean)
+      .forEach(function (f) { facts.appendChild(el("span", "fact", f)); });
+    if (facts.childNodes.length) box.appendChild(facts);
+  }
   function closeSheet() { $("sheet").classList.add("hidden"); }
   $("sheet-close").addEventListener("click", closeSheet);
   $("sheet").addEventListener("click", function (e) { if (e.target === $("sheet")) closeSheet(); });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeSheet(); });
+  var liveCtl = null;
+  function setLive(text, finished) {
+    var b = $("livebar");
+    b.className = "livebar" + (finished ? " done" : "");
+    b.innerHTML = "";
+    if (text) { b.appendChild(el("span", "dot")); b.appendChild(el("span", null, text)); }
+  }
+  function appendResult(r, grid) {
+    var card = el("div", "glass res");
+    card.tabIndex = 0;
+    card.setAttribute("role", "button");
+    card.addEventListener("click", function () { openSeries(r.id, r.title, r.cover); });
+    card.addEventListener("keydown", function (ev) { if (ev.key === "Enter") openSeries(r.id, r.title, r.cover); });
+    if (r.adult) card.appendChild(el("span", "badge18", "18+"));
+    if (r.cover) {
+      var img = el("img", "cover");
+      img.loading = "lazy"; img.alt = ""; img.referrerPolicy = "no-referrer"; img.src = r.cover;
+      card.appendChild(img);
+    } else {
+      card.appendChild(el("div", "cover"));
+    }
+    var meta = el("div", "meta");
+    meta.appendChild(el("div", "t", r.title || "Untitled"));
+    meta.appendChild(el("div", "s", (r.source || "AnimeDL") + (r.type ? " · " + r.type : "")));
+    card.appendChild(meta);
+    grid.appendChild(card);
+    if (window.anime) anime({ targets: card, opacity: [0, 1], translateY: [14, 0], scale: [.97, 1], duration: 420, easing: "easeOutCubic" });
+  }
   function runSearch(q) {
     var out = $("sresults");
-    var seq = ++searchSeq;
+    if (liveCtl) liveCtl.abort();
     out.innerHTML = "";
-    if (q.length < 2) return;
-    out.appendChild(el("div", "spinner"));
-    api("/api/v1/app/search?q=" + encodeURIComponent(q) + "&source=" + encodeURIComponent(currentSource)).then(function (res) {
-      if (seq !== searchSeq) return; // a newer search has started
-      out.innerHTML = "";
-      if (res.status === 400 && res.body.error === "unknown_source") { currentSource = "all"; return out.appendChild(el("p", null, "That source is not available. Pick another.")); }
-      if (res.status === 502) return out.appendChild(el("p", null, "Search is temporarily unavailable. Try again in a moment."));
-      if (res.status !== 200 || !res.body.ok) return out.appendChild(el("p", null, "Could not search right now."));
-      var items = res.body.results || [];
-      if (!items.length) return out.appendChild(el("p", null, "No results for “" + q + "”."));
-      var grid = el("div", "results");
-      items.forEach(function (r) {
-        var card = el("div", "glass res");
-        card.tabIndex = 0;
-        card.setAttribute("role", "button");
-        card.addEventListener("click", function () { openSeries(r.id, r.title, r.cover); });
-        card.addEventListener("keydown", function (ev) { if (ev.key === "Enter") openSeries(r.id, r.title, r.cover); });
-        if (r.adult) card.appendChild(el("span", "badge18", "18+"));
-        if (r.cover) {
-          var img = el("img", "cover");
-          img.loading = "lazy";
-          img.alt = "";
-          img.referrerPolicy = "no-referrer";
-          img.src = r.cover;
-          card.appendChild(img);
-        } else {
-          card.appendChild(el("div", "cover"));
+    if (q.length < 2) { setLive("", true); return; }
+    var ctl = new AbortController();
+    liveCtl = ctl;
+    var grid = el("div", "results");
+    out.appendChild(grid);
+    var found = 0;
+    setLive("Searching…", false);
+    var headers = { "Authorization": "Bearer " + state.token };
+    fetch("/api/v1/app/search/stream?q=" + encodeURIComponent(q) + "&source=" + encodeURIComponent(currentSource),
+          { headers: headers, signal: ctl.signal })
+      .then(function (res) {
+        if (res.status === 400) {
+          currentSource = "all";
+          throw new Error("That source is not available. Pick another.");
         }
-        var meta = el("div", "meta");
-        meta.appendChild(el("div", "t", r.title || "Untitled"));
-        meta.appendChild(el("div", "s", (r.source || "AnimeDL") + (r.type ? " · " + r.type : "")));
-        card.appendChild(meta);
-        grid.appendChild(card);
+        if (!res.ok || !res.body) throw new Error("Could not search right now.");
+        var reader = res.body.getReader();
+        var decoder = new TextDecoder();
+        var buf = "";
+        function handle(block) {
+          var ev = "message", data = "";
+          block.split("\n").forEach(function (line) {
+            if (line.indexOf("event: ") === 0) ev = line.slice(7);
+            else if (line.indexOf("data: ") === 0) data += line.slice(6);
+          });
+          if (!data) return;
+          var payload; try { payload = JSON.parse(data); } catch (e) { return; }
+          if (ev === "result") {
+            found++;
+            appendResult(payload, grid);
+            setLive("Found " + found + " so far…", false);
+          } else if (ev === "source") {
+            setLive("Searching sources " + payload.done + "/" + payload.total + " · " + found + " found", false);
+          } else if (ev === "done") {
+            if (!found) out.insertBefore(el("p", "note", "No results for “" + q + "”."), grid);
+            setLive(found + " result" + (found === 1 ? "" : "s") + " · done", true);
+          } else if (ev === "error") {
+            setLive("Search stopped: " + (payload.error === "search_unavailable" ? "sources unavailable" : "error"), true);
+          }
+        }
+        function pump() {
+          return reader.read().then(function (chunk) {
+            if (chunk.done) return;
+            buf += decoder.decode(chunk.value, { stream: true });
+            var parts = buf.split("\n\n");
+            buf = parts.pop();
+            parts.forEach(handle);
+            return pump();
+          });
+        }
+        return pump();
+      })
+      .catch(function (err) {
+        if (ctl.signal.aborted) return;
+        setLive("", true);
+        out.insertBefore(el("p", null, (err && err.message) || "Offline."), grid);
       });
-      out.appendChild(grid);
-      stagger("#sresults .res");
-    }).catch(function () {
-      if (seq === searchSeq) { out.innerHTML = ""; out.appendChild(el("p", null, "Offline.")); }
-    });
   }
   $("sq").addEventListener("input", function (e) {
     clearTimeout(searchTimer);

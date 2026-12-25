@@ -462,3 +462,99 @@ def test_series_rejects_bad_ids_and_needs_session(env, monkeypatch):
         assert (await client.get("/api/v1/app/series?id=a%20b", headers=_auth_header(env))).status == 400
         assert (await client.get("/api/v1/app/series", headers=_auth_header(env))).status == 400
     _run(env, scenario)
+
+
+# --- live search (SSE) and details -------------------------------------------
+# MOCK: catalog.search_all is replaced by a scripted fake that calls the callbacks.
+
+def _sse_events(text):
+    events = []
+    for block in text.split("\n\n"):
+        ev, data = None, None
+        for line in block.splitlines():
+            if line.startswith("event: "):
+                ev = line[7:]
+            elif line.startswith("data: "):
+                data = json.loads(line[6:])
+        if ev:
+            events.append((ev, data))
+    return events
+
+
+def test_live_search_streams_results_then_done(env, monkeypatch):
+    from animedl.scraper import catalog
+    _stub_sources(monkeypatch, False)
+
+    async def fake_search(query, keys=None, deadline=None, allow_adult=None,
+                          on_found=None, on_source=None, **_):
+        on_source("animepahe", "ok", 1, 2)
+        await on_found([{"id": "p:1", "title": "Frieren", "provider": "p"},
+                        {"id": "h:9", "title": "Adult", "provider": "h", "adult": True}], 2)
+        on_source("hgasm", "ok", 2, 2)
+        return []
+    monkeypatch.setattr(catalog, "search_all", fake_search)
+
+    async def scenario(client, _):
+        resp = await client.get("/api/v1/app/search/stream?q=frie", headers=_auth_header(env))
+        assert resp.status == 200
+        assert resp.headers["Content-Type"].startswith("text/event-stream")
+        events = _sse_events(await resp.text())
+        names = [e for e, _ in events]
+        assert names[0] == "source" and names[-1] == "done"
+        results = [d for e, d in events if e == "result"]
+        assert [r["title"] for r in results] == ["Frieren"]          # adult dropped (off)
+        assert events[-1][1] == {"count": 1}
+    _run(env, scenario)
+
+
+def test_live_search_reports_provider_failure_as_error_event(env, monkeypatch):
+    from animedl.scraper import catalog
+    _stub_sources(monkeypatch, False)
+
+    async def boom(*_a, **_k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(catalog, "search_all", boom)
+
+    async def scenario(client, _):
+        events = _sse_events(await (await client.get(
+            "/api/v1/app/search/stream?q=frie", headers=_auth_header(env))).text())
+        assert events == [("error", {"error": "search_unavailable"})]
+    _run(env, scenario)
+
+
+def test_live_search_requires_session_and_valid_query(env, monkeypatch):
+    _stub_sources(monkeypatch, False)
+
+    async def scenario(client, _):
+        assert (await client.get("/api/v1/app/search/stream?q=frie")).status == 401
+        assert (await client.get("/api/v1/app/search/stream?q=a", headers=_auth_header(env))).status == 400
+    _run(env, scenario)
+
+
+def test_series_details_are_returned_and_capped(env, monkeypatch):
+    from animedl.scraper import catalog
+    _stub_sources(monkeypatch, False)
+
+    async def fake_series(sid, allow_adult=None):
+        return {"id": sid, "title": "Frieren", "adult": False,
+                "description": "<b>Elf</b> mage " + "x" * 3000,
+                "status": "FINISHED", "year": 2023, "averageScore": 92,
+                "genres": ["Fantasy", "Drama"], "type": "ANIME",
+                "episodes": [{"episode": "1", "url": "https://p.example/ep1"}]}
+    monkeypatch.setattr(catalog, "series", fake_series)
+
+    async def scenario(client, _):
+        body = await (await client.get("/api/v1/app/series?id=p:frieren",
+                                       headers=_auth_header(env))).json()
+        det = body["details"]
+        assert det["status"] == "FINISHED" and det["year"] == "2023" and det["score"] == "92"
+        assert det["genres"] == ["Fantasy", "Drama"]
+        assert len(det["description"]) <= 1500
+        assert "<b>" not in det["description"]              # tags stripped
+        assert "p.example" not in json.dumps(body)          # still no media links
+    _run(env, scenario)
+
+
+def test_plain_text_turns_br_into_newlines_and_drops_tags():
+    from animedl.webapp.routes import _plain_text
+    assert _plain_text("A<br><br>B <i>C</i> &amp; D") == "A\n\nB C & D"
