@@ -6,6 +6,7 @@ Routes:
   POST /api/v1/app/session        exchange Telegram initData for an app session
   GET  /api/v1/app/me             the signed-in user (needs a session)
   GET  /api/v1/app/users          all-users page data, admins and owner only
+  GET  /api/v1/app/search?q=      anime search for the app (session needed, no adult results)
 
 A session is `Authorization: Bearer <token>`; the token is issued by /session
 and checked by animedl.webapp.auth. The shared console WEB_TOKEN does not grant
@@ -133,6 +134,52 @@ async def h_users(request):
     })
 
 
+_SEARCH_DEADLINE = 8.0
+_SEARCH_FIELDS = ("id", "title", "source", "type", "cover", "provider")
+
+
+def _public_result(row: dict) -> dict:
+    """Only the fields the app shows; provider internals and adult rows stay out."""
+    out = {}
+    for field in _SEARCH_FIELDS:
+        value = row.get(field)
+        out[field] = str(value)[:300] if value is not None else ""
+    if out["cover"] and not out["cover"].startswith("https://"):
+        out["cover"] = ""  # only https images are loaded by the page
+    return out
+
+
+async def h_search(request):
+    user_id = _session_user(request)
+    if user_id is None:
+        return _json({"ok": False, "error": "unauthorized"}, status=401)
+    query = str(request.query.get("q", "")).strip()
+    if len(query) < 2:
+        return _json({"ok": False, "error": "query_too_short"}, status=400)
+    if len(query) > 120:
+        return _json({"ok": False, "error": "query_too_long"}, status=400)
+
+    import asyncio
+    from animedl.core.result_details import normalize_result
+    from animedl.scraper import catalog
+
+    try:
+        rows = await asyncio.wait_for(
+            catalog.search_all(query, deadline=_SEARCH_DEADLINE, allow_adult=False),
+            timeout=20,
+        )
+    except Exception:
+        return _json({"ok": False, "error": "search_unavailable"}, status=502)
+
+    items = []
+    for row in rows or []:
+        item = normalize_result(row, include_episodes=False)
+        if item.get("adult"):
+            continue
+        items.append(_public_result(item))
+    return _json({"ok": True, "query": query, "count": len(items), "results": items})
+
+
 def routes():
     """(method, path, handler) for every Mini App route."""
     return [
@@ -142,4 +189,5 @@ def routes():
         ("POST", "/api/v1/app/session", h_session),
         ("GET", "/api/v1/app/me", h_me),
         ("GET", "/api/v1/app/users", h_users),
+        ("GET", "/api/v1/app/search", h_search),
     ]

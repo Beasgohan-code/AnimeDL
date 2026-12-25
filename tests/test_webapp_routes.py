@@ -259,3 +259,72 @@ def test_app_page_loads_telegram_sdk_and_no_console_token():
     assert "/app/vendor/anime.min.js" in html and "/app/vendor/mo.umd.js" in html
     assert "/api/v1/app/session" in html
     assert "WEB_TOKEN" not in html and "console" not in html.lower().split("<script")[0]
+
+
+# --- search -----------------------------------------------------------------
+# MOCK: catalog.search_all is replaced by a fixture list; no provider is contacted.
+
+def _stub_catalog(monkeypatch, rows, seen=None):
+    from animedl.scraper import catalog
+
+    async def fake_search(query, keys=None, deadline=None, allow_adult=None, **_):
+        if seen is not None:
+            seen.append({"query": query, "allow_adult": allow_adult})
+        return rows
+    monkeypatch.setattr(catalog, "search_all", fake_search)
+
+
+def test_search_needs_a_session(env):
+    async def scenario(client, _):
+        assert (await client.get("/api/v1/app/search?q=frieren")).status == 401
+    _run(env, scenario)
+
+
+def test_search_rejects_short_and_long_queries(env):
+    async def scenario(client, _):
+        _, s = await _session(client, MEMBER)
+        h = {"Authorization": f"Bearer {s['token']}"}
+        assert (await client.get("/api/v1/app/search?q=a", headers=h)).status == 400
+        assert (await client.get("/api/v1/app/search?q=" + "x" * 121, headers=h)).status == 400
+    _run(env, scenario)
+
+
+def test_search_drops_adult_and_unsafe_covers(env, monkeypatch):
+    rows = [
+        {"id": "p:1", "title": "Frieren", "provider": "p", "cover": "https://img.example/a.jpg",
+         "secret_internal": "leak-me", "adult": False},
+        {"id": "p:2", "title": "Adult thing", "provider": "p", "adult": True},
+        {"id": "p:3", "title": "Plain http", "provider": "p", "cover": "http://img.example/b.jpg"},
+    ]
+    seen = []
+    _stub_catalog(monkeypatch, rows, seen)
+
+    async def scenario(client, _):
+        _, s = await _session(client, MEMBER)
+        resp = await client.get("/api/v1/app/search?q=frieren",
+                                headers={"Authorization": f"Bearer {s['token']}"})
+        body = await resp.json()
+        assert resp.status == 200 and body["ok"] is True
+        titles = [r["title"] for r in body["results"]]
+        assert titles == ["Frieren", "Plain http"]           # adult row dropped
+        assert body["results"][0]["cover"] == "https://img.example/a.jpg"
+        assert body["results"][1]["cover"] == ""              # http cover blocked
+        assert "leak-me" not in json.dumps(body)              # internal fields stay out
+        assert seen == [{"query": "frieren", "allow_adult": False}]
+    _run(env, scenario)
+
+
+def test_search_provider_failure_is_a_clean_502(env, monkeypatch):
+    from animedl.scraper import catalog
+
+    async def boom(*_a, **_k):
+        raise RuntimeError("provider down")
+    monkeypatch.setattr(catalog, "search_all", boom)
+
+    async def scenario(client, _):
+        _, s = await _session(client, MEMBER)
+        resp = await client.get("/api/v1/app/search?q=frieren",
+                                headers={"Authorization": f"Bearer {s['token']}"})
+        body = await resp.json()
+        assert resp.status == 502 and body == {"ok": False, "error": "search_unavailable"}
+    _run(env, scenario)
