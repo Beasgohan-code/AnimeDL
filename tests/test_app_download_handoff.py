@@ -114,9 +114,19 @@ def test_out_of_range_episode_is_refused(harness):
     assert "no longer listed" in harness["sent"][-1]
 
 
-def test_source_without_quality_options_points_to_the_bot_flow(harness):
+def test_source_without_quality_options_downloads_automatically(harness, monkeypatch):
+    from animedl.telegram.plugins.callbacks import download
+    started = []
+
+    async def fake_start(client, cq, quality, idx, media_choice=None):
+        started.append((cq.from_user.id, quality, idx))
+        return True
+
+    monkeypatch.setattr(download, "start_episode_download", fake_start)
     harness["series"] = _series(episodes=[{"number": "1", "url": "https://legacy.example/1"}])
     token = handoff.create(USER, "legacy:x", 0)
     _run(token, USER)
-    assert harness["flow"] == []
-    assert "/anime" in harness["sent"][-1]
+    assert harness["flow"] == []                  # no quality card for this source
+    assert started == [(USER, "auto", 0)]         # straight to the automatic download
+    assert user_episodes[USER]["episodes"][0]["url"] == "https://legacy.example/1"
+    assert not any("/anime" in text for text in harness["sent"])  # no refusal message

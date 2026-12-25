@@ -175,6 +175,7 @@ async def _handle_app_download(client, message, token: str):
     from animedl.scraper import catalog
     from animedl.core.state import user_episodes
     from animedl.telegram.plugins.callbacks.media import media_flow_supported, start_media_flow
+    from animedl.telegram.plugins.callbacks.download import start_episode_download
 
     user_id = message.from_user.id
     request = handoff.redeem(token, user_id)
@@ -206,14 +207,6 @@ async def _handle_app_download(client, message, token: str):
             level=3,
         ))
     ep_url = episodes[index]["url"]
-    if not media_flow_supported(ep_url, None):
-        return await uikit.send(client, message.chat.id, uikit.panel(
-            "ℹ️ Use the bot for this source",
-            uikit.note("This source does not offer quality choices in DM yet. "
-                       "Open it with /anime and download from there."),
-            level=3,
-        ))
-
     user_episodes[user_id] = {
         "title": info.get("title") or "Anime",
         "anime_title": info.get("title"),
@@ -223,7 +216,24 @@ async def _handle_app_download(client, message, token: str):
         "adult": bool(info.get("adult")),
         "page": index // 20,
     }
-    await start_media_flow(client, message, index, ep_url)
+    if media_flow_supported(ep_url, None):
+        # The source reports real qualities, audio and subtitles: let the user pick.
+        return await start_media_flow(client, message, index, ep_url)
+    # No quality choices from this source: download its best stream straight away.
+    await start_episode_download(client, _DMDownloadRequest(message), "auto", index)
+
+
+class _DMDownloadRequest:
+    """The small part of a callback query that the download path reads, built from
+    the DM message. There is no button to answer, so answer() does nothing."""
+
+    def __init__(self, message):
+        self.from_user = message.from_user
+        self.message = message
+        self.data = ""
+
+    async def answer(self, *_args, **_kwargs):
+        return None
 
 
 async def _fallback_card(client, message):
