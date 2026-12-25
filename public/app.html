@@ -129,13 +129,6 @@
   .btn:active { transform: scale(.96); }
   .btn:disabled { opacity: .4; cursor: default; }
 
-  /* ---------- search results ---------- */
-  .results { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); margin-top: 6px; }
-  .res { padding: 0; }
-  .res .cover { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; display: block; background: rgba(255,255,255,.06); }
-  .res .meta { padding: 10px 12px 12px; }
-  .res .t { font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .res .s { color: var(--muted); font-size: 12px; margin-top: 4px; }
 
   .chips { display: flex; gap: 8px; overflow-x: auto; padding: 12px 2px 2px; scrollbar-width: none; }
   .chips::-webkit-scrollbar { display: none; }
@@ -151,7 +144,6 @@
     position: absolute; top: 8px; left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
     background: rgba(251,113,133,.85); color: #fff;
   }
-  .res { cursor: pointer; }
   /* Netflix-style poster rail */
   .rail { display: flex; gap: 12px; overflow-x: auto; padding: 12px 4px 18px; scroll-snap-type: x mandatory; scrollbar-width: none; }
   .rail::-webkit-scrollbar { display: none; }
@@ -174,7 +166,6 @@
   .poster.skeleton:hover { transform: none; }
   @keyframes shimmer { to { background-position: -200% 0; } }
   .sheet-backdrop { position: absolute; inset: 0 0 auto 0; height: 200px; background-size: cover; background-position: center top; filter: blur(18px) saturate(140%); opacity: .45; pointer-events: none; mask-image: linear-gradient(#000, transparent); -webkit-mask-image: linear-gradient(#000, transparent); }
-  .res:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   .note { color: var(--muted); font-size: 13px; margin: 8px 2px 4px; }
   .livebar { display: flex; align-items: center; gap: 10px; min-height: 22px; margin: 10px 4px 2px; color: var(--muted); font-size: 13px; }
   .livebar .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 0 rgba(134,239,172,.6); animation: pulse 1.6s infinite; }
@@ -236,6 +227,15 @@
     transition: opacity .25s;
   }
   .toast.show { opacity: 1; }
+  /* ---------- focus and motion ---------- */
+  .btn:focus-visible, .chip:focus-visible, nav.tabs button:focus-visible,
+  .poster:focus-visible, .sheet .close:focus-visible, .toast:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .poster.skeleton, .livebar .dot { animation: none; }
+    .btn, .chip, .poster, nav.tabs button { transition: none; }
+  }
 </style>
 </head>
 <body>

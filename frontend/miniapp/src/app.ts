@@ -229,7 +229,7 @@ function selectTab(name: string): void {
   });
   haptic("light");
   if (name === "search") {
-    stagger("#sresults .res");
+    stagger("#sresults .poster");
     byId<HTMLInputElement>("sq").focus({ preventScroll: true });
   }
   if (name === "users") {
@@ -394,6 +394,7 @@ function renderDetails(det: Details): void {
 }
 
 function openSeries(id: string, title: string, cover: string): void {
+  sheetReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   byId("sheet-title").textContent = title || "Episodes";
   byId("sheet-meta").textContent = "Loading…";
   const img = byId<HTMLImageElement>("sheet-cover");
@@ -412,6 +413,7 @@ function openSeries(id: string, title: string, cover: string): void {
   byId("sheet-details").textContent = "";
   eps.appendChild(make("div", "spinner"));
   setHidden("sheet", false);
+  byId("sheet-close").focus({ preventScroll: true });
   haptic("medium");
   animate({ targets: "#sheet .sheet", translateY: [60, 0], opacity: [0, 1], duration: 380, easing: "easeOutCubic" });
 
@@ -498,8 +500,15 @@ function toast(message: string): void {
 }
 let toastTimer = 0;
 
+// The card or button that opened the episode sheet gets focus back on close.
+let sheetReturnFocus: HTMLElement | null = null;
+
 function closeSheet(): void {
+  if (byId("sheet").classList.contains("hidden")) return;
   setHidden("sheet", true);
+  const back = sheetReturnFocus;
+  sheetReturnFocus = null;
+  if (back && back.isConnected) back.focus({ preventScroll: true });
 }
 
 // ── Admin: all users ───────────────────────────────────────────────────────

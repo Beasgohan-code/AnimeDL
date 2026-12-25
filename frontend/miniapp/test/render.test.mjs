@@ -37,7 +37,8 @@ function boot(searchEvents, seen = []) {
   w.TextEncoder = TextEncoder;
   w.TextDecoder = TextDecoder;
   w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-  w.anime = Object.assign((p) => p, { stagger: () => 0 });
+  w.animeCalls = [];
+  w.anime = Object.assign((p) => { w.animeCalls.push(p); return p; }, { stagger: () => 0 });
   w.Telegram = { WebApp: { initData: "signed", ready() {}, expand() {}, HapticFeedback: { impactOccurred() {} } } };
   w.fetch = async (url, init = {}) => {
     seen.push({ url, auth: init.headers && init.headers.Authorization });
@@ -212,4 +213,31 @@ test("an admin sees the setup hint from the server", async () => {
     return t.classList.contains("show") ? t.textContent : null;
   });
   assert.equal(toast, "Set BOT_USERNAME, then restart.");
+});
+
+// ── Regressions from the polish pass ───────────────────────────────────────
+
+test("the search results animate in when the search tab opens (stagger targets real cards)", async () => {
+  const w = boot([["result", RESULTS[0]], ["done", { count: 1 }]]);
+  await search(w, "frieren");
+  await waitFor(() => w.document.querySelector("#sresults .poster:not(.skeleton)"));
+  w.document.querySelector('[data-tab="search"]').click();
+  assert.ok(
+    w.animeCalls.some((p) => p.targets === "#sresults .poster"),
+    "stagger should target .poster, the class results actually use",
+  );
+});
+
+test("the episode sheet takes focus on open and returns it to the card on Escape", async () => {
+  const { w } = bootWithRoutes((url) => (url.startsWith("/api/v1/app/series") ? jsonRes(200, SERIES) : null));
+  await search(w, "frieren");
+  const poster = await waitFor(() => w.document.querySelector("#sresults .poster:not(.skeleton)"));
+  poster.focus();
+  poster.click();
+  await waitFor(() => w.document.querySelector("#sheet-eps .ep"));
+  assert.equal(w.document.activeElement.id, "sheet-close");
+
+  w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));
+  assert.ok(w.document.getElementById("sheet").classList.contains("hidden"));
+  assert.equal(w.document.activeElement, poster);
 });
