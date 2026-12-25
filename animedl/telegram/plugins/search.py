@@ -147,7 +147,6 @@ async def _search_live(client, message, status_msg, query, keys, adult):
     return results, status_msg, meta
 
 
-@Client.on_message(filters.private & filters.text & ~filters.regex(r"^/"))
 async def _finish_status_card(client, message, status_msg, text, markup):
     """Put the final search card on the status message.
 
@@ -165,6 +164,7 @@ async def _finish_status_card(client, message, status_msg, text, markup):
         return await uikit.send(client, message.chat.id, text, reply_markup=markup)
 
 
+@Client.on_message(filters.private & filters.text & ~filters.regex(r"^/"))
 async def handle_url(client: Client, message):
     url = message.text.strip()
 

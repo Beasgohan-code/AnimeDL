@@ -70,3 +70,10 @@ def test_unchanged_card_is_not_resent(monkeypatch):
         None, _chat_message(), status, "<b>results</b>", None,
     ))
     assert out is status and sent == []
+
+
+def test_handle_url_is_still_a_registered_handler_and_the_helper_is_not():
+    # A decorator placed above the helper would make Pyrogram call it as a
+    # message handler, and handle_url would silently stop receiving messages.
+    assert getattr(search.handle_url, "handlers", None), "handle_url lost its @Client.on_message"
+    assert not getattr(search._finish_status_card, "handlers", None)
