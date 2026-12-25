@@ -1,5 +1,6 @@
 import motor.motor_asyncio
 import logging
+import re
 from datetime import datetime, date
 from typing import List, Optional
 from config import MONGO_URL, MONGO_NAME
@@ -127,6 +128,33 @@ class Database:
         if self.user_data is None:
             return iter([])
         return self.user_data.find({})
+
+    async def list_users(self, page: int = 1, size: int = 20, query: str = "") -> tuple:
+        """One page of users for the web app, plus the total match count.
+
+        Only the public-facing fields (id, first name, username) are read.
+        ``query`` matches the name or username, or the exact numeric id; it is
+        escaped, so user input cannot change the regex.
+        """
+        if self.user_data is None:
+            return [], 0
+        size = max(1, min(int(size), 50))
+        page = max(1, int(page))
+        q = (query or "").strip()[:64]
+        flt = {}
+        if q:
+            conditions = [
+                {"first_name": {"$regex": re.escape(q), "$options": "i"}},
+                {"username": {"$regex": re.escape(q), "$options": "i"}},
+            ]
+            if q.lstrip("-").isdigit():
+                conditions.append({"_id": int(q)})
+            flt = {"$or": conditions}
+        total = await self.user_data.count_documents(flt)
+        cursor = (self.user_data.find(flt, {"first_name": 1, "username": 1})
+                  .sort("_id", 1).skip((page - 1) * size).limit(size))
+        items = await cursor.to_list(length=size)
+        return items, total
 
     async def total_users_count(self) -> int:
         if self.user_data is None:

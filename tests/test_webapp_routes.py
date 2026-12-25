@@ -1,0 +1,261 @@
+"""Mini App HTTP routes: session exchange, /me, the admin-only users list, the page, the menu button.
+
+MOCK: database calls are stubs; initData is signed here with a test bot token.
+No Telegram servers, no MongoDB (the escaping test uses a fake collection).
+"""
+
+import asyncio
+import hashlib
+import hmac
+import json
+from types import SimpleNamespace
+from urllib.parse import urlencode
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+import config
+from animedl.core.database import Database
+from animedl.webapp import auth, routes
+
+TOKEN = "123456:TEST-BOT-TOKEN"
+OWNER = 900001
+ADMIN = 900002
+MEMBER = 900003
+
+
+def _init_data(user_id, token=TOKEN, *, first="Ana"):
+    import time
+    fields = {"auth_date": str(int(time.time())),
+              "user": json.dumps({"id": user_id, "first_name": first, "username": "u"})}
+    data_check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    fields["hash"] = hmac.new(secret, data_check.encode(), hashlib.sha256).hexdigest()
+    return urlencode(fields)
+
+
+@pytest.fixture
+def env(monkeypatch):
+    monkeypatch.setattr(config, "BOT_TOKEN", TOKEN)
+    monkeypatch.setattr(config, "OWNER_ID", OWNER)
+    state = {"banned": set(), "admins": {ADMIN}, "list_calls": [],
+             "rows": [{"_id": 1, "first_name": "A", "username": "a", "premium_secret": "x"}]}
+
+    async def is_admin(uid):
+        return int(uid) in state["admins"]
+
+    async def is_user_banned(uid):
+        return int(uid) in state["banned"]
+
+    async def list_users(page=1, size=20, query=""):
+        state["list_calls"].append((page, size, query))
+        return state["rows"], len(state["rows"])
+
+    monkeypatch.setattr(routes.db, "is_admin", is_admin)
+    monkeypatch.setattr(routes.db, "is_user_banned", is_user_banned)
+    monkeypatch.setattr(routes.db, "list_users", list_users)
+    return state
+
+
+def _run(env_state, scenario):
+    async def main():
+        app = web.Application()
+        for method, path, handler in routes.routes():
+            app.router.add_route(method, path, handler)
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        try:
+            return await scenario(client, env_state)
+        finally:
+            await client.close()
+    return asyncio.run(main())
+
+
+async def _session(client, user_id, **kw):
+    resp = await client.post("/api/v1/app/session", json={"init_data": _init_data(user_id, **kw)})
+    return resp, (await resp.json())
+
+
+def test_valid_initdata_gets_a_session(env):
+    async def scenario(client, _):
+        resp, body = await _session(client, MEMBER)
+        assert resp.status == 200
+        assert body["ok"] is True and body["token"]
+        assert body["user"] == {"id": MEMBER, "first_name": "Ana", "username": "u"}
+        assert body["is_admin"] is False
+        return body["token"]
+    _run(env, scenario)
+
+
+def test_forged_initdata_is_rejected_without_detail(env):
+    async def scenario(client, _):
+        bad = _init_data(MEMBER, token="999:OTHER")
+        resp = await client.post("/api/v1/app/session", json={"init_data": bad})
+        body = await resp.json()
+        assert resp.status == 401
+        assert body == {"ok": False, "error": "invalid_init_data"}
+    _run(env, scenario)
+
+
+def test_banned_user_gets_no_session(env):
+    env["banned"].add(MEMBER)
+
+    async def scenario(client, _):
+        resp, body = await _session(client, MEMBER)
+        assert resp.status == 403 and body["error"] == "banned"
+    _run(env, scenario)
+
+
+def test_me_needs_a_valid_session(env):
+    async def scenario(client, _):
+        assert (await client.get("/api/v1/app/me")).status == 401
+        _, body = await _session(client, MEMBER)
+        ok = await client.get("/api/v1/app/me",
+                              headers={"Authorization": f"Bearer {body['token']}"})
+        assert ok.status == 200
+        assert (await ok.json())["user"]["id"] == MEMBER
+        # The shared console token is not an app session.
+        shared = await client.get("/api/v1/app/me", headers={"Authorization": "Bearer console"})
+        assert shared.status == 401
+    _run(env, scenario)
+
+
+def test_users_list_is_admin_only(env):
+    async def scenario(client, _):
+        _, member = await _session(client, MEMBER)
+        resp = await client.get("/api/v1/app/users",
+                                headers={"Authorization": f"Bearer {member['token']}"})
+        assert resp.status == 403
+        assert env["list_calls"] == []
+    _run(env, scenario)
+
+
+def test_owner_and_admin_see_public_fields_only(env):
+    async def scenario(client, _):
+        for uid in (OWNER, ADMIN):
+            _, session = await _session(client, uid)
+            assert session["is_admin"] is True
+            resp = await client.get("/api/v1/app/users",
+                                    headers={"Authorization": f"Bearer {session['token']}"})
+            body = await resp.json()
+            assert resp.status == 200
+            assert body["items"] == [{"id": 1, "first_name": "A", "username": "a"}]
+            assert "premium_secret" not in json.dumps(body)
+    _run(env, scenario)
+
+
+def test_users_paging_is_clamped_and_query_passed_on(env):
+    async def scenario(client, _):
+        _, session = await _session(client, ADMIN)
+        headers = {"Authorization": f"Bearer {session['token']}"}
+        resp = await client.get("/api/v1/app/users?page=-4&size=999&q=ana", headers=headers)
+        body = await resp.json()
+        assert body["page"] == 1 and body["size"] == 50
+        assert env["list_calls"][-1] == (1, 50, "ana")
+        resp = await client.get("/api/v1/app/users?page=abc&size=x", headers=headers)
+        assert (await resp.json())["size"] == 20
+    _run(env, scenario)
+
+
+def test_app_page_is_served(env):
+    async def scenario(client, _):
+        resp = await client.get("/app")
+        assert resp.status == 200
+        assert "text/html" in resp.headers.get("Content-Type", "")
+    _run(env, scenario)
+
+
+# --- database query: escaping -----------------------------------------------
+
+class _FakeCursor:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def sort(self, *_):
+        return self
+
+    def skip(self, n):
+        self._rows = self._rows[n:]
+        return self
+
+    def limit(self, n):
+        self._rows = self._rows[:n]
+        return self
+
+    async def to_list(self, length=None):
+        return list(self._rows)
+
+
+class _FakeUsers:
+    def __init__(self):
+        self.filters = []
+
+    async def count_documents(self, flt):
+        self.filters.append(flt)
+        return 0
+
+    def find(self, flt, projection=None):
+        self.filters.append(flt)
+        return _FakeCursor([{"_id": 1, "first_name": "A"}])
+
+
+def test_list_users_escapes_the_search_text():
+    db = Database.__new__(Database)
+    db.user_data = _FakeUsers()
+    items, total = asyncio.run(db.list_users(page=1, size=5, query="a.*(b)"))
+    flt = db.user_data.filters[-1]
+    pattern = flt["$or"][0]["first_name"]["$regex"]
+    assert pattern == r"a\.\*\(b\)"          # metacharacters are literal
+    assert "_id" not in json.dumps(flt)      # not a number, so no id match
+    assert items == [{"_id": 1, "first_name": "A"}] and total == 0
+
+
+def test_list_users_matches_a_numeric_id_exactly():
+    db = Database.__new__(Database)
+    db.user_data = _FakeUsers()
+    asyncio.run(db.list_users(query="12345"))
+    flt = db.user_data.filters[-1]
+    assert {"_id": 12345} in flt["$or"]
+
+
+def test_list_users_without_a_database_returns_nothing():
+    db = Database.__new__(Database)
+    db.user_data = None
+    assert asyncio.run(db.list_users()) == ([], 0)
+
+
+# --- start menu button ------------------------------------------------------
+
+def test_start_menu_has_mini_app_button_only_with_https(monkeypatch):
+    from animedl.telegram import rich_cards
+    monkeypatch.setenv("WEB_URL", "https://bot.example")
+    markup = rich_cards.start_keyboard(1)
+    web_buttons = [b for row in markup.inline_keyboard for b in row
+                   if getattr(b, "web_app", None) is not None]
+    assert len(web_buttons) == 1
+    assert web_buttons[0].web_app.url == "https://bot.example/app"
+
+    monkeypatch.setenv("WEB_URL", "http://insecure.example")
+    markup = rich_cards.start_keyboard(1)
+    assert not any(getattr(b, "web_app", None) for row in markup.inline_keyboard for b in row)
+
+
+# --- front-end assets -------------------------------------------------------
+
+def test_vendor_route_serves_only_whitelisted_files(env):
+    async def scenario(client, _):
+        ok = await client.get("/app/vendor/anime.min.js")
+        assert ok.status == 200
+        assert (await client.get("/app/vendor/mo.umd.js")).status == 200
+        assert (await client.get("/app/vendor/../../config.py")).status == 404
+        assert (await client.get("/app/vendor/config.py")).status == 404
+    _run(env, scenario)
+
+
+def test_app_page_loads_telegram_sdk_and_no_console_token():
+    html = (routes.PAGE).read_text(encoding="utf8")
+    assert "telegram-web-app.js" in html
+    assert "/app/vendor/anime.min.js" in html and "/app/vendor/mo.umd.js" in html
+    assert "/api/v1/app/session" in html
+    assert "WEB_TOKEN" not in html and "console" not in html.lower().split("<script")[0]

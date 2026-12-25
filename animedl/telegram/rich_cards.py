@@ -243,8 +243,22 @@ def start_keyboard(user_id: int = 0, *, is_admin: bool = False, console_url: str
         ])
     if console_url:
         rows.append([ui.btn("Web console", url=console_url, icon="📊", color="primary")])
+    app_url = _mini_app_url()
+    if app_url:
+        # Mini App button: opens the web app inside Telegram (needs an https URL).
+        from wzgram.types import WebAppInfo
+        from animedl.button import Button
+        rows.append([Button("📱 Open AnimeDL app", web_app=WebAppInfo(url=app_url))])
     rows.append([ui.btn("Close", "adl_close", icon="❌", color="danger")])
     return ui.kb(*rows)
+
+
+def _mini_app_url() -> str:
+    try:
+        from animedl.webapp import webapp_url
+        return webapp_url()
+    except Exception:
+        return ""
 
 
 def _owner_id() -> int:

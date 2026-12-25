@@ -1511,6 +1511,11 @@ def register_routes(app: web.Application, *, include_console: bool = True,
     add("POST", "/api/cancel", h_cancel)
     add("POST", "/api/queue/clear", h_clear)
 
+    # Telegram Mini App: its own session auth, so it is registered on both servers.
+    from animedl.webapp.routes import routes as webapp_routes
+    for method, path, handler in webapp_routes():
+        add(method, path, handler)
+
     public = Path(static_dir) if static_dir else REPO_ROOT / "public"
     if include_console and public.is_dir():
         try:

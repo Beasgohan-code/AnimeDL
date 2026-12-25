@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0d1a">
+<title>AnimeDL</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="/app/vendor/anime.min.js"></script>
+<script src="/app/vendor/mo.umd.js"></script>
+<style>
+  :root {
+    --bg: #0b0d1a;
+    --ink: #f4f6ff;
+    --muted: #9aa3c7;
+    --accent: #7dd3fc;
+    --accent-2: #c4b5fd;
+    --ok: #86efac;
+    --glass: rgba(255, 255, 255, 0.09);
+    --glass-edge: rgba(255, 255, 255, 0.22);
+    --radius: 22px;
+    --safe-b: env(safe-area-inset-bottom, 0px);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---------- animated backdrop ---------- */
+  .aurora { position: fixed; inset: -20vmax; z-index: -2; pointer-events: none; filter: blur(60px); opacity: .85; }
+  .blob {
+    position: absolute; width: 55vmax; height: 55vmax; border-radius: 50%;
+    mix-blend-mode: screen; will-change: transform;
+  }
+  .blob.a { background: radial-gradient(circle, #5b8cff 0%, transparent 65%); top: 0; left: 0; animation: drift1 18s ease-in-out infinite alternate; }
+  .blob.b { background: radial-gradient(circle, #c084fc 0%, transparent 65%); bottom: 0; right: 0; animation: drift2 22s ease-in-out infinite alternate; }
+  .blob.c { background: radial-gradient(circle, #22d3ee 0%, transparent 65%); top: 35%; left: 35%; opacity: .5; animation: drift3 26s ease-in-out infinite alternate; }
+  @keyframes drift1 { to { transform: translate(18vmax, 12vmax) scale(1.15); } }
+  @keyframes drift2 { to { transform: translate(-16vmax, -10vmax) scale(1.1); } }
+  @keyframes drift3 { to { transform: translate(-10vmax, 14vmax) scale(.9); } }
+  #orb { position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .55; }
+  @media (prefers-reduced-motion: reduce) { .blob { animation: none; } }
+
+  /* ---------- liquid glass ---------- */
+  .glass {
+    position: relative;
+    background: linear-gradient(135deg, rgba(255,255,255,.16), rgba(255,255,255,.04));
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
+    border: 1px solid var(--glass-edge);
+    border-radius: var(--radius);
+    box-shadow:
+      0 10px 40px rgba(0,0,0,.35),
+      inset 0 1px 0 rgba(255,255,255,.35),
+      inset 0 -1px 0 rgba(255,255,255,.08);
+    overflow: hidden;
+  }
+  .glass::after { /* moving specular sheen */
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(600px circle at var(--mx, 30%) var(--my, 0%), rgba(255,255,255,.18), transparent 40%);
+    transition: background .3s;
+  }
+
+  /* ---------- layout ---------- */
+  main { max-width: 640px; margin: 0 auto; padding: 18px 16px calc(96px + var(--safe-b)); }
+  header.top { display: flex; align-items: center; gap: 12px; padding: 6px 4px 14px; }
+  .logo {
+    width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center;
+    background: linear-gradient(140deg, var(--accent), var(--accent-2));
+    color: #0b0d1a; font-weight: 800; box-shadow: 0 6px 24px rgba(125,211,252,.35);
+  }
+  .top h1 { font-size: 20px; margin: 0; letter-spacing: .2px; }
+  .top p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .card { padding: 20px; margin-bottom: 14px; }
+  .card h2 { font-size: 16px; margin: 0 0 6px; }
+  .card p { margin: 0; color: var(--muted); }
+  .hero { display: flex; align-items: center; gap: 14px; }
+  .avatar {
+    width: 56px; height: 56px; border-radius: 50%; flex: 0 0 auto; display: grid; place-items: center;
+    background: conic-gradient(from 200deg, var(--accent), var(--accent-2), var(--accent));
+    color: #0b0d1a; font-weight: 800; font-size: 20px;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+    background: rgba(134,239,172,.14); color: var(--ok); font-size: 12px; border: 1px solid rgba(134,239,172,.3);
+  }
+  .pill.admin { background: rgba(196,181,253,.14); color: var(--accent-2); border-color: rgba(196,181,253,.35); }
+
+  .grid { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
+  .stat { padding: 16px; }
+  .stat b { display: block; font-size: 22px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+
+  /* ---------- users ---------- */
+  .search {
+    width: 100%; padding: 13px 16px; border-radius: 16px; border: 1px solid var(--glass-edge);
+    background: rgba(0,0,0,.25); color: var(--ink); font: inherit; outline: none;
+    transition: box-shadow .25s, border-color .25s;
+  }
+  .search:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(125,211,252,.18); }
+  .row {
+    display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-top: 10px;
+  }
+  .row .avatar { width: 40px; height: 40px; font-size: 15px; }
+  .row .name { font-weight: 600; }
+  .row .sub { color: var(--muted); font-size: 13px; }
+  .pager { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; color: var(--muted); font-size: 13px; }
+  .btn {
+    border: 1px solid var(--glass-edge); background: var(--glass); color: var(--ink);
+    padding: 10px 16px; border-radius: 14px; font: inherit; cursor: pointer;
+    transition: transform .15s, background .2s;
+  }
+  .btn:active { transform: scale(.96); }
+  .btn:disabled { opacity: .4; cursor: default; }
+
+  /* ---------- tab bar ---------- */
+  nav.tabs {
+    position: fixed; left: 50%; bottom: calc(12px + var(--safe-b)); transform: translateX(-50%);
+    display: flex; gap: 6px; padding: 6px; border-radius: 26px; z-index: 5;
+    background: rgba(20,23,42,.55); -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%); border: 1px solid var(--glass-edge);
+    box-shadow: 0 12px 40px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.3);
+  }
+  nav.tabs button {
+    border: 0; background: transparent; color: var(--muted); padding: 10px 18px; border-radius: 20px;
+    font: inherit; font-weight: 600; cursor: pointer; transition: background .25s, color .25s;
+  }
+  nav.tabs button[aria-selected="true"] {
+    background: linear-gradient(135deg, rgba(125,211,252,.28), rgba(196,181,253,.28)); color: var(--ink);
+  }
+  nav.tabs[hidden] { display: none; }
+
+  /* ---------- gate / states ---------- */
+  #gate { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+  #gate .glass { max-width: 420px; padding: 28px; text-align: center; }
+  #gate .logo { margin: 0 auto 14px; width: 64px; height: 64px; font-size: 24px; }
+  #gate h2 { margin: 0 0 8px; }
+  #gate p { color: var(--muted); margin: 0; }
+  .spinner {
+    width: 26px; height: 26px; margin: 0 auto 10px; border-radius: 50%;
+    border: 3px solid rgba(255,255,255,.15); border-top-color: var(--accent);
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .hidden { display: none !important; }
+  .toast {
+    position: fixed; top: calc(14px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);
+    padding: 10px 16px; font-size: 14px; z-index: 9; opacity: 0; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div class="aurora" aria-hidden="true">
+  <div class="blob a"></div><div class="blob b"></div><div class="blob c"></div>
+</div>
+<canvas id="orb" aria-hidden="true"></canvas>
+
+<section id="gate">
+  <div class="glass" id="gate-card">
+    <div class="logo">A</div>
+    <div id="gate-spin" class="spinner"></div>
+    <h2 id="gate-title">Signing you in…</h2>
+    <p id="gate-text">Checking your Telegram session.</p>
+  </div>
+</section>
+
+<div id="app" class="hidden">
+  <main>
+    <header class="top">
+      <div class="logo">A</div>
+      <div>
+        <h1>AnimeDL</h1>
+        <p id="greet">Welcome</p>
+      </div>
+    </header>
+
+    <section data-panel="home" id="panel-home">
+      <div class="glass card hero">
+        <div class="avatar" id="me-avatar">A</div>
+        <div style="min-width:0">
+          <h2 id="me-name">Signed in</h2>
+          <p id="me-handle">@</p>
+          <div style="margin-top:8px"><span class="pill" id="me-role">✓ Signed in</span></div>
+        </div>
+      </div>
+      <div class="grid">
+        <div class="glass stat"><b id="stat-id">—</b><span>Telegram ID</span></div>
+        <div class="glass stat"><b id="stat-role">Member</b><span>Access level</span></div>
+      </div>
+      <div class="glass card" style="margin-top:14px">
+        <h2>Coming to this app</h2>
+        <p>Search and download from the bot, your queue and status. These arrive one at a time; this build is the foundation.</p>
+      </div>
+    </section>
+
+    <section data-panel="users" id="panel-users" class="hidden">
+      <div class="glass card">
+        <h2>All users</h2>
+        <p>Admins and the owner only.</p>
+        <div style="margin-top:12px">
+          <input class="search" id="q" type="search" placeholder="Search by name, @username or ID" autocomplete="off" aria-label="Search users">
+        </div>
+        <div id="list"></div>
+        <div class="pager">
+          <button class="btn" id="prev" type="button">‹ Prev</button>
+          <span id="page-info">—</span>
+          <button class="btn" id="next" type="button">Next ›</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabs" id="tabs" role="tablist" hidden>
+    <button type="button" role="tab" data-tab="home" aria-selected="true">Home</button>
+    <button type="button" role="tab" data-tab="users" aria-selected="false">Users</button>
+  </nav>
+</div>
+
+<div class="toast glass" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  var TOKEN_KEY = "animedl_app_session";
+  var PAGE_SIZE = 20;
+  var tg = (window.Telegram && window.Telegram.WebApp) || null;
+  var state = { token: "", user: null, isAdmin: false, page: 1, q: "", total: 0, timer: null };
+
+  // ---------- helpers ----------
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = String(text);
+    return n;
+  }
+  function initials(name) {
+    var s = String(name || "?").trim();
+    return s ? s.charAt(0).toUpperCase() : "?";
+  }
+  function haptic(kind) {
+    try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOccurred(kind || "light"); } catch (e) {}
+  }
+  function toast(msg) {
+    var t = $("toast");
+    t.textContent = msg;
+    if (window.anime) {
+      anime({ targets: t, opacity: [0, 1], translateY: [-10, 0], duration: 260, easing: "easeOutQuad" });
+      setTimeout(function () {
+        anime({ targets: t, opacity: 0, duration: 300, easing: "easeInQuad" });
+      }, 1800);
+    } else {
+      t.style.opacity = "1";
+      setTimeout(function () { t.style.opacity = "0"; }, 1800);
+    }
+  }
+  function burst() {
+    if (!window.mojs) return;
+    try {
+      new mojs.Burst({
+        parent: document.body, x: "50%", y: "45%", radius: { 0: 140 }, count: 14, duration: 900,
+        children: { fill: ["#7dd3fc", "#c4b5fd", "#86efac"], radius: { 7: 0 }, easing: "quad.out", duration: 800 }
+      }).play();
+    } catch (e) {}
+  }
+  function stagger(selector) {
+    if (!window.anime) return;
+    anime({
+      targets: selector, opacity: [0, 1], translateY: [18, 0], scale: [.97, 1],
+      delay: anime.stagger(70), duration: 620, easing: "easeOutCubic"
+    });
+  }
+  function show(id, on) { $(id).classList.toggle("hidden", !on); }
+
+  // Cursor / touch light that follows over glass cards.
+  document.addEventListener("pointermove", function (e) {
+    var card = e.target.closest && e.target.closest(".glass");
+    if (!card) return;
+    var r = card.getBoundingClientRect();
+    card.style.setProperty("--mx", ((e.clientX - r.left) / r.width * 100) + "%");
+    card.style.setProperty("--my", ((e.clientY - r.top) / r.height * 100) + "%");
+  });
+
+  // ---------- optional 3D backdrop (degrades to the CSS aurora) ----------
+  function startOrb() {
+    var canvas = $("orb");
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    import("https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js").then(function (THREE) {
+      var renderer = new THREE.WebGLRenderer({ canvas: canvas, alpha: true, antialias: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      var scene = new THREE.Scene();
+      var camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+      camera.position.z = 6;
+      var geo = new THREE.IcosahedronGeometry(1.6, 3);
+      var mat = new THREE.MeshPhysicalMaterial({
+        color: 0x7dd3fc, roughness: 0.15, metalness: 0.1, transmission: 0.6, thickness: 1, transparent: true, opacity: 0.55
+      });
+      var mesh = new THREE.Mesh(geo, mat);
+      scene.add(mesh);
+      var light = new THREE.DirectionalLight(0xffffff, 1.2);
+      light.position.set(2, 3, 4);
+      scene.add(light, new THREE.AmbientLight(0x8899ff, 0.6));
+      function resize() {
+        var w = window.innerWidth, h = window.innerHeight;
+        renderer.setSize(w, h, false);
+        camera.aspect = w / h; camera.updateProjectionMatrix();
+      }
+      resize();
+      window.addEventListener("resize", resize);
+      (function tick(t) {
+        mesh.rotation.x = t * 0.00012;
+        mesh.rotation.y = t * 0.00018;
+        mesh.position.x = Math.sin(t * 0.0003) * 1.2;
+        renderer.render(scene, camera);
+        requestAnimationFrame(tick);
+      })(0);
+    }).catch(function () { /* no WebGL or no CDN: the aurora is enough */ });
+  }
+
+  // ---------- API ----------
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = { "Content-Type": "application/json" };
+    if (state.token) headers["Authorization"] = "Bearer " + state.token;
+    return fetch(path, { method: opts.method || "GET", headers: headers, body: opts.body ? JSON.stringify(opts.body) : undefined })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (body) {
+          return { status: r.status, body: body };
+        });
+      });
+  }
+
+  // ---------- sign-in ----------
+  function gate(title, text, spinning) {
+    $("gate-title").textContent = title;
+    $("gate-text").textContent = text;
+    show("gate-spin", !!spinning);
+    show("gate", true);
+    show("app", false);
+  }
+
+  function signIn() {
+    var initData = (tg && tg.initData) || "";
+    if (!initData) {
+      gate("Open this from Telegram", "Tap the 📱 Open AnimeDL app button in the bot's /start menu. The app only works inside Telegram.", false);
+      return;
+    }
+    api("/api/v1/app/session", { method: "POST", body: { init_data: initData } }).then(function (res) {
+      if (res.status === 403) return gate("Access blocked", "This account is not allowed to use AnimeDL.", false);
+      if (res.status !== 200 || !res.body.ok) return gate("Could not sign in", "Please reopen the app from the bot.", false);
+      state.token = res.body.token;
+      state.user = res.body.user;
+      state.isAdmin = !!res.body.is_admin;
+      try { sessionStorage.setItem(TOKEN_KEY, state.token); } catch (e) {}
+      enter();
+    }).catch(function () {
+      gate("Offline", "Check your connection and reopen the app.", false);
+    });
+  }
+
+  function enter() {
+    var u = state.user || {};
+    var name = u.first_name || "there";
+    $("greet").textContent = "Hi, " + name + " 👋";
+    $("me-avatar").textContent = initials(name);
+    $("me-name").textContent = u.first_name || "Signed in";
+    $("me-handle").textContent = u.username ? "@" + u.username : "No username set";
+    $("stat-id").textContent = u.id != null ? String(u.id) : "—";
+    $("stat-role").textContent = state.isAdmin ? "Admin" : "Member";
+    $("me-role").textContent = state.isAdmin ? "🛡 Admin" : "✓ Signed in";
+    $("me-role").classList.toggle("admin", state.isAdmin);
+
+    show("gate", false);
+    show("app", true);
+    // The tab bar only matters for admins (Home + Users). Members see Home alone.
+    // The server enforces the users list either way.
+    $("tabs").hidden = !state.isAdmin;
+
+    tg && tg.ready && tg.ready();
+    tg && tg.expand && tg.expand();
+    stagger("#panel-home .glass");
+    burst();
+    haptic("medium");
+  }
+
+  // ---------- tabs ----------
+  function selectTab(name) {
+    if (name === "users" && !state.isAdmin) return;
+    document.querySelectorAll("[data-panel]").forEach(function (p) {
+      p.classList.toggle("hidden", p.getAttribute("data-panel") !== name);
+    });
+    document.querySelectorAll("[data-tab]").forEach(function (b) {
+      b.setAttribute("aria-selected", String(b.getAttribute("data-tab") === name));
+    });
+    haptic("light");
+    if (name === "users") {
+      stagger("#panel-users .glass");
+      loadUsers();
+    }
+  }
+
+  // ---------- users (admin) ----------
+  function loadUsers() {
+    var list = $("list");
+    list.innerHTML = "";
+    list.appendChild(el("div", "spinner"));
+    var qs = "?page=" + state.page + "&size=" + PAGE_SIZE + "&q=" + encodeURIComponent(state.q);
+    api("/api/v1/app/users" + qs).then(function (res) {
+      list.innerHTML = "";
+      if (res.status === 403) { list.appendChild(el("p", null, "Admins only.")); return; }
+      if (res.status !== 200 || !res.body.ok) { list.appendChild(el("p", null, "Could not load users right now.")); return; }
+      state.total = res.body.total || 0;
+      var items = res.body.items || [];
+      if (!items.length) list.appendChild(el("p", null, state.q ? "No users match that search." : "No users yet."));
+      items.forEach(function (u) {
+        var row = el("div", "glass row");
+        var av = el("div", "avatar", initials(u.first_name));
+        var txt = el("div");
+        txt.style.minWidth = "0";
+        txt.appendChild(el("div", "name", u.first_name || "(no name)"));
+        txt.appendChild(el("div", "sub", (u.username ? "@" + u.username + " · " : "") + u.id));
+        row.appendChild(av); row.appendChild(txt);
+        list.appendChild(row);
+      });
+      var pages = Math.max(1, Math.ceil(state.total / PAGE_SIZE));
+      $("page-info").textContent = "Page " + state.page + " of " + pages + " · " + state.total + " users";
+      $("prev").disabled = state.page <= 1;
+      $("next").disabled = state.page >= pages;
+      stagger("#list .row");
+    }).catch(function () {
+      list.innerHTML = "";
+      list.appendChild(el("p", null, "Offline."));
+    });
+  }
+
+  // ---------- wiring ----------
+  document.querySelectorAll("[data-tab]").forEach(function (b) {
+    b.addEventListener("click", function () { selectTab(b.getAttribute("data-tab")); });
+  });
+  $("q").addEventListener("input", function (e) {
+    clearTimeout(state.timer);
+    state.timer = setTimeout(function () {
+      state.q = e.target.value.trim().slice(0, 64);
+      state.page = 1;
+      loadUsers();
+    }, 320);
+  });
+  $("prev").addEventListener("click", function () { if (state.page > 1) { state.page--; loadUsers(); } });
+  $("next").addEventListener("click", function () { state.page++; loadUsers(); });
+
+  // ---------- start ----------
+  startOrb();
+  signIn();
+})();
+</script>
+</body>
+</html>
