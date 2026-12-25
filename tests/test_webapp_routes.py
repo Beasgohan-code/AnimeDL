@@ -328,3 +328,137 @@ def test_search_provider_failure_is_a_clean_502(env, monkeypatch):
         body = await resp.json()
         assert resp.status == 502 and body == {"ok": False, "error": "search_unavailable"}
     _run(env, scenario)
+
+
+# --- sources, adult gate, series -------------------------------------------
+# MOCK: catalog sources, search and series are stubbed; no provider is contacted.
+
+SOURCES = [
+    {"key": "animepahe", "name": "AnimePahe", "adult": False},
+    {"key": "hgasm", "name": "Hgasm", "adult": True},
+]
+
+
+def _stub_sources(monkeypatch, adult_setting):
+    from animedl.scraper import catalog
+    monkeypatch.setattr(catalog, "source_rows", lambda include_adult=True: SOURCES)
+    monkeypatch.setattr(routes.db, "get_user_setting", _const_setting(adult_setting))
+
+
+def _const_setting(value):
+    async def get_user_setting(user_id, key, default=None):
+        return value if key == "allow_adult" else default
+    return get_user_setting
+
+
+def _auth_header(env_state, user_id=MEMBER):
+    # Helper for the new tests: a session token from the real issuer.
+    return {"Authorization": "Bearer " + routes.auth.issue_session(user_id, TOKEN)}
+
+
+def test_sources_hide_adult_when_not_allowed(env, monkeypatch):
+    _stub_sources(monkeypatch, False)
+
+    async def scenario(client, _):
+        body = await (await client.get("/api/v1/app/sources", headers=_auth_header(env))).json()
+        assert body["adult_allowed"] is False
+        assert [s["key"] for s in body["sources"]] == ["animepahe"]
+    _run(env, scenario)
+
+
+def test_sources_show_adult_when_allowed(env, monkeypatch):
+    _stub_sources(monkeypatch, True)
+
+    async def scenario(client, _):
+        body = await (await client.get("/api/v1/app/sources", headers=_auth_header(env))).json()
+        assert body["adult_allowed"] is True
+        assert [s["key"] for s in body["sources"]] == ["animepahe", "hgasm"]
+    _run(env, scenario)
+
+
+def test_search_passes_adult_flag_and_drops_adult_rows_when_off(env, monkeypatch):
+    from animedl.scraper import catalog
+    _stub_sources(monkeypatch, False)
+    seen = []
+
+    async def fake_search(query, keys=None, deadline=None, allow_adult=None, **_):
+        seen.append((keys, allow_adult))
+        return [{"id": "p:1", "title": "Ok", "provider": "p"},
+                {"id": "h:2", "title": "Adult", "provider": "h", "adult": True}]
+    monkeypatch.setattr(catalog, "search_all", fake_search)
+
+    async def scenario(client, _):
+        body = await (await client.get("/api/v1/app/search?q=ok", headers=_auth_header(env))).json()
+        assert seen == [(None, False)]
+        assert [r["title"] for r in body["results"]] == ["Ok"]
+    _run(env, scenario)
+
+
+def test_search_shows_adult_rows_with_flag_when_allowed(env, monkeypatch):
+    from animedl.scraper import catalog
+    _stub_sources(monkeypatch, True)
+
+    async def fake_search(query, keys=None, deadline=None, allow_adult=None, **_):
+        return [{"id": "h:2", "title": "Adult", "provider": "h", "adult": True}]
+    monkeypatch.setattr(catalog, "search_all", fake_search)
+
+    async def scenario(client, _):
+        body = await (await client.get("/api/v1/app/search?q=ad", headers=_auth_header(env))).json()
+        assert body["results"][0]["adult"] is True
+    _run(env, scenario)
+
+
+def test_search_rejects_unknown_source(env, monkeypatch):
+    _stub_sources(monkeypatch, False)
+
+    async def scenario(client, _):
+        resp = await client.get("/api/v1/app/search?q=ok&source=hgasm", headers=_auth_header(env))
+        assert resp.status == 400
+        assert (await resp.json())["error"] == "unknown_source"
+    _run(env, scenario)
+
+
+def test_series_returns_episodes_without_media_links(env, monkeypatch):
+    from animedl.scraper import catalog
+    _stub_sources(monkeypatch, False)
+
+    async def fake_series(sid, allow_adult=None):
+        return {"id": sid, "title": "Frieren", "cover": "https://img.example/f.jpg", "adult": False,
+                "episodes": [{"episode": "1", "title": "The Journey's End", "url": "https://p.example/ep1",
+                              "stream": "https://cdn.example/secret.m3u8"},
+                             {"num": 2, "url": "https://p.example/ep2"}]}
+    monkeypatch.setattr(catalog, "series", fake_series)
+
+    async def scenario(client, _):
+        resp = await client.get("/api/v1/app/series?id=animepahe:frieren", headers=_auth_header(env))
+        body = await resp.json()
+        assert resp.status == 200
+        assert body["seasons"] is None
+        assert [e["number"] for e in body["episodes"]] == ["1", "2"]
+        dumped = json.dumps(body)
+        assert "p.example" not in dumped and "secret.m3u8" not in dumped and "cdn.example" not in dumped
+    _run(env, scenario)
+
+
+def test_series_adult_is_hidden_when_not_allowed(env, monkeypatch):
+    from animedl.scraper import catalog
+    _stub_sources(monkeypatch, False)
+
+    async def fake_series(sid, allow_adult=None):
+        return {"id": sid, "title": "X", "adult": True, "episodes": []}
+    monkeypatch.setattr(catalog, "series", fake_series)
+
+    async def scenario(client, _):
+        resp = await client.get("/api/v1/app/series?id=hgasm:x", headers=_auth_header(env))
+        assert resp.status == 404
+    _run(env, scenario)
+
+
+def test_series_rejects_bad_ids_and_needs_session(env, monkeypatch):
+    _stub_sources(monkeypatch, False)
+
+    async def scenario(client, _):
+        assert (await client.get("/api/v1/app/series?id=x")).status == 401
+        assert (await client.get("/api/v1/app/series?id=a%20b", headers=_auth_header(env))).status == 400
+        assert (await client.get("/api/v1/app/series", headers=_auth_header(env))).status == 400
+    _run(env, scenario)

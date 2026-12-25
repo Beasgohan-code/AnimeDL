@@ -127,6 +127,37 @@
   .res .t { font-weight: 600; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .res .s { color: var(--muted); font-size: 12px; margin-top: 4px; }
 
+  .chips { display: flex; gap: 8px; overflow-x: auto; padding: 12px 2px 2px; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip {
+    flex: 0 0 auto; border: 1px solid var(--glass-edge); background: var(--glass); color: var(--muted);
+    padding: 7px 14px; border-radius: 999px; font: inherit; font-size: 13px; cursor: pointer;
+    transition: background .2s, color .2s, transform .15s;
+  }
+  .chip:active { transform: scale(.95); }
+  .chip[aria-checked="true"] { color: var(--ink); background: linear-gradient(135deg, rgba(125,211,252,.3), rgba(196,181,253,.3)); }
+  .chip.adult { border-color: rgba(251,113,133,.45); }
+  .badge18 {
+    position: absolute; top: 8px; left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+    background: rgba(251,113,133,.85); color: #fff;
+  }
+  .res { cursor: pointer; }
+  .res:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .note { color: var(--muted); font-size: 13px; margin: 8px 2px 4px; }
+
+  /* episode sheet */
+  .sheet-wrap {
+    position: fixed; inset: 0; z-index: 8; display: flex; align-items: flex-end; justify-content: center;
+    background: rgba(5,6,14,.55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  }
+  .sheet { width: 100%; max-width: 640px; max-height: 84vh; overflow: auto; padding: 22px 18px calc(22px + var(--safe-b)); border-radius: 26px 26px 0 0; position: relative; }
+  .sheet .close { position: absolute; top: 12px; right: 12px; padding: 6px 12px; }
+  .sheet-cover { width: 74px; height: 104px; object-fit: cover; border-radius: 12px; flex: 0 0 auto; background: rgba(255,255,255,.06); }
+  .eps { display: grid; gap: 8px; margin-top: 10px; }
+  .ep { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.08); }
+  .ep .n { min-width: 44px; font-weight: 700; color: var(--accent); }
+  .ep .tt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
   /* ---------- tab bar ---------- */
   nav.tabs {
     position: fixed; left: 50%; bottom: calc(12px + var(--safe-b)); transform: translateX(-50%);
@@ -215,8 +246,24 @@
           <input class="search" id="sq" type="search" placeholder="Title, e.g. Frieren" autocomplete="off" aria-label="Search anime" maxlength="120">
         </div>
       </div>
+      <div class="chips" id="schips" role="radiogroup" aria-label="Source"></div>
       <div id="sresults"></div>
     </section>
+
+    <div class="sheet-wrap hidden" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <div class="sheet glass">
+        <button class="btn close" id="sheet-close" type="button" aria-label="Close">✕</button>
+        <div class="hero" style="margin-bottom:12px">
+          <img class="sheet-cover" id="sheet-cover" alt="" referrerpolicy="no-referrer" hidden>
+          <div style="min-width:0">
+            <h2 id="sheet-title">Episodes</h2>
+            <p id="sheet-meta"></p>
+          </div>
+        </div>
+        <p class="note" id="sheet-note">Providers do not list seasons, so episodes appear as the source lists them.</p>
+        <div id="sheet-eps" class="eps"></div>
+      </div>
+    </div>
 
     <section data-panel="users" id="panel-users" class="hidden">
       <div class="glass card">
@@ -406,6 +453,7 @@
 
     tg && tg.ready && tg.ready();
     tg && tg.expand && tg.expand();
+    loadSources();
     stagger("#panel-home .glass");
     burst();
     haptic("medium");
@@ -465,15 +513,80 @@
   // ---------- search ----------
   var searchTimer = null;
   var searchSeq = 0;
+  var currentSource = "all";
+  function loadSources() {
+    api("/api/v1/app/sources").then(function (res) {
+      if (res.status !== 200 || !res.body.ok) return;
+      var box = $("schips");
+      box.innerHTML = "";
+      var list = [{ key: "all", name: "All sites", adult: false }].concat(res.body.sources || []);
+      list.forEach(function (src) {
+        var b = el("button", "chip" + (src.adult ? " adult" : ""), (src.adult ? "🔞 " : "") + src.name);
+        b.type = "button";
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", String(src.key === currentSource));
+        b.addEventListener("click", function () {
+          currentSource = src.key;
+          Array.prototype.forEach.call(box.children, function (c) { c.setAttribute("aria-checked", "false"); });
+          b.setAttribute("aria-checked", "true");
+          haptic("light");
+          runSearch($("sq").value.trim().slice(0, 120));
+        });
+        box.appendChild(b);
+      });
+    });
+  }
+
+  // ---------- episode sheet ----------
+  function openSeries(id, title, cover) {
+    var sheet = $("sheet");
+    $("sheet-title").textContent = title || "Episodes";
+    $("sheet-meta").textContent = "Loading…";
+    var img = $("sheet-cover");
+    if (cover) { img.src = cover; img.hidden = false; } else { img.removeAttribute("src"); img.hidden = true; }
+    var eps = $("sheet-eps");
+    eps.innerHTML = "";
+    eps.appendChild(el("div", "spinner"));
+    sheet.classList.remove("hidden");
+    haptic("medium");
+    if (window.anime) anime({ targets: "#sheet .sheet", translateY: [60, 0], opacity: [0, 1], duration: 380, easing: "easeOutCubic" });
+    api("/api/v1/app/series?id=" + encodeURIComponent(id)).then(function (res) {
+      eps.innerHTML = "";
+      if (res.status !== 200 || !res.body.ok) {
+        $("sheet-meta").textContent = "";
+        eps.appendChild(el("p", "note", res.status === 404 ? "This title is not available." : "Could not load episodes right now."));
+        return;
+      }
+      var d = res.body;
+      $("sheet-title").textContent = d.title || title || "Episodes";
+      $("sheet-meta").textContent = d.episode_count + " episode" + (d.episode_count === 1 ? "" : "s") + (d.adult ? " · 18+" : "");
+      if (!d.episodes.length) return eps.appendChild(el("p", "note", "No episodes listed for this title."));
+      d.episodes.forEach(function (e) {
+        var row = el("div", "ep");
+        row.appendChild(el("span", "n", "Ep " + e.number));
+        row.appendChild(el("span", "tt", e.title || ("Episode " + e.number)));
+        eps.appendChild(row);
+      });
+      if (window.anime) anime({ targets: "#sheet .ep", opacity: [0, 1], translateY: [10, 0], delay: anime.stagger(30), duration: 320, easing: "easeOutQuad" });
+    }).catch(function () {
+      eps.innerHTML = "";
+      eps.appendChild(el("p", "note", "Offline."));
+    });
+  }
+  function closeSheet() { $("sheet").classList.add("hidden"); }
+  $("sheet-close").addEventListener("click", closeSheet);
+  $("sheet").addEventListener("click", function (e) { if (e.target === $("sheet")) closeSheet(); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeSheet(); });
   function runSearch(q) {
     var out = $("sresults");
     var seq = ++searchSeq;
     out.innerHTML = "";
     if (q.length < 2) return;
     out.appendChild(el("div", "spinner"));
-    api("/api/v1/app/search?q=" + encodeURIComponent(q)).then(function (res) {
+    api("/api/v1/app/search?q=" + encodeURIComponent(q) + "&source=" + encodeURIComponent(currentSource)).then(function (res) {
       if (seq !== searchSeq) return; // a newer search has started
       out.innerHTML = "";
+      if (res.status === 400 && res.body.error === "unknown_source") { currentSource = "all"; return out.appendChild(el("p", null, "That source is not available. Pick another.")); }
       if (res.status === 502) return out.appendChild(el("p", null, "Search is temporarily unavailable. Try again in a moment."));
       if (res.status !== 200 || !res.body.ok) return out.appendChild(el("p", null, "Could not search right now."));
       var items = res.body.results || [];
@@ -481,6 +594,11 @@
       var grid = el("div", "results");
       items.forEach(function (r) {
         var card = el("div", "glass res");
+        card.tabIndex = 0;
+        card.setAttribute("role", "button");
+        card.addEventListener("click", function () { openSeries(r.id, r.title, r.cover); });
+        card.addEventListener("keydown", function (ev) { if (ev.key === "Enter") openSeries(r.id, r.title, r.cover); });
+        if (r.adult) card.appendChild(el("span", "badge18", "18+"));
         if (r.cover) {
           var img = el("img", "cover");
           img.loading = "lazy";

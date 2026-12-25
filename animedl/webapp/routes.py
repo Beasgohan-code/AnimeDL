@@ -6,7 +6,9 @@ Routes:
   POST /api/v1/app/session        exchange Telegram initData for an app session
   GET  /api/v1/app/me             the signed-in user (needs a session)
   GET  /api/v1/app/users          all-users page data, admins and owner only
-  GET  /api/v1/app/search?q=      anime search for the app (session needed, no adult results)
+  GET  /api/v1/app/search?q=&source=  anime search (session; adult only when the bot's /adult is on)
+  GET  /api/v1/app/sources        selectable sources (adult ones only when allowed)
+  GET  /api/v1/app/series?id=     title, cover and episode list (no media links)
 
 A session is `Authorization: Bearer <token>`; the token is issued by /session
 and checked by animedl.webapp.auth. The shared console WEB_TOKEN does not grant
@@ -138,15 +140,55 @@ _SEARCH_DEADLINE = 8.0
 _SEARCH_FIELDS = ("id", "title", "source", "type", "cover", "provider")
 
 
+async def _adult_allowed() -> bool:
+    """The same switch the bot uses for /adult (global; owner-controlled)."""
+    import config as cfg
+    try:
+        return bool(cfg.as_bool(await db.get_user_setting(
+            0, "allow_adult", getattr(cfg, "ALLOW_ADULT", False))))
+    except Exception:
+        return False
+
+
 def _public_result(row: dict) -> dict:
-    """Only the fields the app shows; provider internals and adult rows stay out."""
+    """Only the fields the app shows; provider internals stay out."""
     out = {}
     for field in _SEARCH_FIELDS:
         value = row.get(field)
         out[field] = str(value)[:300] if value is not None else ""
+    out["adult"] = bool(row.get("adult"))
     if out["cover"] and not out["cover"].startswith("https://"):
         out["cover"] = ""  # only https images are loaded by the page
     return out
+
+
+def _source_keys(source: str, adult_ok: bool) -> list[str] | None:
+    """None means all sources. A single key must be a real source the user may see."""
+    from animedl.scraper import catalog
+
+    if not source or source == "all":
+        return None
+    rows = catalog.source_rows(include_adult=True)
+    allowed = {str(r.get("key")) for r in rows if adult_ok or not r.get("adult")}
+    if source not in allowed:
+        raise ValueError("unknown_source")
+    return [source]
+
+
+async def h_sources(request):
+    user_id = _session_user(request)
+    if user_id is None:
+        return _json({"ok": False, "error": "unauthorized"}, status=401)
+    from animedl.scraper import catalog
+
+    adult_ok = await _adult_allowed()
+    rows = [
+        {"key": str(r.get("key")), "name": str(r.get("name") or r.get("key"))[:64],
+         "adult": bool(r.get("adult"))}
+        for r in catalog.source_rows(include_adult=True)
+        if adult_ok or not r.get("adult")
+    ]
+    return _json({"ok": True, "adult_allowed": adult_ok, "sources": rows})
 
 
 async def h_search(request):
@@ -163,9 +205,15 @@ async def h_search(request):
     from animedl.core.result_details import normalize_result
     from animedl.scraper import catalog
 
+    adult_ok = await _adult_allowed()
+    try:
+        keys = _source_keys(str(request.query.get("source", "all"))[:40], adult_ok)
+    except ValueError:
+        return _json({"ok": False, "error": "unknown_source"}, status=400)
+
     try:
         rows = await asyncio.wait_for(
-            catalog.search_all(query, deadline=_SEARCH_DEADLINE, allow_adult=False),
+            catalog.search_all(query, keys=keys, deadline=_SEARCH_DEADLINE, allow_adult=adult_ok),
             timeout=20,
         )
     except Exception:
@@ -174,10 +222,56 @@ async def h_search(request):
     items = []
     for row in rows or []:
         item = normalize_result(row, include_episodes=False)
-        if item.get("adult"):
+        if item.get("adult") and not adult_ok:
             continue
         items.append(_public_result(item))
-    return _json({"ok": True, "query": query, "count": len(items), "results": items})
+    return _json({"ok": True, "query": query, "adult_allowed": adult_ok,
+                  "count": len(items), "results": items})
+
+
+def _episode_row(row: dict, index: int) -> dict:
+    """Title and number only. Media links are never returned to the app."""
+    number = ""
+    for key in ("episode", "num", "number", "ep_number"):
+        if row.get(key) not in (None, ""):
+            number = str(row.get(key))[:16]
+            break
+    title = str(row.get("title") or "")[:200]
+    return {"index": index, "number": number or str(index + 1), "title": title}
+
+
+async def h_series(request):
+    user_id = _session_user(request)
+    if user_id is None:
+        return _json({"ok": False, "error": "unauthorized"}, status=401)
+    sid = str(request.query.get("id", "")).strip()
+    if not sid or len(sid) > 300 or any(c in sid for c in "\n\r\t "):
+        return _json({"ok": False, "error": "bad_id"}, status=400)
+
+    from animedl.scraper import catalog
+
+    adult_ok = await _adult_allowed()
+    try:
+        info = await catalog.series(sid, allow_adult=adult_ok)
+    except Exception:
+        return _json({"ok": False, "error": "series_unavailable"}, status=502)
+    if not info:
+        return _json({"ok": False, "error": "not_found"}, status=404)
+    if info.get("adult") and not adult_ok:
+        return _json({"ok": False, "error": "not_found"}, status=404)
+
+    episodes = [_episode_row(e, i) for i, e in enumerate(info.get("episodes") or [])][:2000]
+    cover = str(info.get("cover") or "")
+    return _json({
+        "ok": True,
+        "title": str(info.get("title") or sid)[:300],
+        "cover": cover if cover.startswith("https://") else "",
+        "adult": bool(info.get("adult")),
+        "episode_count": len(episodes),
+        # Providers do not expose season structure, so none is invented here.
+        "seasons": None,
+        "episodes": episodes,
+    })
 
 
 def routes():
@@ -190,4 +284,6 @@ def routes():
         ("GET", "/api/v1/app/me", h_me),
         ("GET", "/api/v1/app/users", h_users),
         ("GET", "/api/v1/app/search", h_search),
+        ("GET", "/api/v1/app/sources", h_sources),
+        ("GET", "/api/v1/app/series", h_series),
     ]
