@@ -1,5 +1,6 @@
 from wzgram import Client, filters
 from wzgram.enums import ParseMode
+from wzgram.errors import MessageNotModified
 from animedl import ui
 import uikit
 from animedl.telegram.rich_cards import (
@@ -147,6 +148,23 @@ async def _search_live(client, message, status_msg, query, keys, adult):
 
 
 @Client.on_message(filters.private & filters.text & ~filters.regex(r"^/"))
+async def _finish_status_card(client, message, status_msg, text, markup):
+    """Put the final search card on the status message.
+
+    The status message can be gone by now (the user deleted it, or Telegram
+    expired it). Telegram then rejects the edit with MESSAGE_ID_INVALID. In that
+    case send a fresh card instead of raising out of the handler.
+    """
+    try:
+        await status_msg.edit_text(text=text, parse_mode=ParseMode.HTML, reply_markup=markup)
+        return status_msg
+    except MessageNotModified:
+        return status_msg
+    except Exception as exc:
+        logger.info("search status card not editable (%s); sending a new card", exc)
+        return await uikit.send(client, message.chat.id, text, reply_markup=markup)
+
+
 async def handle_url(client: Client, message):
     url = message.text.strip()
 
@@ -259,9 +277,9 @@ async def handle_url(client: Client, message):
             keyboard = result_keyboard(
                 results, query=url, caption_safe=True, labeler=_classic_result_label
             )
-            await status_msg.edit_text(
-                text=rich_caption(search_card(url, results, caption_safe=True)),
-                parse_mode=ParseMode.HTML, reply_markup=keyboard,
+            await _finish_status_card(
+                client, message, status_msg,
+                rich_caption(search_card(url, results, caption_safe=True)), keyboard,
             )
         return
 

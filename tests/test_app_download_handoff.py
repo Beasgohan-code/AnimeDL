@@ -35,6 +35,8 @@ def harness(monkeypatch):
 
     async def fake_send(client, chat_id, html_text, **_kw):
         state["sent"].append(html_text)
+        # The bot's own card: the only kind of message it may edit.
+        return SimpleNamespace(id=900 + len(state["sent"]), chat=SimpleNamespace(id=chat_id))
 
     async def fake_series(sid, allow_adult=None):
         return state["series"]
@@ -54,7 +56,8 @@ def harness(monkeypatch):
 
 
 def _message(user_id):
-    return SimpleNamespace(from_user=SimpleNamespace(id=user_id), chat=SimpleNamespace(id=user_id))
+    # id=7 is the user's own /start message: the bot must never edit it.
+    return SimpleNamespace(id=7, from_user=SimpleNamespace(id=user_id), chat=SimpleNamespace(id=user_id))
 
 
 def _series(**extra):
@@ -117,9 +120,11 @@ def test_out_of_range_episode_is_refused(harness):
 def test_source_without_quality_options_downloads_automatically(harness, monkeypatch):
     from animedl.telegram.plugins.callbacks import download
     started = []
+    seen_messages = []
 
     async def fake_start(client, cq, quality, idx, media_choice=None):
         started.append((cq.from_user.id, quality, idx))
+        seen_messages.append(cq.message)
         return True
 
     monkeypatch.setattr(download, "start_episode_download", fake_start)
@@ -128,6 +133,8 @@ def test_source_without_quality_options_downloads_automatically(harness, monkeyp
     _run(token, USER)
     assert harness["flow"] == []                  # no quality card for this source
     assert started == [(USER, "auto", 0)]         # straight to the automatic download
+    # The download edits its status card, so it must be the bot's card, not the user's /start.
+    assert seen_messages[0] is not None and seen_messages[0].id != 7
     assert user_episodes[USER]["episodes"][0]["url"] == "https://legacy.example/1"
     assert not any("/anime" in text for text in harness["sent"])  # no refusal message
 

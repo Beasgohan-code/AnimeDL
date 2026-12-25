@@ -222,15 +222,21 @@ async def _handle_app_download(client, message, token: str):
         # The source reports real qualities, audio and subtitles: let the user pick.
         return await start_media_flow(client, message, index, ep_url)
     # No quality choices from this source: download its best stream straight away.
-    await start_episode_download(client, _DMDownloadRequest(message), "auto", index)
+    # The download edits a status card. The user's /start message cannot be edited
+    # by the bot, so the card is a new message the bot sends in the DM.
+    anchor = await uikit.send(client, message.chat.id, uikit.panel(
+        "📥 Preparing download", uikit.note("One moment…"), level=3))
+    if anchor is None:
+        return None
+    await start_episode_download(client, _DMDownloadRequest(message.from_user, anchor), "auto", index)
 
 
 class _DMDownloadRequest:
-    """The small part of a callback query that the download path reads, built from
-    the DM message. There is no button to answer, so answer() does nothing."""
+    """The small part of a callback query that the download path reads. ``message``
+    is the bot's own status card. There is no button to answer, so answer() does nothing."""
 
-    def __init__(self, message):
-        self.from_user = message.from_user
+    def __init__(self, from_user, message):
+        self.from_user = from_user
         self.message = message
         self.data = ""
 
