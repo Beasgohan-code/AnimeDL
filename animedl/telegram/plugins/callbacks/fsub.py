@@ -51,6 +51,11 @@ async def fsub_hub(client):
         "🟢 ON: members must join the channel before they can use the bot.\n"
         "🔴 OFF: the channel stays listed but is not enforced."
     )
+    if not FSUB_ENABLED:
+        body += uikit.note(
+            "⚠️ Enforcement is switched off at the server (FSUB_ENABLED is not true). "
+            "ON toggles will not block anyone until it is set to true and the bot restarts."
+        )
     buttons = []
     if rows:
         body += uikit.heading("📡 Channels", level=4)

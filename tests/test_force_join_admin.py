@@ -217,3 +217,15 @@ def test_channel_list_escapes_title_and_link(world):
     assert "A &lt;b&gt;&amp;" in body
     assert "&quot;2&quot;" in body
     assert "<b>&" not in body
+
+
+def test_hub_warns_when_server_enforcement_is_off(world, monkeypatch):
+    monkeypatch.setattr(fsub, "FSUB_ENABLED", False)
+    html_text, _ = asyncio.run(fsub.fsub_hub(world["client"]))
+    assert "FSUB_ENABLED" in html_text and "restarts" in html_text
+
+
+def test_hub_no_warning_when_enforcement_is_on(world, monkeypatch):
+    monkeypatch.setattr(fsub, "FSUB_ENABLED", True)
+    html_text, _ = asyncio.run(fsub.fsub_hub(world["client"]))
+    assert "FSUB_ENABLED" not in html_text
