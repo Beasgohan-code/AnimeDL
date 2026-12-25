@@ -10,6 +10,7 @@ Routes:
   GET  /api/v1/app/sources        selectable sources (adult ones only when allowed)
   GET  /api/v1/app/series?id=     title, cover, details and episode list (no media links)
   GET  /api/v1/app/search/stream  live search as server-sent events (result, source, done)
+  POST /api/v1/app/download-link  one-time DM link that queues an episode in the bot
 
 A session is `Authorization: Bearer <token>`; the token is issued by /session
 and checked by animedl.webapp.auth. The shared console WEB_TOKEN does not grant
@@ -356,6 +357,35 @@ def _details(info: dict) -> dict:
     }
 
 
+async def h_download_link(request):
+    """Create a one-time DM link; the bot queues the episode in the chat."""
+    user_id = _session_user(request)
+    if user_id is None:
+        return _json({"ok": False, "error": "unauthorized"}, status=401)
+    try:
+        body = await request.json()
+    except Exception:
+        return _json({"ok": False, "error": "invalid_request"}, status=400)
+    sid = str((body or {}).get("id") or "").strip()
+    index = (body or {}).get("index")
+    if not sid or len(sid) > 300 or any(c in sid for c in "\n\r\t "):
+        return _json({"ok": False, "error": "bad_id"}, status=400)
+    if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index <= 5000:
+        return _json({"ok": False, "error": "bad_index"}, status=400)
+
+    bot = str(getattr(config, "BOT_USERNAME", "") or "").strip().lstrip("@")
+    if not bot:
+        return _json({"ok": False, "error": "bot_username_missing"}, status=503)
+
+    from animedl.webapp import handoff
+    token = handoff.create(user_id, sid, index)
+    return _json({
+        "ok": True,
+        "url": f"https://t.me/{bot}?start=dl_{token}",
+        "expires_in": handoff.TTL_SECONDS,
+    })
+
+
 def _episode_row(row: dict, index: int) -> dict:
     """Title and number only. Media links are never returned to the app."""
     number = ""
@@ -417,4 +447,5 @@ def routes():
         ("GET", "/api/v1/app/sources", h_sources),
         ("GET", "/api/v1/app/series", h_series),
         ("GET", "/api/v1/app/search/stream", h_search_stream),
+        ("POST", "/api/v1/app/download-link", h_download_link),
     ]

@@ -162,10 +162,77 @@ async def handle_ongoing_schedule(client: Client, message):
     )
     await uikit.edit(status_msg, panel, client=client)
 
+async def _handle_app_download(client, message, token: str):
+    """DM handoff from the Mini App: `/start dl_<token>` queues one episode.
+
+    The token is single-use and bound to the Telegram user who requested it.
+    Adult titles are re-checked here, because the permission can change after
+    the link was made.  The episode then goes through the same quality flow as
+    the bot's own buttons.
+    """
+    from animedl.webapp import handoff
+    from animedl.webapp.routes import _adult_allowed
+    from animedl.scraper import catalog
+    from animedl.core.state import user_episodes
+    from animedl.telegram.plugins.callbacks.media import media_flow_supported, start_media_flow
+
+    user_id = message.from_user.id
+    request = handoff.redeem(token, user_id)
+    if request is None:
+        return await uikit.send(client, message.chat.id, uikit.panel(
+            "⌛ Link expired",
+            uikit.note("This download link has expired or was already used. "
+                       "Open the app and tap Download again."),
+            level=3,
+        ))
+
+    series_id, index = request["series_id"], request["episode_index"]
+    adult_ok = await _adult_allowed()
+    try:
+        info = await catalog.series(series_id, allow_adult=adult_ok)
+    except Exception:
+        info = None
+    if not info or (info.get("adult") and not adult_ok):
+        return await uikit.send(client, message.chat.id, uikit.panel(
+            "⚠️ Not available",
+            uikit.note("This title is not available right now."),
+            level=3,
+        ))
+    episodes = [dict(row) for row in (info.get("episodes") or []) if row.get("url")]
+    if not 0 <= index < len(episodes):
+        return await uikit.send(client, message.chat.id, uikit.panel(
+            "⚠️ Episode not found",
+            uikit.note("That episode is no longer listed for this title."),
+            level=3,
+        ))
+    ep_url = episodes[index]["url"]
+    if not media_flow_supported(ep_url, None):
+        return await uikit.send(client, message.chat.id, uikit.panel(
+            "ℹ️ Use the bot for this source",
+            uikit.note("This source does not offer quality choices in DM yet. "
+                       "Open it with /anime and download from there."),
+            level=3,
+        ))
+
+    user_episodes[user_id] = {
+        "title": info.get("title") or "Anime",
+        "anime_title": info.get("title"),
+        "episodes": episodes,
+        "url": series_id,
+        "cover": info.get("cover") or "",
+        "adult": bool(info.get("adult")),
+        "page": index // 20,
+    }
+    await start_media_flow(client, message, index, ep_url)
+
+
 @Client.on_message(filters.private & filters.command("start"))
 @check_ban
 @check_fsub
 async def handle_start(client: Client, message):
+    # Mini App hand-off: /start dl_<token> (see animedl/webapp/handoff.py).
+    if len(message.command) > 1 and str(message.command[1]).startswith("dl_"):
+        return await _handle_app_download(client, message, str(message.command[1])[3:])
     # Handle deep-link file retrieval (no fsub needed for file links from channel)
     if len(message.command) > 1:
         data = message.command[1]

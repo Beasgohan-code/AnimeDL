@@ -196,7 +196,9 @@
   .eps { display: grid; gap: 8px; margin-top: 10px; }
   .ep { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.08); }
   .ep .n { min-width: 44px; font-weight: 700; color: var(--accent); }
-  .ep .tt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ep .tt { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ep .ep-dl { flex: 0 0 auto; padding: 8px 12px; font-size: 13px; background: linear-gradient(135deg, rgba(232,121,249,.28), rgba(167,139,250,.28)); }
+  .ep .ep-dl:disabled { opacity: .6; }
 
   /* ---------- tab bar ---------- */
   nav.tabs {
@@ -230,8 +232,10 @@
   .hidden { display: none !important; }
   .toast {
     position: fixed; top: calc(14px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);
-    padding: 10px 16px; font-size: 14px; z-index: 9; opacity: 0; pointer-events: none;
+    padding: 10px 16px; font-size: 14px; z-index: 9; opacity: 0; pointer-events: none; max-width: 92vw; text-align: center;
+    transition: opacity .25s;
   }
+  .toast.show { opacity: 1; }
 </style>
 </head>
 <body>

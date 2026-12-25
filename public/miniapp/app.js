@@ -385,6 +385,11 @@ function openSeries(id, title, cover) {
             const row = make("div", "ep");
             row.appendChild(make("span", "n", `Ep ${e.number}`));
             row.appendChild(make("span", "tt", e.title || `Episode ${e.number}`));
+            const dl = make("button", "btn ep-dl", "Download");
+            dl.type = "button";
+            dl.setAttribute("aria-label", `Download episode ${e.number} in Telegram`);
+            dl.addEventListener("click", () => { void requestDownload(id, e.index, dl); });
+            row.appendChild(dl);
             eps.appendChild(row);
         }
         animate({ targets: "#sheet .ep", opacity: [0, 1], translateY: [10, 0], delay: (_a = window.anime) === null || _a === void 0 ? void 0 : _a.stagger(28), duration: 320, easing: "easeOutQuad" });
@@ -394,6 +399,52 @@ function openSeries(id, title, cover) {
         eps.appendChild(make("p", "note", "Offline. Check your connection and reopen this title."));
     });
 }
+const DOWNLOAD_ERRORS = {
+    unauthorized: "Your session ended. Reopen the app from the bot.",
+    bad_index: "This episode can't be queued.",
+    bad_id: "This title can't be queued.",
+    bot_username_missing: "Downloads are not configured yet. Ask the bot owner.",
+};
+async function requestDownload(seriesId, index, button) {
+    button.disabled = true;
+    button.textContent = "Opening…";
+    try {
+        const res = await api("/api/v1/app/download-link", {
+            method: "POST",
+            body: { id: seriesId, index },
+        });
+        const url = res.body.url;
+        if (res.status !== 200 || !res.body.ok || !url) {
+            const code = res.body.error || "";
+            toast(DOWNLOAD_ERRORS[code] || "Could not start the download. Try again.");
+            return;
+        }
+        haptic("medium");
+        if (tg && typeof tg.openTelegramLink === "function")
+            tg.openTelegramLink(url);
+        else
+            window.open(url, "_blank", "noopener");
+        toast("Opened in your Telegram chat. Pick the quality there.");
+    }
+    catch {
+        toast("Offline. Check your connection and try again.");
+    }
+    finally {
+        button.disabled = false;
+        button.textContent = "Download";
+    }
+}
+function toast(message) {
+    const node = byId("toast");
+    node.textContent = message;
+    node.classList.add("show");
+    if (window.anime && !reducedMotion) {
+        window.anime({ targets: node, opacity: [0, 1], translateY: [-10, 0], duration: 260, easing: "easeOutQuad" });
+    }
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => node.classList.remove("show"), 2600);
+}
+let toastTimer = 0;
 function closeSheet() {
     setHidden("sheet", true);
 }

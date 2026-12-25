@@ -572,3 +572,48 @@ def test_series_details_are_returned_and_capped(env, monkeypatch):
 def test_plain_text_turns_br_into_newlines_and_drops_tags():
     from animedl.webapp.routes import _plain_text
     assert _plain_text("A<br><br>B <i>C</i> &amp; D") == "A\n\nB C & D"
+
+
+# --- DM download link ---------------------------------------------------------
+
+def _post_link(client, env, body, user=MEMBER):
+    return client.post("/api/v1/app/download-link", json=body, headers=_auth_header(env, user))
+
+
+def test_download_link_needs_session_and_valid_fields(env, monkeypatch):
+    monkeypatch.setattr(config, "BOT_USERNAME", "animedl_bot")
+
+    async def scenario(client, _):
+        assert (await client.post("/api/v1/app/download-link", json={"id": "p:1", "index": 0})).status == 401
+        assert (await _post_link(client, env, {"id": "p:1", "index": True})).status == 400
+        assert (await _post_link(client, env, {"id": "p:1", "index": -1})).status == 400
+        assert (await _post_link(client, env, {"id": "a b", "index": 0})).status == 400
+        assert (await _post_link(client, env, {"id": "p:1"})).status == 400
+    _run(env, scenario)
+
+
+def test_download_link_returns_a_bot_start_url_for_the_user(env, monkeypatch):
+    from animedl.webapp import handoff
+    handoff._reset_for_tests()
+    monkeypatch.setattr(config, "BOT_USERNAME", "@animedl_bot")
+
+    async def scenario(client, _):
+        resp = await _post_link(client, env, {"id": "animepahe:frieren", "index": 2})
+        body = await resp.json()
+        assert resp.status == 200 and body["ok"] is True
+        assert body["url"].startswith("https://t.me/animedl_bot?start=dl_")
+        token = body["url"].split("start=dl_", 1)[1]
+        assert len(token) <= 64
+        # The bot redeems it for the same user only.
+        assert handoff.redeem(token, MEMBER) == {"series_id": "animepahe:frieren", "episode_index": 2}
+    _run(env, scenario)
+
+
+def test_download_link_refuses_when_bot_username_is_unset(env, monkeypatch):
+    monkeypatch.setattr(config, "BOT_USERNAME", "")
+
+    async def scenario(client, _):
+        resp = await _post_link(client, env, {"id": "p:1", "index": 0})
+        assert resp.status == 503
+        assert (await resp.json())["error"] == "bot_username_missing"
+    _run(env, scenario)
