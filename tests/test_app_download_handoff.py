@@ -130,3 +130,29 @@ def test_source_without_quality_options_downloads_automatically(harness, monkeyp
     assert started == [(USER, "auto", 0)]         # straight to the automatic download
     assert user_episodes[USER]["episodes"][0]["url"] == "https://legacy.example/1"
     assert not any("/anime" in text for text in harness["sent"])  # no refusal message
+
+
+def test_index_matches_the_list_the_app_showed(harness):
+    # The app numbers every episode in the series, including rows without a URL.
+    # The handoff must count the same way: index 1 is "Ep 2", not the second
+    # row that has a URL.
+    harness["series"] = _series(episodes=[
+        {"number": "1", "url": None},
+        {"number": "2", "url": PROVIDER_URL + "/2"},
+        {"number": "3", "url": PROVIDER_URL + "/3"},
+    ])
+    token = handoff.create(USER, "animepahe:frieren", 1)
+    _run(token, USER)
+    assert harness["flow"] == [(USER, 1, PROVIDER_URL + "/2")]
+    assert user_episodes[USER]["episodes"][1]["number"] == "2"
+
+
+def test_tapped_row_without_url_is_refused_not_shifted(harness):
+    harness["series"] = _series(episodes=[
+        {"number": "1", "url": None},
+        {"number": "2", "url": PROVIDER_URL + "/2"},
+    ])
+    token = handoff.create(USER, "animepahe:frieren", 0)
+    _run(token, USER)
+    assert harness["flow"] == []
+    assert any("Episode not found" in text for text in harness["sent"])

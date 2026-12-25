@@ -199,14 +199,16 @@ async def _handle_app_download(client, message, token: str):
             uikit.note("This title is not available right now."),
             level=3,
         ))
-    episodes = [dict(row) for row in (info.get("episodes") or []) if row.get("url")]
-    if not 0 <= index < len(episodes):
+    # Count episodes exactly as the app does (every listed row, in order), so
+    # the index the user tapped is the episode that gets queued.
+    episodes = [dict(row) for row in (info.get("episodes") or [])]
+    ep_url = (episodes[index].get("url") if 0 <= index < len(episodes) else None)
+    if not ep_url:
         return await uikit.send(client, message.chat.id, uikit.panel(
             "⚠️ Episode not found",
             uikit.note("That episode is no longer listed for this title."),
             level=3,
         ))
-    ep_url = episodes[index]["url"]
     user_episodes[user_id] = {
         "title": info.get("title") or "Anime",
         "anime_title": info.get("title"),
