@@ -28,6 +28,8 @@ from animedl.webapp import auth
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 PAGE = REPO_ROOT / "public" / "app.html"
 VENDOR_DIR = REPO_ROOT / "public" / "vendor"
+STATIC_DIR = REPO_ROOT / "public" / "miniapp"
+STATIC_FILES = {"app.js"}
 # Only these files are served under /app/vendor; anything else is a 404.
 VENDOR_FILES = {"anime.min.js", "mo.umd.js"}
 
@@ -71,6 +73,13 @@ async def h_vendor(request):
     if name not in VENDOR_FILES or not (VENDOR_DIR / name).is_file():
         return _json({"ok": False, "error": "not_found"}, status=404)
     return web.FileResponse(VENDOR_DIR / name)
+
+
+async def h_static(request):
+    name = request.match_info.get("name", "")
+    if name not in STATIC_FILES or not (STATIC_DIR / name).is_file():
+        return _json({"ok": False, "error": "not_found"}, status=404)
+    return web.FileResponse(STATIC_DIR / name, headers={"Cache-Control": "no-cache"})
 
 
 async def h_session(request):
@@ -400,6 +409,7 @@ def routes():
         ("GET", "/app", h_page),
         ("HEAD", "/app", h_page),
         ("GET", "/app/vendor/{name}", h_vendor),
+        ("GET", "/app/static/{name}", h_static),
         ("POST", "/api/v1/app/session", h_session),
         ("GET", "/api/v1/app/me", h_me),
         ("GET", "/api/v1/app/users", h_users),

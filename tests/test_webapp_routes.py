@@ -253,12 +253,24 @@ def test_vendor_route_serves_only_whitelisted_files(env):
     _run(env, scenario)
 
 
-def test_app_page_loads_telegram_sdk_and_no_console_token():
+def test_app_page_loads_telegram_sdk_and_compiled_app_only():
     html = (routes.PAGE).read_text(encoding="utf8")
     assert "telegram-web-app.js" in html
     assert "/app/vendor/anime.min.js" in html and "/app/vendor/mo.umd.js" in html
-    assert "/api/v1/app/session" in html
-    assert "WEB_TOKEN" not in html and "console" not in html.lower().split("<script")[0]
+    assert "/app/static/app.js" in html
+    assert "WEB_TOKEN" not in html
+    # The session endpoint lives in the compiled TypeScript bundle.
+    bundle = (routes.STATIC_DIR / "app.js").read_text(encoding="utf8")
+    assert "/api/v1/app/session" in bundle
+    assert "WEB_TOKEN" not in bundle
+
+
+def test_static_route_serves_only_the_compiled_bundle(env):
+    async def scenario(client, _):
+        assert (await client.get("/app/static/app.js")).status == 200
+        assert (await client.get("/app/static/../../config.py")).status == 404
+        assert (await client.get("/app/static/app.ts")).status == 404
+    _run(env, scenario)
 
 
 # --- search -----------------------------------------------------------------

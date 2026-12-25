@@ -25,3 +25,6 @@ work/
 .DS_Store
 venv-anime/
 anime_downloads/
+
+# — Mini App front-end tooling —
+frontend/miniapp/node_modules/
