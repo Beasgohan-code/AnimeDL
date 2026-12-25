@@ -210,7 +210,7 @@ function setLive(text, finished) {
     }
 }
 function resultCard(r) {
-    const card = make("div", "glass res");
+    const card = make("div", "poster");
     card.tabIndex = 0;
     card.setAttribute("role", "button");
     card.addEventListener("click", () => openSeries(r.id, r.title, r.cover));
@@ -219,7 +219,7 @@ function resultCard(r) {
     if (r.adult)
         card.appendChild(make("span", "badge18", "18+"));
     if (r.cover) {
-        const img = make("img", "cover");
+        const img = make("img", "poster-img");
         img.loading = "lazy";
         img.alt = "";
         img.referrerPolicy = "no-referrer";
@@ -227,12 +227,12 @@ function resultCard(r) {
         card.appendChild(img);
     }
     else {
-        card.appendChild(make("div", "cover"));
+        card.appendChild(make("div", "poster-img fallback", (r.title || "?").charAt(0).toUpperCase()));
     }
-    const meta = make("div", "meta");
-    meta.appendChild(make("div", "t", r.title || "Untitled"));
-    meta.appendChild(make("div", "s", (r.source || "AnimeDL") + (r.type ? " · " + r.type : "")));
-    card.appendChild(meta);
+    const shade = make("div", "poster-shade");
+    shade.appendChild(make("div", "t", r.title || "Untitled"));
+    shade.appendChild(make("div", "s", (r.source || "AnimeDL") + (r.type ? " · " + r.type : "")));
+    card.appendChild(shade);
     return card;
 }
 function parseEvent(block) {
@@ -264,8 +264,10 @@ function runSearch(q) {
     }
     const ctl = new AbortController();
     state.search.ctl = ctl;
-    const grid = make("div", "results");
+    const grid = make("div", "rail");
     out.appendChild(grid);
+    for (let i = 0; i < 6; i++)
+        grid.appendChild(make("div", "poster skeleton"));
     let found = 0;
     setLive("Searching…", false);
     const url = `/api/v1/app/search/stream?q=${encodeURIComponent(q)}&source=${encodeURIComponent(state.source)}`;
@@ -294,6 +296,7 @@ function runSearch(q) {
                     continue;
                 if (ev.event === "result") {
                     found++;
+                    grid.querySelectorAll(".skeleton").forEach((n) => n.remove());
                     grid.appendChild(resultCard(ev.data));
                     const last = grid.lastElementChild;
                     if (last)
@@ -304,6 +307,7 @@ function runSearch(q) {
                     setLive(`Searching sources ${ev.data.done}/${ev.data.total} · ${found} found`, false);
                 }
                 else if (ev.event === "done") {
+                    grid.querySelectorAll(".skeleton").forEach((n) => n.remove());
                     if (!found)
                         out.insertBefore(make("p", "note", `No results for “${q}”.`), grid);
                     setLive(`${found} result${found === 1 ? "" : "s"} · done`, true);
@@ -340,13 +344,16 @@ function openSeries(id, title, cover) {
     byId("sheet-title").textContent = title || "Episodes";
     byId("sheet-meta").textContent = "Loading…";
     const img = byId("sheet-cover");
+    const backdrop = byId("sheet-backdrop");
     if (cover) {
         img.src = cover;
         img.hidden = false;
+        backdrop.style.backgroundImage = `url("${cover.replace(/["\\)]/g, "")}")`;
     }
     else {
         img.removeAttribute("src");
         img.hidden = true;
+        backdrop.style.backgroundImage = "";
     }
     const eps = byId("sheet-eps");
     eps.textContent = "";

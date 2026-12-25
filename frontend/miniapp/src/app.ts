@@ -278,26 +278,26 @@ function setLive(text: string, finished: boolean): void {
 }
 
 function resultCard(r: SearchResult): HTMLElement {
-  const card = make("div", "glass res");
+  const card = make("div", "poster");
   card.tabIndex = 0;
   card.setAttribute("role", "button");
   card.addEventListener("click", () => openSeries(r.id, r.title, r.cover));
   card.addEventListener("keydown", (ev) => { if (ev.key === "Enter") openSeries(r.id, r.title, r.cover); });
   if (r.adult) card.appendChild(make("span", "badge18", "18+"));
   if (r.cover) {
-    const img = make("img", "cover");
+    const img = make("img", "poster-img");
     img.loading = "lazy";
     img.alt = "";
     img.referrerPolicy = "no-referrer";
     img.src = r.cover;
     card.appendChild(img);
   } else {
-    card.appendChild(make("div", "cover"));
+    card.appendChild(make("div", "poster-img fallback", (r.title || "?").charAt(0).toUpperCase()));
   }
-  const meta = make("div", "meta");
-  meta.appendChild(make("div", "t", r.title || "Untitled"));
-  meta.appendChild(make("div", "s", (r.source || "AnimeDL") + (r.type ? " · " + r.type : "")));
-  card.appendChild(meta);
+  const shade = make("div", "poster-shade");
+  shade.appendChild(make("div", "t", r.title || "Untitled"));
+  shade.appendChild(make("div", "s", (r.source || "AnimeDL") + (r.type ? " · " + r.type : "")));
+  card.appendChild(shade);
   return card;
 }
 
@@ -326,8 +326,9 @@ function runSearch(q: string): void {
   }
   const ctl = new AbortController();
   state.search.ctl = ctl;
-  const grid = make("div", "results");
+  const grid = make("div", "rail");
   out.appendChild(grid);
+  for (let i = 0; i < 6; i++) grid.appendChild(make("div", "poster skeleton"));
   let found = 0;
   setLive("Searching…", false);
 
@@ -353,6 +354,7 @@ function runSearch(q: string): void {
           if (!ev) continue;
           if (ev.event === "result") {
             found++;
+            grid.querySelectorAll(".skeleton").forEach((n) => n.remove());
             grid.appendChild(resultCard(ev.data));
             const last = grid.lastElementChild;
             if (last) animate({ targets: last, opacity: [0, 1], translateY: [14, 0], scale: [0.97, 1], duration: 420, easing: "easeOutCubic" });
@@ -360,6 +362,7 @@ function runSearch(q: string): void {
           } else if (ev.event === "source") {
             setLive(`Searching sources ${ev.data.done}/${ev.data.total} · ${found} found`, false);
           } else if (ev.event === "done") {
+            grid.querySelectorAll(".skeleton").forEach((n) => n.remove());
             if (!found) out.insertBefore(make("p", "note", `No results for “${q}”.`), grid);
             setLive(`${found} result${found === 1 ? "" : "s"} · done`, true);
           } else if (ev.event === "error") {
@@ -392,12 +395,15 @@ function openSeries(id: string, title: string, cover: string): void {
   byId("sheet-title").textContent = title || "Episodes";
   byId("sheet-meta").textContent = "Loading…";
   const img = byId<HTMLImageElement>("sheet-cover");
+  const backdrop = byId("sheet-backdrop");
   if (cover) {
     img.src = cover;
     img.hidden = false;
+    backdrop.style.backgroundImage = `url("${cover.replace(/["\\)]/g, "")}")`;
   } else {
     img.removeAttribute("src");
     img.hidden = true;
+    backdrop.style.backgroundImage = "";
   }
   const eps = byId("sheet-eps");
   eps.textContent = "";
