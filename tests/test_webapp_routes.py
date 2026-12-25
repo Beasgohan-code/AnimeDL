@@ -270,6 +270,8 @@ def test_static_route_serves_only_the_compiled_bundle(env):
         assert (await client.get("/app/static/app.js")).status == 200
         assert (await client.get("/app/static/../../config.py")).status == 404
         assert (await client.get("/app/static/app.ts")).status == 404
+        assert (await client.get("/app/static/brand.jpg")).status == 200
+        assert (await client.get("/app/static/brand.png")).status == 404
     _run(env, scenario)
 
 

@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0b0d1a">
+<meta name="theme-color" content="#07030f">
 <title>AnimeDL</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="/app/vendor/anime.min.js"></script>
 <script src="/app/vendor/mo.umd.js"></script>
 <style>
   :root {
-    --bg: #0b0d1a;
+    --bg: #07030f;
     --ink: #f4f6ff;
     --muted: #9aa3c7;
-    --accent: #7dd3fc;
-    --accent-2: #c4b5fd;
+    --accent: #e879f9;
+    --accent-2: #a78bfa;
     --ok: #86efac;
     --glass: rgba(255, 255, 255, 0.09);
     --glass-edge: rgba(255, 255, 255, 0.22);
@@ -71,10 +71,20 @@
   main { max-width: 640px; margin: 0 auto; padding: 18px 16px calc(96px + var(--safe-b)); }
   header.top { display: flex; align-items: center; gap: 12px; padding: 6px 4px 14px; }
   .logo {
-    width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center;
+    width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; overflow: hidden;
     background: linear-gradient(140deg, var(--accent), var(--accent-2));
-    color: #0b0d1a; font-weight: 800; box-shadow: 0 6px 24px rgba(125,211,252,.35);
+    color: #07030f; font-weight: 800; box-shadow: 0 6px 24px rgba(232,121,249,.35);
   }
+  .logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .hero-banner {
+    position: relative; height: 150px; border-radius: var(--radius); overflow: hidden; margin-bottom: 14px;
+    border: 1px solid var(--glass-edge); box-shadow: 0 14px 44px rgba(232,121,249,.22);
+  }
+  .hero-banner img { width: 100%; height: 100%; object-fit: cover; display: block; transform: scale(1.04); animation: kenburns 24s ease-in-out infinite alternate; }
+  .hero-banner::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 40%, rgba(7,3,15,.85)); }
+  .hero-banner .cap { position: absolute; left: 16px; bottom: 12px; z-index: 1; font-weight: 700; letter-spacing: .4px; }
+  @keyframes kenburns { to { transform: scale(1.12) translate(-2%, 1%); } }
+  @media (prefers-reduced-motion: reduce) { .hero-banner img { animation: none; } }
   .top h1 { font-size: 20px; margin: 0; letter-spacing: .2px; }
   .top p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
   .card { padding: 20px; margin-bottom: 14px; }
@@ -90,7 +100,7 @@
     display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
     background: rgba(134,239,172,.14); color: var(--ok); font-size: 12px; border: 1px solid rgba(134,239,172,.3);
   }
-  .pill.admin { background: rgba(196,181,253,.14); color: var(--accent-2); border-color: rgba(196,181,253,.35); }
+  .pill.admin { background: rgba(167,139,250,.14); color: var(--accent-2); border-color: rgba(167,139,250,.35); }
 
   .grid { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }
   .stat { padding: 16px; }
@@ -103,7 +113,7 @@
     background: rgba(0,0,0,.25); color: var(--ink); font: inherit; outline: none;
     transition: box-shadow .25s, border-color .25s;
   }
-  .search:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(125,211,252,.18); }
+  .search:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(232,121,249,.18); }
   .row {
     display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-top: 10px;
   }
@@ -135,7 +145,7 @@
     transition: background .2s, color .2s, transform .15s;
   }
   .chip:active { transform: scale(.95); }
-  .chip[aria-checked="true"] { color: var(--ink); background: linear-gradient(135deg, rgba(125,211,252,.3), rgba(196,181,253,.3)); }
+  .chip[aria-checked="true"] { color: var(--ink); background: linear-gradient(135deg, rgba(232,121,249,.3), rgba(167,139,250,.3)); }
   .chip.adult { border-color: rgba(251,113,133,.45); }
   .badge18 {
     position: absolute; top: 8px; left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
@@ -179,7 +189,7 @@
     font: inherit; font-weight: 600; cursor: pointer; transition: background .25s, color .25s;
   }
   nav.tabs button[aria-selected="true"] {
-    background: linear-gradient(135deg, rgba(125,211,252,.28), rgba(196,181,253,.28)); color: var(--ink);
+    background: linear-gradient(135deg, rgba(232,121,249,.28), rgba(167,139,250,.28)); color: var(--ink);
   }
   nav.tabs[hidden] { display: none; }
 
@@ -221,7 +231,7 @@
 <div id="app" class="hidden">
   <main>
     <header class="top">
-      <div class="logo">A</div>
+      <div class="logo"><img src="/app/static/brand.jpg" alt="AnimeDL"></div>
       <div>
         <h1>AnimeDL</h1>
         <p id="greet">Welcome</p>
@@ -229,6 +239,10 @@
     </header>
 
     <section data-panel="home" id="panel-home">
+      <div class="hero-banner glass" style="border-radius:var(--radius)">
+        <img src="/app/static/brand.jpg" alt="">
+        <div class="cap">Search, details, episodes</div>
+      </div>
       <div class="glass card hero">
         <div class="avatar" id="me-avatar">A</div>
         <div style="min-width:0">

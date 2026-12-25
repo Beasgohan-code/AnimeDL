@@ -29,7 +29,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 PAGE = REPO_ROOT / "public" / "app.html"
 VENDOR_DIR = REPO_ROOT / "public" / "vendor"
 STATIC_DIR = REPO_ROOT / "public" / "miniapp"
-STATIC_FILES = {"app.js"}
+STATIC_FILES = {"app.js", "brand.jpg"}
 # Only these files are served under /app/vendor; anything else is a 404.
 VENDOR_FILES = {"anime.min.js", "mo.umd.js"}
 
