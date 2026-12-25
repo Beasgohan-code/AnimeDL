@@ -34,9 +34,13 @@ logger = logging.getLogger(__name__)
 # Disabled in merged bot: /ping is owned by the anime core.
 # @app.on_message(filters.command("ping") & filters.private)
 async def ping_command(client, message):
-    start = datetime.now()
+    """/ping in the leech bot: same shared ping card as the main bot."""
+    import time as _time
+    from leechbot.utility.helper import getTime
+
+    start_t = _time.perf_counter()
     msg = await message.reply_text("<b>🏓 Pinging...</b>")
-    latency_ms = (datetime.now() - start).total_seconds() * 1000
+    latency_ms = max(0.0, (_time.perf_counter() - start_t) * 1000)
     uptime = getTime(int((datetime.now() - BotStats.start_time).total_seconds()))
 
     if latency_ms < 200:
@@ -48,25 +52,8 @@ async def ping_command(client, message):
     else:
         quality = "Poor"
 
-    pct = max(5, min(100, int((1 - latency_ms / 2000) * 100)))
-    filled = pct // 5
-    empty = 20 - filled
-    bar = f"{'█' * filled}{'░' * empty}"
-
-    server_status = "Online" if latency_ms < 5000 else "Slow"
-    ping_text = f"""<code>
-┌───────────────────────────────┐
-        🏓  PONG
-├───────────────────────────────┤
-  ⚡  Latency   »  {latency_ms:.1f} ms
-  📊  Quality   »  {quality}
-  {bar}  {pct}%
-  ⏱️  Uptime    »  {uptime}
-  🤖  Version   »  v{config.VERSION}
-  📡  Server    »  {server_status}
-└───────────────────────────────┘
-</code>"""
-    await msg.edit(ping_text, link_preview_options=types.LinkPreviewOptions(is_disabled=True))
+    panel = uikit.ping_panel(latency_ms, uptime, quality, [])
+    await uikit.edit(msg, panel, client=client)
     await message_deleter(message, msg)
 
 # =============================================================================

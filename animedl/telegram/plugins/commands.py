@@ -226,6 +226,15 @@ async def _handle_app_download(client, message, token: str):
     await start_media_flow(client, message, index, ep_url)
 
 
+async def _fallback_card(client, message):
+    """Error card for /start and /help: same look as the other command cards."""
+    await uikit.send(client, message.chat.id, uikit.panel(
+        "⚠️ Something went wrong",
+        uikit.note("Please try again in a moment. If it keeps happening, tell the bot owner."),
+        level=3,
+    ))
+
+
 @Client.on_message(filters.private & filters.command("start"))
 @check_ban
 @check_fsub
@@ -313,7 +322,7 @@ async def handle_start(client: Client, message):
         await show_card(client, message, start_card(message.from_user), markup)
     except Exception as e:
         logger.error(f"Error in start_command: {e}")
-        await message.reply_text("An error occurred while processing your request.")
+        await _fallback_card(client, message)
 
 @Client.on_message(filters.private & filters.command("favorites") & admin)
 @check_ban
@@ -369,7 +378,7 @@ async def handle_help(client: Client, message):
         await show_card(client, message, pages[0], markup)
     except Exception as e:
         logger.error(f"Error in help command: {e}")
-        await message.reply_text("An error occurred while processing your request.")
+        await _fallback_card(client, message)
 
 # ─────────────────────────────────────────────
 #  /health — full reliability dashboard
