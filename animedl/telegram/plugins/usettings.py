@@ -109,36 +109,43 @@ def _settings_markup(prefs: dict) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
+def _flag(on: bool, on_text: str = "ON", off_text: str = "OFF") -> str:
+    return f"🟢 {on_text}" if on else f"⚪ {off_text}"
+
+
 def _settings_card(prefs: dict) -> str:
-    """Personal settings panel (the main /usettings card)."""
+    """Personal settings panel (the main /usettings card), grouped by area."""
     import uikit
 
     until = html.escape(str(prefs.get("until") or "")[:10])
     media = prefs.get("media") or _default_media()
     if prefs["premium"]:
-        account_rows = [
-            ("Premium", uikit.code(f"Active until {until or 'date unavailable'}")),
-            ("18+ sources", uikit.code("ON" if prefs["nsfw"] else "OFF")),
-        ]
-        hint = "Tap any setting to change it. Your choices are saved to this account."
+        premium_value = uikit.code(f"Active until {until or 'date unavailable'}")
+        hint = "Tap a row to change it. Changes are saved to your account."
     else:
-        account_rows = [
-            ("Premium", uikit.code("Not active — /premium for info")),
-            ("18+ sources", uikit.code("Premium only")),
-        ]
-        hint = "Premium unlocks 18+ sources. Personal media and source settings are below."
-    rows = account_rows + [
+        premium_value = uikit.code("Not active · /premium")
+        hint = "Premium unlocks 18+ sources. Everything else here works for every account."
+    account_rows = [
+        ("Premium", premium_value),
+        ("18+ sources", uikit.code(
+            _flag(prefs["nsfw"]) if prefs["premium"] else "🔒 Premium only")),
+    ]
+    media_rows = [
         ("Output", uikit.code(str(media.get("video_out", "mp4")).upper())),
         ("File pictures", uikit.code(str(media.get("file_picture_mode", "Auto")))),
-        ("Metadata", uikit.code("On" if media.get("metadata_enabled") else "Off")),
-        ("Episode/feed source", uikit.code(_source_name(prefs.get("source")))),
+        ("Metadata", uikit.code(_flag(bool(media.get("metadata_enabled"))))),
+    ]
+    source_rows = [
+        ("Episode & feed", uikit.code(_source_name(prefs.get("source")))),
         ("Mapping", uikit.code("Batch" if prefs.get("mapping") else "Single")),
     ]
-    return uikit.panel(
-        "⚙️ Your settings",
-        uikit.kv(rows) + uikit.note(html.escape(hint)),
-        level=3,
+    body = (
+        uikit.heading("👤 Account", level=4) + uikit.kv(account_rows)
+        + uikit.heading("🎬 Media", level=4) + uikit.kv(media_rows)
+        + uikit.heading("🌐 Sources", level=4) + uikit.kv(source_rows)
+        + uikit.note(html.escape(hint))
     )
+    return uikit.panel("⚙️ Your settings", body, level=3)
 
 
 def _media_card(prefs: dict) -> str:
