@@ -12,6 +12,7 @@ for clarity, testability, and maintainability.
 
 import logging
 import html
+import uikit
 
 from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from wzgram import filters
@@ -167,13 +168,13 @@ async def handle_callback(client, callback_query):
             setattr(BOT.State, f"metadata_{field}", True)
             labels = {"title": "Title template", "author": "Author", "caption": "Caption / comment"}
             current = getattr(BOT.Setting, f"metadata_{field}") or "automatic / empty"
-            await callback_query.message.edit_text(
-                f"<b>🏷️ Set Metadata {labels[field]}</b>\n\n"
-                f"Send the new value as a message. Current: <code>{html.escape(str(current), quote=False)}</code>\n\n"
-                "Templates support <code>{title}</code>, <code>{filename}</code>, "
-                "<code>{name}</code>, <code>{episode}</code> and <code>{author}</code>.\n"
-                "Send <b>cancel</b> to clear this field.",
-            )
+            await uikit.edit(callback_query.message, uikit.panel(
+                f"🏷️ Set Metadata {labels[field]}",
+                uikit.note("Send the new value as a message."),
+                uikit.kv([("Current", uikit.code(current))]),
+                uikit.note("Templates support {title}, {filename}, {name}, {episode} and {author}. "
+                           "Send cancel to clear this field."),
+                level=3), client=client)
             await safe_answer(callback_query, "Send the new value")
 
         elif data in ("picture-auto", "picture-custom", "picture-off"):
@@ -186,22 +187,20 @@ async def handle_callback(client, callback_query):
 
         # --- Prefix / Suffix ---
         elif data == "set-prefix":
-            await callback_query.message.edit_text(
-                "<b>⌨️ Set Prefix</b>\n\n"
-                "Send your prefix text now.\n"
-                "Reply to this message with it.\n\n"
-                "<b>💡 Tip:</b> Prefix is prepended to file names."
-            )
+            await uikit.edit(callback_query.message, uikit.panel(
+                "⌨️ Set Prefix",
+                uikit.note("Send your prefix text now. Reply to this message with it."),
+                uikit.note("💡 Tip: the prefix is added to the start of file names."),
+                level=3), client=client)
             BOT.State.prefix = True
             await safe_answer(callback_query, "Send your prefix now")
 
         elif data == "set-suffix":
-            await callback_query.message.edit_text(
-                "<b>⌨️ Set Suffix</b>\n\n"
-                "Send your suffix text now.\n"
-                "Reply to this message with it.\n\n"
-                "<b>💡 Tip:</b> Suffix is appended to file names."
-            )
+            await uikit.edit(callback_query.message, uikit.panel(
+                "⌨️ Set Suffix",
+                uikit.note("Send your suffix text now. Reply to this message with it."),
+                uikit.note("💡 Tip: the suffix is added to the end of file names."),
+                level=3), client=client)
             BOT.State.suffix = True
             await safe_answer(callback_query, "Send your suffix now")
 
@@ -261,15 +260,14 @@ async def handle_callback(client, callback_query):
 
         elif data == "set_autodelete_delay":
             from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
-            await callback_query.message.edit_text(
-                "<b>⏱️ Set Auto-Delete Delay</b>\n\n"
-                "Send a number between 5 and 300.\n"
-                "This is the delay in <b>seconds</b>.\n\n"
-                "<b>💡 Tip:</b> 30s is a good default.",
-                reply_markup=InlineKeyboardMarkup(
-                    [[InlineKeyboardButton("❰ Back", callback_data="autodelete")]]
-                ),
-            )
+            await uikit.edit(callback_query.message, uikit.panel(
+                "⏱️ Set Auto-Delete Delay",
+                uikit.note("Send a number between 5 and 300. This is the delay in seconds."),
+                uikit.note("💡 Tip: 30 seconds is a good default."),
+                level=3,
+            ), client=client, reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("❰ Back", callback_data="autodelete")]]
+            ))
             BOT.State.setting_autodelete_delay = True
             await safe_answer(callback_query)
 
@@ -308,10 +306,11 @@ async def handle_callback(client, callback_query):
         elif data.startswith("fmt-"):
             fmt = data[4:]
             BOT.Setting.ytdl_format = fmt
-            await callback_query.message.edit_text(
-                f"<b>✅ Format Updated</b>\n\n"
-                f"<b>Selected:</b> <code>{fmt}</code>"
-            )
+            await uikit.edit(callback_query.message, uikit.panel(
+                "✅ Format Updated",
+                uikit.kv([("Selected", uikit.code(fmt))]),
+                level=3,
+            ), client=client)
             await safe_answer(callback_query, "Format saved ✓")
 
         # --- Speed limit ---
@@ -319,10 +318,11 @@ async def handle_callback(client, callback_query):
             speed_val = data[4:]
             config.BANDWIDTH_LIMIT = speed_val
             display_val = speed_val if speed_val else "Unlimited"
-            await callback_query.message.edit_text(
-                f"<b>✅ Bandwidth Limit Updated</b>\n\n"
-                f"<b>Limit:</b> <code>{display_val}</code>"
-            )
+            await uikit.edit(callback_query.message, uikit.panel(
+                "✅ Bandwidth Limit Updated",
+                uikit.kv([("Limit", uikit.code(display_val))]),
+                level=3,
+            ), client=client)
             await safe_answer(callback_query, "Speed limit saved ✓")
 
         # --- System info ---
@@ -359,15 +359,14 @@ async def handle_callback(client, callback_query):
 
         elif data == "set_ss_watermark":
             from wzgram.types import InlineKeyboardButton, InlineKeyboardMarkup
-            await callback_query.message.edit_text(
-                "<b>💬 Set Watermark Text</b>\n\n"
-                "Send your watermark text now.\n"
-                "This will be overlaid on each screenshot.\n\n"
-                "<b>💡 Send /cancel to clear watermark.</b>",
-                reply_markup=InlineKeyboardMarkup(
-                    [[InlineKeyboardButton("❰ Back", callback_data="screenshot")]]
-                ),
-            )
+            await uikit.edit(callback_query.message, uikit.panel(
+                "💬 Set Watermark Text",
+                uikit.note("Send your watermark text now. It will be overlaid on each screenshot."),
+                uikit.note("💡 Send /cancel to clear the watermark."),
+                level=3,
+            ), client=client, reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("❰ Back", callback_data="screenshot")]]
+            ))
             BOT.State.set_ss_watermark = True
             await safe_answer(callback_query)
 

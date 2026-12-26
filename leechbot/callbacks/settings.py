@@ -54,15 +54,17 @@ async def _handle_video_settings(client, callback_query):
         [InlineKeyboardButton("❰ Back", callback_data="back")],
     ])
 
-    await callback_query.message.edit_text(
-        f"<b>⚙️ Video Settings</b>\n\n"
-        f"• 🔄 <b>Convert:</b> <code>{BOT.Setting.convert_video}</code>\n"
-        f"• ✂️ <b>Split:</b> <code>{BOT.Setting.split_video}</code>\n"
-        f"• 🎬 <b>Output:</b> <code>{current_format.upper()}</code>\n"
-        f"• 🔴 <b>Quality:</b> <code>{BOT.Setting.convert_quality}</code>\n\n"
-        "<i>Output format applies when Convert is enabled. Metadata can also be added to MP4/MKV files without re-encoding.</i>",
-        reply_markup=keyboard,
-    )
+    await uikit.edit(callback_query.message, uikit.panel(
+        "⚙️ Video Settings",
+        uikit.kv([
+            ("Convert", uikit.code(BOT.Setting.convert_video)),
+            ("Split", uikit.code(BOT.Setting.split_video)),
+            ("Output", uikit.code(current_format.upper())),
+            ("Quality", uikit.code(BOT.Setting.convert_quality)),
+        ]),
+        uikit.note("Output format applies when Convert is enabled. Metadata can also be added to MP4/MKV files without re-encoding."),
+        level=3,
+    ), client=client, reply_markup=keyboard)
     await safe_answer(callback_query)
 
 # =============================================================================
@@ -85,15 +87,12 @@ async def _handle_caption_settings(client, callback_query):
         [InlineKeyboardButton("❰ Back", callback_data="back")],
     ])
 
-    await callback_query.message.edit_text(
-        "<b>📝 Caption Font Style</b>\n\n"
-        "<code>Monospace</code>\n"
-        "Regular\n"
-        "<b>Bold</b>\n"
-        "<i>Italic</i>\n"
-        "<u>Underline</u>",
-        reply_markup=keyboard,
-    )
+    await uikit.edit(callback_query.message, uikit.panel(
+        "📝 Caption Font Style",
+        uikit.kv([("Current", uikit.code(BOT.Setting.caption))]),
+        uikit.note("Pick a style below. It applies to the caption of every upload."),
+        level=3,
+    ), client=client, reply_markup=keyboard)
     await safe_answer(callback_query)
 
 # =============================================================================
@@ -116,15 +115,16 @@ async def _handle_thumb_settings(client, callback_query):
         [InlineKeyboardButton("❰ Back", callback_data="back")],
     ])
 
-    await callback_query.message.edit_text(
-        f"<b>🖼️ File Pictures</b>\n\n"
-        f"<b>Mode:</b> <code>{current}</code>\n"
-        f"<b>Custom image:</b> {'✅ Set' if custom_set else '🚫 None'}\n\n"
-        "<b>Auto</b> prefers your image, then uses a video frame.\n"
-        "<b>Custom</b> uses only your image. <b>Off</b> sends no picture.\n\n"
-        "💡 Send a private photo to save a custom image.",
-        reply_markup=keyboard,
-    )
+    await uikit.edit(callback_query.message, uikit.panel(
+        "🖼️ File Pictures",
+        uikit.kv([
+            ("Mode", uikit.code(current)),
+            ("Custom image", "✅ Set" if custom_set else "🚫 None"),
+        ]),
+        uikit.note("Auto prefers your image, then uses a video frame. Custom uses only your image. Off sends no picture."),
+        uikit.note("💡 Send a private photo to save a custom image."),
+        level=3,
+    ), client=client, reply_markup=keyboard)
     await safe_answer(callback_query)
 
 
@@ -143,16 +143,21 @@ async def _handle_metadata_settings(client, callback_query):
         [InlineKeyboardButton("💬 Caption / comment", callback_data="metadata-caption")],
         [InlineKeyboardButton("❰ Back", callback_data="back")],
     ])
-    await callback_query.message.edit_text(
-        f"<b>🏷️ Metadata Settings</b>\n\n"
-        f"<b>Status:</b> <code>{'On' if enabled else 'Off'}</code>\n"
-        f"<b>Title:</b> <code>{html.escape(BOT.Setting.metadata_title or 'automatic filename', quote=False)}</code>\n"
-        f"<b>Author:</b> <code>{html.escape(BOT.Setting.metadata_author or 'none', quote=False)}</code>\n"
-        f"<b>Caption / comment:</b> <code>{html.escape(BOT.Setting.metadata_caption or 'none', quote=False)}</code>\n\n"
-        "<i>Templates support {title}, {filename}, {name}, {episode} and {author}. "
-        "Metadata is embedded by stream copy; the caption template also styles the upload caption.</i>",
-        reply_markup=keyboard,
+    import uikit
+    card = uikit.panel(
+        "🏷️ Metadata Settings",
+        uikit.kv([
+            ("Status", uikit.code("On" if enabled else "Off")),
+            ("Title", uikit.code(BOT.Setting.metadata_title or "automatic filename")),
+            ("Author", uikit.code(BOT.Setting.metadata_author or "none")),
+            ("Caption / comment", uikit.code(BOT.Setting.metadata_caption or "none")),
+        ]),
+        uikit.note("Templates support {title}, {filename}, {name}, {episode} and {author}."),
+        uikit.note("Metadata is embedded by stream copy; the caption template also styles the upload caption.",
+                   expandable=True),
+        level=3,
     )
+    await uikit.edit(callback_query.message, card, client=client, reply_markup=keyboard)
     await safe_answer(callback_query)
 
 async def _handle_delete_thumb(client, callback_query):
@@ -184,13 +189,15 @@ async def _handle_autodelete_menu(client, callback_query):
         [InlineKeyboardButton("⏱️ Set Delay", callback_data="set_autodelete_delay")],
         [InlineKeyboardButton("❰ Back", callback_data="back")],
     ])
-    await callback_query.message.edit_text(
-        f"<b>⏳ Auto-Delete Messages</b>\n\n"
-        f"<b>Status:</b> {'Enabled' if BOT.Setting.auto_delete else 'Disabled'}\n"
-        f"<b>Delay:</b> {BOT.Setting.auto_delete_delay} seconds\n\n"
-        f"When enabled, bot messages will be auto-deleted after the delay.",
-        reply_markup=keyboard,
-    )
+    await uikit.edit(callback_query.message, uikit.panel(
+        "⏳ Auto-Delete Messages",
+        uikit.kv([
+            ("Status", uikit.code("Enabled" if BOT.Setting.auto_delete else "Disabled")),
+            ("Delay", uikit.code(f"{BOT.Setting.auto_delete_delay} seconds")),
+        ]),
+        uikit.note("When enabled, bot messages will be auto-deleted after the delay."),
+        level=3,
+    ), client=client, reply_markup=keyboard)
     await safe_answer(callback_query)
 
 # =============================================================================
@@ -212,14 +219,14 @@ async def _handle_photo_mode_menu(client, callback_query):
         )],
         [InlineKeyboardButton("❰ Back", callback_data="back")],
     ])
-    await callback_query.message.edit_text(
-        f"<b>📸 Photo Upload Mode</b>\n\n"
-        f"<b>Current:</b> <code>{current}</code>\n\n"
-        f"📦 <b>Group</b> — Send photos in batches of 10 (faster)\n"
-        f"📷 <b>Single</b> — Send each photo individually\n\n"
-        f"💡 Group mode uses Telegram media groups (max 10).",
-        reply_markup=keyboard,
-    )
+    await uikit.edit(callback_query.message, uikit.panel(
+        "📸 Photo Upload Mode",
+        uikit.kv([("Current", uikit.code(current))]),
+        uikit.note("📦 Group — send photos in batches of 10 (faster)."),
+        uikit.note("📷 Single — send each photo individually."),
+        uikit.note("💡 Group mode uses Telegram media groups (max 10)."),
+        level=3,
+    ), client=client, reply_markup=keyboard)
     await safe_answer(callback_query)
 
 # =============================================================================
@@ -245,15 +252,15 @@ async def _handle_screenshot_menu(client, callback_query):
         [InlineKeyboardButton("💬 Watermark", callback_data="set_ss_watermark")],
         [InlineKeyboardButton("❰ Back", callback_data="back")],
     ])
-    await callback_query.message.edit_text(
-        f"<b>📸 Auto-Screenshot Settings</b>\n\n"
-        f"<b>Status:</b> {status}\n"
-        f"<b>Count:</b> {BOT.Setting.screenshot_count}\n"
-        f"<b>Watermark:</b> <code>{BOT.Setting.screenshot_watermark or 'None'}</code>\n\n"
-        f"💡 Screenshots are taken after video upload completes.\n"
-        f"Extracted from local file (no re-download).\n"
-        f"Sent as batch to dump channel.",
-        reply_markup=keyboard,
-    )
+    await uikit.edit(callback_query.message, uikit.panel(
+        "📸 Auto-Screenshot Settings",
+        uikit.kv([
+            ("Status", uikit.code(status)),
+            ("Count", uikit.code(BOT.Setting.screenshot_count)),
+            ("Watermark", uikit.code(BOT.Setting.screenshot_watermark or "None")),
+        ]),
+        uikit.note("Screenshots are taken after video upload completes. Extracted from the local file (no re-download). Sent as a batch to the dump channel."),
+        level=3,
+    ), client=client, reply_markup=keyboard)
     await safe_answer(callback_query)
 
