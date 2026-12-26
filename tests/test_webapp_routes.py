@@ -630,3 +630,23 @@ def test_owner_gets_the_setup_hint_when_bot_username_is_unset(env, monkeypatch):
         assert resp.status == 503
         assert "BOT_USERNAME" in body["hint"] and "restart" in body["hint"]
     _run(env, scenario)
+
+
+def test_search_stream_survives_client_gone_before_headers(env, monkeypatch):
+    """The app closed the connection before the stream started. The handler must
+    end quietly, not raise ClientConnectionResetError out of response.prepare."""
+    import asyncio
+    from aiohttp import web
+    from aiohttp.client_exceptions import ClientConnectionResetError
+    from aiohttp.test_utils import make_mocked_request
+
+    _stub_sources(monkeypatch, False)
+
+    async def gone(self, request):
+        raise ClientConnectionResetError("Cannot write to closing transport")
+    monkeypatch.setattr(web.StreamResponse, "prepare", gone)
+
+    request = make_mocked_request(
+        "GET", "/api/v1/app/search/stream?q=frie", headers=_auth_header(env))
+    response = asyncio.run(routes.h_search_stream(request))
+    assert isinstance(response, web.StreamResponse)

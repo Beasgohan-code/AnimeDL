@@ -266,7 +266,12 @@ async def h_search_stream(request):
         "Cache-Control": "no-cache",
         "X-Accel-Buffering": "no",
     })
-    await response.prepare(request)
+    try:
+        await response.prepare(request)
+    except ConnectionError:
+        # The app closed the connection before the stream began (aiohttp raises
+        # ClientConnectionResetError, a ConnectionError). Nothing to send; end quietly.
+        return response
     queue: asyncio.Queue = asyncio.Queue()
     seen: set[str] = set()
 
@@ -309,7 +314,8 @@ async def h_search_stream(request):
                 f"event: {event}\ndata: {_json_mod.dumps(payload, ensure_ascii=False)}\n\n".encode("utf8"))
             if event in ("done", "error"):
                 break
-    except (ConnectionResetError, asyncio.CancelledError):
+    except (ConnectionError, asyncio.CancelledError):
+        # The app went away mid-stream; stop the search instead of leaving it running.
         pass
     finally:
         task.cancel()
