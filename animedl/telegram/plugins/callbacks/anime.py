@@ -8,6 +8,7 @@ from wzgram.errors import MessageNotModified
 from wzgram.types import InlineKeyboardMarkup
 from animedl.button import Button as InlineKeyboardButton
 from animedl import ui
+import uikit
 from animedl.telegram.rich_cards import (
     download_status_card, result_details_keyboard, result_details_pages,
     result_keyboard, search_card, show_card,
