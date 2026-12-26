@@ -258,6 +258,15 @@ class AnimeGGSource(BaseProvider):
                     "audio": tab["audio"],
                     "headers": {"Referer": f"{BASE}/"},
                 })
+                # The embed's backup file for the same quality is a real
+                # fallback when the primary is dead; keep it right after it.
+                if s.get("backup") and s["backup"] != s["url"]:
+                    streams.append({
+                        "quality": s["quality"],
+                        "url": s["backup"],
+                        "audio": tab["audio"],
+                        "headers": {"Referer": f"{BASE}/"},
+                    })
             if len(streams) >= 3:
                 break
         if not streams:
