@@ -20,7 +20,7 @@ import re as _re
 
 import config
 import richgram
-from wzgram.enums import ButtonStyle
+from wzgram.enums import ButtonStyle, ParseMode
 from animedl.button import resolve_style
 from richgram import (
     RICH_AVAILABLE,
@@ -408,7 +408,33 @@ async def reply(message, html_text: str, client=None, quote: bool = True, **kwar
     return result
 
 
+def _is_image_message(target) -> bool:
+    """A message that carries media: its visible text is the caption."""
+    return any(getattr(target, attr, None) for attr in ("photo", "video", "animation", "document"))
+
+
+async def _edit_caption(target, html_text: str, reply_markup=None):
+    """Edit the caption of a media message, keeping the image.
+
+    Telegram rejects a text edit on a media message, which is why the card lost
+    its caption before. Captions are limited to CAPTION_LIMIT characters.
+    """
+    from wzgram.errors import MessageNotModified
+    html = _delivery_html(clamp_html(html_text, CAPTION_LIMIT))
+    try:
+        return await target.edit_caption(
+            caption=html, parse_mode=ParseMode.HTML,
+            reply_markup=_delivery_markup(reply_markup),
+        )
+    except MessageNotModified:
+        return target
+    except Exception:
+        return None
+
+
 async def edit(target, html_text: str, client=None, **kwargs):
+    if _is_image_message(target):
+        return await _edit_caption(target, html_text, reply_markup=kwargs.get("reply_markup", kwargs.get("markup")))
     kwargs = _prepare_delivery(kwargs)
     html = _delivery_html(clamp_html(html_text, _limit_for(kwargs)))
     result = await richgram.rich_edit(target, html, client=client, **kwargs)
