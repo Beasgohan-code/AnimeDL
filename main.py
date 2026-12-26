@@ -266,7 +266,7 @@ async def _announce(text: str, markup=None):
 
 async def run():
     await start_health_server()
-    await app.start()
+    await shared.start_with_flood_wait(app)
 
     # Unified bot-command menu (anime + leech)
     from animedl.telegram.utils import set_bot_commands

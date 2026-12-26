@@ -2,6 +2,7 @@
 # One Telegram session is shared by the anime core and leech engine.
 from __future__ import annotations
 
+import asyncio
 import logging
 import wzgram
 import wzgram.utils as wz_utils
@@ -126,6 +127,36 @@ def framework_info() -> dict:
 # ---------------------------------------------------------------------------
 # Handler-level resilience (WZGram shares Pyrogram's dispatcher semantics)
 # ---------------------------------------------------------------------------
+# Longest startup wait we will sit through in-process.  Anything longer is
+# surfaced so the operator can see it instead of the bot silently hanging.
+MAX_STARTUP_FLOOD_WAIT = 3600
+
+
+async def start_with_flood_wait(client, max_wait: int = MAX_STARTUP_FLOOD_WAIT) -> None:
+    """Start the client, waiting out a login FloodWait instead of crashing.
+
+    A crash makes the host restart the process, which asks Telegram to sign in
+    again and renews the same wait.  Waiting here, then disconnecting cleanly
+    before retrying, avoids that loop.  Other errors propagate unchanged.
+    """
+    while True:
+        try:
+            await client.start()
+            return
+        except Exception as exc:  # noqa: BLE001 - only FloodWait is handled
+            if type(exc).__name__ != "FloodWait":
+                raise
+            wait = int(getattr(exc, "value", 0) or 0)
+            if wait > max_wait:
+                raise
+            logger.warning("Telegram rate-limited the bot login; waiting %ss before retrying", wait)
+            try:
+                await client.stop()  # a half-started client cannot be started again
+            except Exception:  # noqa: BLE001
+                pass
+            await asyncio.sleep(wait + 5)
+
+
 def install_global_flood_wait_guard(flood_threshold: int = 0) -> None:
     """Auto-sleep through short FloodWaits instead of dropping the update.
 
