@@ -255,6 +255,15 @@ def _failure_card_html(detail) -> str:
     )
 
 
+def _failure_markup(quality, ep_idx):
+    """Actions under a failed download: retry the same episode, or pick another source."""
+    from animedl import ui
+    return ui.kb(
+        [ui.btn("Retry", f"go_{quality}_{ep_idx}", icon="🔁", color="primary")],
+        [ui.btn("Change source", "adl_source_download", icon="🌐")],
+    )
+
+
 def _parse_quality_callback(data: str):
     """``dl_<quality>_<idx>`` / ``go_<quality>_<idx>`` → (quality, idx) or None."""
     parts = str(data or "").split("_")
@@ -465,6 +474,7 @@ async def _start_episode_download(client, callback_query, quality, ep_idx, media
                 download_status_card(
                     _failure_card_html(getattr(uploaded_msgs, "error", None)),
                 ),
+                _failure_markup(quality, ep_idx),
                 edit=True,
             )
         except Exception:
