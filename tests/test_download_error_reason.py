@@ -30,3 +30,12 @@ def test_success_reports_nothing():
     q = _ReasonQueue()
     _report_missing_file(True, q)
     assert _errors(q) == []
+
+
+def test_delivered_file_is_never_reported_as_a_failure():
+    # A finished file was already handed over. A False return from a sibling
+    # variant must not add a failure card on top of the success.
+    q = _ReasonQueue()
+    q.put({"finished": True, "filename": "ep01.mkv", "title": "Frieren"})
+    _report_missing_file(False, q)
+    assert _errors(q) == []

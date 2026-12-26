@@ -533,15 +533,22 @@ class _ReasonQueue(Queue):
     def __init__(self):
         super().__init__()
         self.reported_error = False
+        self.delivered = False
 
     def put(self, item, *args, **kwargs):
-        if isinstance(item, dict) and item.get("error"):
-            self.reported_error = True
+        if isinstance(item, dict):
+            if item.get("error"):
+                self.reported_error = True
+            if item.get("finished"):
+                self.delivered = True
         return super().put(item, *args, **kwargs)
 
 
 def _report_missing_file(result, progress_q) -> None:
-    """Only a silent False gets the generic message; a real reason stays on top."""
+    """Only a silent failure gets the generic message. A real reason stays on top,
+    and a file that was already delivered is never reported as a failure."""
+    if getattr(progress_q, "delivered", False):
+        return
     if result is False and not getattr(progress_q, "reported_error", False):
         progress_q.put({"error": "Downloader did not produce a file"})
 
