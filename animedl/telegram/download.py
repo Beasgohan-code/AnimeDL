@@ -527,6 +527,25 @@ async def _handle_download(client: Client, message, url, status_msg, is_playlist
             _ACTIVE_PROGRESS_STATE.reset(token)
 
 
+class _ReasonQueue(Queue):
+    """Progress queue that remembers whether a specific error was already reported."""
+
+    def __init__(self):
+        super().__init__()
+        self.reported_error = False
+
+    def put(self, item, *args, **kwargs):
+        if isinstance(item, dict) and item.get("error"):
+            self.reported_error = True
+        return super().put(item, *args, **kwargs)
+
+
+def _report_missing_file(result, progress_q) -> None:
+    """Only a silent False gets the generic message; a real reason stays on top."""
+    if result is False and not getattr(progress_q, "reported_error", False):
+        progress_q.put({"error": "Downloader did not produce a file"})
+
+
 async def __handle_download_internal(client: Client, message, url, status_msg, is_playlist, quality, chat_id, progress_chat_id, name_override, season_override, ep_num_override, user_chat_id, user_progress_msg, allow_adult=None, user_status_msg=None, request_user_id=None, preferred_source=None, progress_state=None, thumbnail=None, media_choice=None):
     if progress_state is None:
         progress_state = _ACTIVE_PROGRESS_STATE.get()
@@ -536,7 +555,7 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
         )
     status_msg = progress_state.status_msg
     user_status_msg = progress_state.user_status_msg
-    progress_q = Queue()
+    progress_q = _ReasonQueue()
     upload_q = Queue()
     downloader = AnimeTVDownloader(progress_queue=progress_q,
                                    allow_adult=allow_adult)
@@ -564,8 +583,7 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                 if media_choice:
                     download_kwargs["media_choice"] = media_choice
                 result = downloader.download_episode(url, **download_kwargs)
-            if result is False:
-                progress_q.put({"error": "Downloader did not produce a file"})
+            _report_missing_file(result, progress_q)
         except _cancel.DownloadCancelled:
             progress_q.put({"cancelled": True})
         except Exception as exc:
