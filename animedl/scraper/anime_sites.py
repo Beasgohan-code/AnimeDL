@@ -1286,11 +1286,12 @@ def _generic_series(base: str, prefix: str, url: str) -> dict[str, Any] | None:
     return info
 
 def _generic_sources(ep_url: str) -> list[str]:
+    # Never fall back to the watch page: the downloader cannot play a web page,
+    # so an empty list is the honest answer ("no stream on this source").
     r = _get(ep_url)
     if not r or r.status_code != 200:
-        return [ep_url]
-    found = _streams_from_html(r.text, ep_url)
-    return found or [ep_url]
+        return []
+    return _streams_from_html(r.text, ep_url)
 
 def _generic_site(key: str, name: str, base: str, search_path: str = "/?s=",
                   link_regex: str = r"/anime/|/watch/|/series/", adult: bool = False) -> Site:
@@ -1466,8 +1467,8 @@ def _mk(key, name, adult, search, series, sources=None, prefix=""):
             return _hyes_sources(ep_url)
         r = _get(ep_url)
         if not r or r.status_code != 200:
-            return [ep_url]
-        return _streams_from_html(r.text, ep_url) or [ep_url]
+            return []
+        return _streams_from_html(r.text, ep_url)
 
     return Site(key=key, name=name, adult=adult, search=search, series=series, sources=_src,
                 prefix=prefix or key)

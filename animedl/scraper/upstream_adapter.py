@@ -65,8 +65,10 @@ class UpstreamAdapter:
 
     def sources(self, ep_url: str, hash_: str = "") -> list[str]:
         info = _run(self.instance.get_episode(ep_url)) or {}
-        url = info.get("stream_url") or info.get("page_url") or ep_url
-        return [url] if isinstance(url, str) and url.startswith("http") else [ep_url]
+        # Only a real stream is returned.  A page URL is not playable by the
+        # downloader, so it must not be passed on as one.
+        url = info.get("stream_url")
+        return [url] if isinstance(url, str) and url.startswith("http") else []
 
 
 def install_upstream() -> int:
