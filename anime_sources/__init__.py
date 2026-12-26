@@ -610,6 +610,21 @@ def _preferred_provider_resolve(url: str, source: str, name_hint: str | None,
         return None
 
 
+# A gate/player page can list a short promo or intro clip before the episode.
+# Anything shorter than this is not an episode: it is rejected and the next
+# candidate is tried.  An unknown duration is accepted (fail-open).
+MIN_EPISODE_SECONDS = 60
+
+
+def _probe_duration(path) -> int:
+    """Best-effort duration in whole seconds; 0 when it cannot be read."""
+    try:
+        from animedl.core.images import probe_video
+        return int(probe_video(str(path)).get("duration") or 0)
+    except Exception:  # noqa: BLE001 - probing must never fail a download
+        return 0
+
+
 def download_provider_episode(url: str, download_path: Path, progress_queue,
                               quality: str = "auto", name_override: str = None,
                               season_override: str = None,
@@ -881,6 +896,13 @@ def download_provider_episode(url: str, download_path: Path, progress_queue,
                     )
                 ),
             )
+
+            # A short clip is an ad or intro, not the episode: never deliver it.
+            seconds = _probe_duration(final_path)
+            if 0 < seconds < MIN_EPISODE_SECONDS:
+                Path(final_path).unlink(missing_ok=True)
+                raise RuntimeError(
+                    f"short clip ({seconds} s), likely an ad or intro, not the episode")
 
             # rename to the canonical format name (keep extension)
             final_file = download_path / f"{base_name}{Path(final_path).suffix}"
