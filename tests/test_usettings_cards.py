@@ -121,3 +121,10 @@ def test_caption_is_escaped_on_media_card():
     body = us._media_card(_prefs(metadata_caption="<script>alert(1)</script>"))
     assert "<script>" not in body
     assert "&lt;script&gt;" in body
+
+
+def test_media_card_shows_the_metadata_that_will_be_embedded():
+    body = us._media_card(_prefs(metadata_enabled=True, metadata_title="My cut",
+                                 metadata_author="Ana<b>"))
+    assert "My cut" in body and "Ana" in body
+    assert "Ana<b>" not in body and "Ana&lt;b&gt;" in body  # the author text is escaped

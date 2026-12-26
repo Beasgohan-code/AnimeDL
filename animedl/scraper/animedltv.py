@@ -35,21 +35,8 @@ class LegacyAnimeTVDownloader:
             self.session.proxies.update(proxy_dict)
 
     def _get_binary_path(self):
-        candidates = [
-            Path("binary") / "N_m3u8DL-RE",           # Linux (local binary folder)
-            Path("binary") / "N_m3u8DL-RE.exe",       # Windows local
-            Path("/usr/local/bin/N_m3u8DL-RE"),        # Docker / Heroku container
-        ]
-        for p in candidates:
-            if p.exists():
-                logger.info(f"Found N_m3u8DL-RE binary at: {p}")
-                return p
-        # Last resort: check PATH via shutil.which
-        which_path = shutil.which("N_m3u8DL-RE")
-        if which_path:
-            logger.info(f"Found N_m3u8DL-RE in PATH: {which_path}")
-            return Path(which_path)
-        raise FileNotFoundError(f"N_m3u8DL-RE binary not found. Checked: {candidates} and PATH")
+        from animedl.scraper.base import get_binary_path
+        return get_binary_path()
 
     def _format_bytes(self, bytes_num):
         if bytes_num == 0:
@@ -416,6 +403,10 @@ class LegacyAnimeTVDownloader:
                 # Verify binary exists and is executable
                 if not _os.path.isfile(cmd[0]):
                     logger.info(f"Binary not found at: {cmd[0]}", flush=True)
+                    # Say why, so the user is not left with a generic failure.
+                    self.progress_queue.put({
+                        "error": "The video downloader (N_m3u8DL-RE) is not installed on the server."
+                    })
                     return False
 
                 # Use binary mode and bufsize=0 to get real-time unbuffered output

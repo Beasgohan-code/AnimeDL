@@ -67,9 +67,12 @@ HOST_MARKERS = {
 
 DEFAULT_FORMAT = "[S{season}-E{episode}] {title} [{quality}] [{audio}]"
 
+# Anchored to the repository, not the working directory, so the bot works no
+# matter where it is started from.
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 _BINARY_CANDIDATES = (
-    Path("binary") / "N_m3u8DL-RE",            # linux, repo-local
-    Path("binary") / "N_m3u8DL-RE.exe",        # windows, repo-local
+    _REPO_ROOT / "binary" / "N_m3u8DL-RE",     # linux, repo-local
+    _REPO_ROOT / "binary" / "N_m3u8DL-RE.exe", # windows, repo-local
     Path("/usr/local/bin/N_m3u8DL-RE"),        # docker / heroku image
 )
 

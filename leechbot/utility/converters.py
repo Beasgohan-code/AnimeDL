@@ -194,30 +194,38 @@ async def videoConverter(file: str, *, update_status: bool = True) -> str:
     return file
 
 
-async def metadataConverter(file: str) -> str:
-    """Apply the configured title, author and caption metadata to a video.
+async def metadataConverter(file: str, *, enabled=None, title_template=None,
+                            author_template=None, caption_template=None) -> str:
+    """Apply the title, author and caption metadata to a video.
+
+    ``enabled``/templates come from the requesting user's own settings. When
+    ``enabled`` is None the owner's global switch and templates decide, as before.
+    A user's explicit ``True`` applies even when the global switch is off.
 
     This is a stream-copy remux, not another video encode.  It runs in a worker
     thread so a large file does not block Telegram's event loop.
     """
     from media_utils import embed_metadata, render_template
 
-    enabled = bool(
-        getattr(BOT.Options, "metadata_enabled", False)
-        or getattr(BOT.Setting, "metadata_enabled", False)
-    )
+    if enabled is None:
+        enabled = bool(
+            getattr(BOT.Options, "metadata_enabled", False)
+            or getattr(BOT.Setting, "metadata_enabled", False)
+        )
     if not enabled or fileType(file) != "video":
         return file
 
-    def preference(name):
+    def preference(name, explicit):
+        if explicit is not None:
+            return explicit
         value = getattr(BOT.Options, name, "")
         return value if value not in (None, "") else getattr(BOT.Setting, name, "")
 
     filename = ospath.basename(file)
     stem = ospath.splitext(filename)[0]
-    title = render_template(preference("metadata_title"), title=stem, filename=filename) or stem
-    author = render_template(preference("metadata_author"), title=stem, filename=filename)
-    caption = render_template(preference("metadata_caption"), title=stem, filename=filename)
+    title = render_template(preference("metadata_title", title_template), title=stem, filename=filename) or stem
+    author = render_template(preference("metadata_author", author_template), title=stem, filename=filename)
+    caption = render_template(preference("metadata_caption", caption_template), title=stem, filename=filename)
     return await asyncio.to_thread(
         embed_metadata, file, title=title, author=author, caption=caption, filename=filename,
     )

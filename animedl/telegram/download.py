@@ -709,7 +709,14 @@ async def __handle_download_internal(client: Client, message, url, status_msg, i
                         current = await _remux_video(current, target_format)
                         cleanup.add(current)
                 if video and enabled(values.get("metadata_enabled")):
-                    current = await metadataConverter(current)
+                    # The requester's own settings decide, not the owner's global switch.
+                    current = await metadataConverter(
+                        current,
+                        enabled=True,
+                        title_template=values.get("metadata_title") or "",
+                        author_template=values.get("metadata_author") or "",
+                        caption_template=values.get("metadata_caption") or "",
+                    )
                     cleanup.add(current)
                 video = is_video_file(current)
                 if video:

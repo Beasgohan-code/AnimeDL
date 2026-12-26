@@ -37,18 +37,8 @@ class AnimetsuScraper:
             self.session.proxies.update(proxy_dict)
 
     def _get_binary_path(self):
-        candidates = [
-            Path("binary") / "N_m3u8DL-RE",
-            Path("binary") / "N_m3u8DL-RE.exe",
-            Path("/usr/local/bin/N_m3u8DL-RE"),
-        ]
-        for p in candidates:
-            if p.exists():
-                return p
-        which_path = shutil.which("N_m3u8DL-RE")
-        if which_path:
-            return Path(which_path)
-        return None
+        from animedl.scraper.base import get_binary_path
+        return get_binary_path()
 
     def search_anime(self, query):
         url = f"{self.API_URL}/anime/search?query={query.replace(' ', '+')}"

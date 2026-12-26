@@ -156,6 +156,8 @@ def _media_card(prefs: dict) -> str:
         ("Output container", uikit.code(str(media.get("video_out", "mp4")).upper())),
         ("File pictures", uikit.code(str(media.get("file_picture_mode", "Auto")))),
         ("Metadata", uikit.code("On" if media.get("metadata_enabled") else "Off")),
+        ("Title", uikit.code(media.get("metadata_title") or "automatic (file name)")),
+        ("Author", uikit.code(media.get("metadata_author") or "none")),
         ("Caption template", uikit.code(media.get("metadata_caption") or "automatic")),
     ]
     return uikit.panel(
