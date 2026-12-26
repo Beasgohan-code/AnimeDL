@@ -8,6 +8,7 @@ Message handlers for replies, URLs, photos, and text input.
 """
 
 import logging
+import uikit
 from wzgram import filters, types
 
 from leechbot import app, OWNER
@@ -224,13 +225,12 @@ async def handle_url(client, message):
                 user_id=getattr(getattr(message, "from_user", None), "id", None) or OWNER,
             )
             queued = Queue.pending
-            msg = await message.reply_text(
-                f"<b>📋 Queued</b> — {len(links)} link(s) added.\n"
-                f"<blockquote>Position {queued} in the queue. "
-                f"They start automatically when the current task finishes.</blockquote>"
-            )
+            msg = await uikit.reply(message, uikit.panel("📋 Queued", uikit.kv([
+                ("Links added", uikit.code(len(links))),
+                ("Queue position", uikit.code(queued)),
+            ]) + uikit.note("They start automatically when the current task finishes."), level=3))
         else:
-            msg = await message.reply_text("<b>⏳ I'm Already Working! Please Wait...</b>")
+            msg = await uikit.reply(message, uikit.notice("⏳ I'm already working", "Please wait for the current task to finish."))
         await message_deleter(message, msg)
 
 
@@ -240,13 +240,13 @@ async def handle_url(client, message):
 @app.on_message(filters.photo & filters.private)
 async def handle_photo(client, message):
     """Handle photo messages to set thumbnail."""
-    msg = await message.reply_text("<b>🖼️ Processing Thumbnail...</b>")
+    msg = await uikit.reply(message, uikit.notice("🖼️ Processing thumbnail…"))
     success = await setThumbnail(message)
     if success:
-        await msg.edit_text("<b>✅ Thumbnail Set Successfully</b>")
+        await uikit.edit(msg, uikit.notice("✅ Thumbnail set", "The new thumbnail will be used for your uploads."))
         await message.delete()
     else:
-        await msg.edit_text("<b>❎ Failed To Set Thumbnail</b>")
+        await uikit.edit(msg, uikit.notice("❎ Thumbnail not set", "Send a photo to try again."))
     await message_deleter(message, msg)
 
 
@@ -261,17 +261,16 @@ async def handle_document(client, message):
 
     file_name = message.document.file_name or ""
     if file_name.lower() == "cookies.txt":
-        msg = await message.reply_text("<b>🍪 Downloading cookies file...</b>")
+        msg = await uikit.reply(message, uikit.notice("🍪 Downloading cookies file…"))
         try:
             await message.download(file_name=Paths.COOKIE_FILE)
-            await msg.edit_text(
-                "<b>✅ Cookies file saved!</b>\n\n"
-                "YouTube downloads should now work.\n"
-                "Use <code>/cookies</code> to verify status."
-            )
+            await uikit.edit(msg, uikit.notice(
+                "✅ Cookies file saved",
+                "YouTube downloads should now work.",
+                hint="Use /cookies to verify status."))
             logger.info("Cookies file uploaded and saved to %s", Paths.COOKIE_FILE)
         except Exception as e:
-            await msg.edit_text(f"<b>❌ Failed to save cookies:</b> <code>{e}</code>")
+            await uikit.edit(msg, uikit.notice("❌ Failed to save cookies", str(e)))
             logger.error("Cookie file save error: %s", e)
         await message_deleter(message, msg)
 
@@ -370,13 +369,13 @@ async def handle_text_input(client, message):
             if 5 <= delay <= 300:
                 BOT.Setting.auto_delete_delay = delay
                 BOT.State.setting_autodelete_delay = False
-                await message.reply_text(f"<b>✅ Auto-delete delay set to {delay} seconds.</b>")
+                await uikit.reply(message, uikit.notice("✅ Saved", f"Auto-delete delay set to {delay} seconds."))
                 await message.delete()
             else:
-                await message.reply_text("<b>⚠️ Please enter a number between 5 and 300.</b>")
+                await uikit.reply(message, uikit.notice("⚠️ Out of range", "Please enter a number between 5 and 300."))
                 await message.delete()
         except ValueError:
-            await message.reply_text("<b>⚠️ Invalid number. Please try again.</b>")
+            await uikit.reply(message, uikit.notice("⚠️ Invalid number", "Please try again."))
             await message.delete()
 
     # Screenshot watermark text
@@ -385,10 +384,10 @@ async def handle_text_input(client, message):
         if text == "/cancel":
             BOT.Setting.screenshot_watermark = ""
             BOT.State.set_ss_watermark = False
-            await message.reply_text("<b>✅ Watermark cleared.</b>")
+            await uikit.reply(message, uikit.notice("✅ Watermark cleared."))
         else:
             BOT.Setting.screenshot_watermark = text
             BOT.State.set_ss_watermark = False
-            await message.reply_text(f"<b>✅ Watermark set to:</b> <code>{text}</code>")
+            await uikit.reply(message, uikit.notice("✅ Watermark set", "", hint=text))
         await message.delete()
     await persist_global_changes(before_preferences)

@@ -57,7 +57,7 @@ def check_ban(func):
 
         except Exception as e:
             logger.error(f"FATAL ERROR in check_ban: {e}", exc_info=True)
-            await message.reply_text("An unexpected error occurred. Please contact the developer.")
+            await uikit.reply(message, uikit.notice("⚠️ Unexpected error", "An unexpected error occurred. Please contact the developer."))
             return
 
     return wrapper
@@ -119,7 +119,7 @@ def check_fsub(func):
 
         except Exception as e:
             logger.error(f"FATAL ERROR in check_fsub: {e}")
-            await message.reply_text("An unexpected error occurred. Please contact the developer.")
+            await uikit.reply(message, uikit.notice("⚠️ Unexpected error", "An unexpected error occurred. Please contact the developer."))
             return
     return wrapper
 
@@ -135,7 +135,7 @@ def _fsub_error_html(err) -> str:
 
 async def not_joined(client: Client, message: Message):
     logger.debug(f"not_joined function called for user {message.from_user.id}")
-    temp = await message.reply("<b>⏳ One moment…</b>")
+    temp = await message.reply(uikit.notice("⏳ One moment…", "Checking your channel membership."))
 
     # Add a check to ensure temp message exists before proceeding
     if not temp:
@@ -196,7 +196,7 @@ async def not_joined(client: Client, message: Message):
                     buttons.append([InlineKeyboardButton(text=name, url=link)])
                     count += 1
                     try:
-                        await temp.edit(f"<b>{'! ' * count}</b>")
+                        await temp.edit(uikit.notice("⏳ One moment…", "Preparing channel links " + "• " * count))
                     except Exception as e:
                         logger.warning(f"Failed to edit message in not_joined: {e}")
 

@@ -11,6 +11,7 @@ for clarity, testability, and maintainability.
 """
 
 import os
+import uikit
 import sys
 import logging
 from datetime import datetime
@@ -36,31 +37,26 @@ async def _handle_do_update(client, callback_query):
     """Handle the update action."""
     from leechbot.updater import perform_update
 
-    await callback_query.message.edit_text("<b>🔄 Updating... Please wait.</b>")
+    await uikit.edit(callback_query.message, uikit.notice("🔄 Updating…", "Please wait while the bot pulls the latest code."))
     await safe_answer(callback_query, "Updating...")
 
     result = perform_update()
 
     if result["success"]:
-        await callback_query.message.edit_text(
-            f"<b>✅ Update Complete!</b>\n\n"
-            f"<b>New commit:</b> <code>{result['new_commit']}</code>\n\n"
-            f"⚠️ <b>Restart required.</b> Bot will restart automatically.\n\n"
-            f"{result['message'][:1000]}"
-        )
+        await uikit.edit(callback_query.message, uikit.panel("✅ Update Complete", uikit.kv([
+            ("New commit", uikit.code(result['new_commit'])),
+        ]) + uikit.note("⚠️ Restart required. Bot will restart automatically.")
+          + uikit.note(uikit.esc(str(result['message'][:1000]))), level=3))
         logger.info("Restarting after update...")
         try:
             os.execv(sys.executable, [sys.executable, "-m", "leechbot"])
         except Exception as e:
             logger.error("Restart failed: %s", e)
-            await callback_query.message.edit_text(
-                f"<b>✅ Update Complete!</b>\n\n"
-                f"<b>New commit:</b> <code>{result['new_commit']}</code>\n\n"
-                f"⚠️ <b>Auto-restart failed.</b> Please restart manually.\n"
-                f"<code>python3 -m leechbot</code>"
-            )
+            await uikit.edit(callback_query.message, uikit.panel("✅ Update Complete", uikit.kv([
+                ("New commit", uikit.code(result['new_commit'])),
+            ]) + uikit.note("⚠️ Auto-restart failed. Please restart manually.")
+              + uikit.note("python3 -m leechbot"), level=3))
     else:
-        await callback_query.message.edit_text(
-            f"<b>❌ Update Failed</b>\n\n<code>{result['message'][:500]}</code>"
-        )
+        await uikit.edit(callback_query.message, uikit.notice(
+            "❌ Update Failed", str(result['message'][:500])))
 

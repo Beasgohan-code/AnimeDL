@@ -600,7 +600,7 @@ async def handle_range_input(client: Client, message):
     match = re.match(r"(\d+)-(\d+)", text)
 
     if not match:
-        msg = await message.reply("❌ ɪɴᴠᴀʟɪᴅ ғᴏʀᴍᴀᴛ. ᴜꜱᴇ <code>start-end</code> (ᴇ.ɢ., 1-12)")
+        msg = await uikit.reply(message, uikit.notice("❌ Invalid format", "Use start-end, for example 1-12."))
         await asyncio.sleep(5)
         await msg.delete()
         return
@@ -620,7 +620,7 @@ async def handle_range_input(client: Client, message):
     try:
         start, end = parse_episode_range(text, total)
     except ValueError as exc:
-        msg = await message.reply(f"❌ {exc}")
+        msg = await uikit.reply(message, uikit.notice("❌ Invalid range", str(exc)))
         await asyncio.sleep(5)
         await msg.delete()
         return

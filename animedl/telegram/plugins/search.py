@@ -171,7 +171,10 @@ async def handle_url(client: Client, message):
     # --- Access Control ---
     is_admin = await db.is_admin(message.from_user.id)
     if message.from_user.id != OWNER_ID and not is_admin:
-        return await message.reply("<blockquote>❌ <b>ᴏɴʟʏ ᴀᴜᴛʜᴏʀɪᴢᴇᴅ ᴀᴅᴍɪɴɪꜱᴛʀᴀᴛᴏʀꜱ ᴄᴀɴ ꜱᴇᴀʀᴄʜ ᴏʀ ᴅᴏᴡɴʟᴏᴀᴅ ᴀɴɪᴍᴇ.</b>\n\nᴄᴏɴᴛᴀᴄᴛ ᴛʜᴇ ᴏᴡɴᴇʀ ɪғ ʏᴏᴜ ᴛʜɪɴᴋ ᴛʜɪꜱ ɪꜱ ᴀ ᴍɪꜱᴛᴀᴋᴇ.</blockquote>", parse_mode=ParseMode.HTML)
+        return await uikit.reply(message, uikit.notice(
+            "❌ Admins only",
+            "Only authorized admins can search or download anime.",
+            hint="Contact the owner if you think this is a mistake."))
 
     is_animetsu = "animetsu.live" in url.lower() or "animetsu.bz" in url.lower()
     from anime_sources import is_provider_url

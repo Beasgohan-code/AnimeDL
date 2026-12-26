@@ -324,6 +324,18 @@ def summary_panel(summary_pairs, extra_html: str = "") -> str:
     return panel("Done", body, level=3)
 
 
+def notice(title: str, body: str = "", hint: str = "") -> str:
+    """Formatted one-off card (heading + note), used for command replies.
+
+    ``body`` and ``hint`` are plain text and are escaped here; pass HTML only
+    through the other helpers.
+    """
+    sections = [note(_html.escape(str(body), quote=False))] if body else []
+    if hint:
+        sections.append(note(_html.escape(str(hint), quote=False)))
+    return clamp_html(panel(title, *sections, level=3))
+
+
 def error_panel(context: str, err, hint: str = "") -> str:
     # Worker exceptions often contain executable names.  Keep the original
     # exception in logs, but never leak those diagnostics into a user card.

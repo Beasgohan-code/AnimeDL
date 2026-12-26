@@ -205,7 +205,7 @@ async def handle_users_count(client: Client, message):
 async def handle_stats(client: Client, message):
     is_admin = await db.is_admin(message.from_user.id)
     if message.from_user.id != OWNER_ID and not is_admin:
-        return await message.reply("<blockquote>❌ ᴛʜɪꜱ ᴄᴏᴍᴍᴀɴᴅ ɪꜱ ғᴏʀ ᴀᴅᴍɪɴɪꜱᴛʀᴀᴛᴏʀꜱ ᴏɴʟʏ.</blockquote>", parse_mode=ParseMode.HTML)
+        return await uikit.reply(message, uikit.notice("❌ Admins only", "This command is for administrators only."))
 
     sts = await uikit.reply(message, uikit.note("📊 Fetching statistics…"), client=client)
 
@@ -273,7 +273,7 @@ async def handle_ping(client: Client, message):
     # perf_counter is unaffected by wall-clock adjustments, so latency stays
     # accurate even if the host clock changes during the reply.
     start_t = time.perf_counter()
-    msg = await message.reply("<b>ᴘᴏɴɢ...</b>", parse_mode=ParseMode.HTML)
+    msg = await message.reply(uikit.notice("🏓 Pinging…", "Measuring latency."), parse_mode=ParseMode.HTML)
     ping = max(0.0, (time.perf_counter() - start_t) * 1000)
 
     quality = "Excellent" if ping < 200 else ("Good" if ping < 500 else ("Average" if ping < 1000 else "Poor"))

@@ -39,7 +39,7 @@ async def ping_command(client, message):
     from leechbot.utility.helper import getTime
 
     start_t = _time.perf_counter()
-    msg = await message.reply_text("<b>🏓 Pinging...</b>")
+    msg = await message.reply_text(uikit.notice("🏓 Pinging…", "Measuring latency."))
     latency_ms = max(0.0, (_time.perf_counter() - start_t) * 1000)
     uptime = getTime(int((datetime.now() - BotStats.start_time).total_seconds()))
 

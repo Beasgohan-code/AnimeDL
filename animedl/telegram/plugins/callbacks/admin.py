@@ -2,6 +2,7 @@ import re
 import time
 import html as _html
 import asyncio
+import uikit
 from datetime import date, timedelta
 
 # Use the merged process start time when available. Plugin loading happens
@@ -234,9 +235,9 @@ async def handle_admin_states(client: Client, message: Message):
     if text.lower() == "/cancel":
         if user_id in admin_states:
             del admin_states[user_id]
-            return await message.reply("<b>✅ ᴀᴄᴛɪᴏɴ ᴄᴀɴᴄᴇʟʟᴇᴅ.</b>")
+            return await uikit.reply(message, uikit.notice("✅ Action cancelled."))
         else:
-            return await message.reply("<b>❌ ɴᴏᴛʜɪɴɢ ᴛᴏ ᴄᴀɴᴄᴇʟ.</b>")
+            return await uikit.reply(message, uikit.notice("❌ Nothing to cancel."))
 
     if user_id not in admin_states:
         # Not in any state, continue normal propagation
@@ -247,10 +248,10 @@ async def handle_admin_states(client: Client, message: Message):
     # ── BAN ──
     if state == "ban":
         if not text:
-            return await message.reply("<b>❌ ᴘʟᴇᴀꜱᴇ ꜱᴇɴᴅ ᴀ ᴠᴀʟɪᴅ ᴛᴇxᴛ.</b>")
+            return await uikit.reply(message, uikit.notice("❌ Invalid text", "Please send a valid text message."))
         parts = text.split(maxsplit=1)
         if not parts[0].isdigit():
-            return await message.reply("<b>❌ ɪɴᴠᴀʟɪᴅ ᴜꜱᴇʀ ɪᴅ. ᴘʟᴇᴀꜱᴇ ꜱᴇɴᴅ ᴀ ɴᴜᴍʙᴇʀ.</b>")
+            return await uikit.reply(message, uikit.notice("❌ Invalid user ID", "Please send a numeric user ID."))
 
         target_id = int(parts[0])
         reason = parts[1] if len(parts) > 1 else "ɴᴏ ʀᴇᴀꜱᴏɴ ᴘʀᴏᴠɪᴅᴇᴅ"
@@ -299,7 +300,7 @@ async def handle_admin_states(client: Client, message: Message):
     # ── UNBAN ──
     elif state == "unban":
         if not text or not text.isdigit():
-            return await message.reply("<b>❌ ɪɴᴠᴀʟɪᴅ ᴜꜱᴇʀ ɪᴅ. ᴘʟᴇᴀꜱᴇ ꜱᴇɴᴅ ᴀ ɴᴜᴍʙᴇʀ.</b>")
+            return await uikit.reply(message, uikit.notice("❌ Invalid user ID", "Please send a numeric user ID."))
 
         target_id = int(text)
         try:
@@ -451,7 +452,7 @@ async def handle_admin_states(client: Client, message: Message):
         del admin_states[user_id]
 
         users = await db.get_all_users()
-        b_msg = await message.reply("<b>ꜱᴛᴀʀᴛɪɴɢ ʙʀᴏᴀᴅᴄᴀꜱᴛ...</b>")
+        b_msg = await uikit.reply(message, uikit.notice("📢 Broadcast starting…"))
         success, failed = 0, 0
         start_time = time.time()
 
@@ -482,7 +483,7 @@ async def handle_admin_states(client: Client, message: Message):
 @Client.on_callback_query(filters.regex("^admin_banned_list$") & admin)
 async def cb_banned_list(client: Client, callback_query):
     await callback_query.answer()
-    msg    = await callback_query.message.reply("<b>ᴘʟᴇᴀꜱᴇ ᴡᴀɪᴛ..</b>")
+    msg    = await uikit.reply(callback_query.message, uikit.notice("⏳ Please wait…"))
     cursor = db.ban_data.find({"ban_status.is_banned": True})
     lines  = []
     count  = 0

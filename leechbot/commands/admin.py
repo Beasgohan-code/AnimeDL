@@ -149,20 +149,16 @@ async def broadcast_command(client, message):
         return
 
     if not BOT.State.task_going and not Transfer.sent_file:
-        msg = await message.reply_text(
-            "<b>ℹ️ No files to broadcast.</b>\n\nUpload something first with <code>/tupload</code>.",
-        )
+        msg = await uikit.reply(message, uikit.notice(
+            "ℹ️ No files to broadcast", "Upload something first with /tupload."))
         await message_deleter(message, msg)
         return
 
     if len(message.command) < 2:
-        msg = await message.reply_text(
-            "<b>📢 Broadcast Usage</b>\n\n"
-            "<code>/broadcast chat_id1, chat_id2, ...</code>\n\n"
-            "<b>📝 Example:</b>\n"
-            "<code>/broadcast -1001234567890, -1009876543210</code>\n\n"
-            "💡 Send the last uploaded file to multiple chats.",
-        )
+        msg = await uikit.reply(message, uikit.panel("📢 Broadcast Usage", uikit.kv([
+            ("Usage", uikit.code("/broadcast chat_id1, chat_id2, ...")),
+            ("Example", uikit.code("/broadcast -1001234567890, -1009876543210")),
+        ]) + uikit.note("💡 Send the last uploaded file to multiple chats."), level=3))
         await message_deleter(message, msg)
         return
 
@@ -175,17 +171,17 @@ async def broadcast_command(client, message):
             pass
 
     if not chat_ids:
-        msg = await message.reply_text("<b>⚠️ No valid chat IDs provided.</b>")
+        msg = await uikit.reply(message, uikit.notice("⚠️ No valid chat IDs", "Provide at least one numeric chat ID."))
         await message_deleter(message, msg)
         return
 
     last_file = Transfer.sent_file[-1] if Transfer.sent_file else None
     if not last_file:
-        msg = await message.reply_text("<b>⚠️ No file to broadcast.</b>")
+        msg = await uikit.reply(message, uikit.notice("⚠️ Nothing to broadcast", "There is no file to send."))
         await message_deleter(message, msg)
         return
 
-    msg = await message.reply_text(f"<b>📢 Broadcasting to {len(chat_ids)} chats...</b>")
+    msg = await uikit.reply(message, uikit.notice("📢 Broadcasting", f"Sending to {len(chat_ids)} chat(s)…"))
 
     success = 0
     failed = 0
@@ -198,12 +194,11 @@ async def broadcast_command(client, message):
             failed += 1
         await sleep(1)
 
-    await msg.edit_text(
-        f"<b>📢 Broadcast Complete</b>\n\n"
-        f"• ✅ <b>Success:</b> <code>{success}</code>\n"
-        f"• ❌ <b>Failed:</b> <code>{failed}</code>\n"
-        f"• 📊 <b>Total:</b> <code>{len(chat_ids)}</code>"
-    )
+    await uikit.edit(msg, uikit.panel("📢 Broadcast Complete", uikit.kv([
+        ("✅ Success", uikit.code(success)),
+        ("❌ Failed", uikit.code(failed)),
+        ("📊 Total", uikit.code(len(chat_ids))),
+    ]), level=3))
 
 # =============================================================================
 # /cookies
@@ -325,14 +320,12 @@ async def restart_command(client, message):
         except Exception:
             pass
 
-    restart_text = (
-        "<b>🔄 Restarting AnimeDL...</b>\n\n"
-        f"• <b>Version:</b> <code>v{config.VERSION}</code>\n"
-        "• <b>Action:</b> Sending SIGTERM to self\n"
-        "• <b>Wrapper:</b> Will respawn the process\n\n"
-        "⏳ Bot will be back in 5-10 seconds."
-    )
-    msg = await message.reply_text(restart_text)
+    restart_text = uikit.panel("🔄 Restarting AnimeDL", uikit.kv([
+        ("Version", uikit.code(f"v{config.VERSION}")),
+        ("Action", "Sending SIGTERM to self"),
+        ("Wrapper", "Will respawn the process"),
+    ]) + uikit.note("⏳ Bot will be back in 5-10 seconds."), level=3)
+    msg = await uikit.reply(message, restart_text)
     await message_deleter(message, msg)
 
     logger.warning(
