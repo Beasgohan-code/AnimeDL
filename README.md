@@ -5,20 +5,63 @@ operations dashboard retained. **No manhua, manga, or manhwa sources are include
 
 ## Anime catalog
 
-- **127 individual scraper modules** in `animedl/scraper/sites/site_*.py`.
+- **141 individual scraper modules** in `animedl/scraper/sites/site_*.py`.
 - Four additional non-duplicate upstream video adapters.
-- AllAnime and AnimePahe built-ins, for **133 catalog sources** total.
+- AllAnime and AnimePahe built-ins, plus legacy alias entries, for **154
+  catalog entries** total (145 registered site entries + provider/legacy keys).
+- **99 sources enabled** and **55 disabled** after a live audit of every
+  registered source. Disabled sources remain in the registry for diagnostics
+  but are skipped by search, series, and stream resolution until a future probe
+  proves them alive again.
+- **14 new dedicated scrapers** added during the overhaul:
+  - SFW: `animekaizoku` (AnimeKaizoku), `anikotocz` (Anikoto.cz),
+    `monoschinos` (MonosChinos), `animeav1` (AnimeAV1), `tioanime` (TioAnime),
+    `animesdigital` (AnimesDigital), `animexin` (AnimeXin), and
+    `donghuastream` (DonghuaStream).
+  - Adult (`adult=True`): `hentaisea`, `hstreamtv` (HentaiStream.tv),
+    `hmoon` (Hentai-Moon), `hhd` (HentaiHD), `hanimetv` (HentaiAnime.tv), and
+    `hvideotv` (HentaiVideo.tv).
 - Search, series/episode lookup, stream extraction, and downloads share
   `animedl/scraper/catalog.py`.
-- The upstream reference contains **36 adult anime/hentai entries**; four added
-  video adapters bring the current adult total to **39**. They are marked 18+.
-  The admin `/adult on` / `/adult off` switch is the global master control;
-  regular users also need Premium and an explicit `/usettings` opt-in.
-- Each source has an independent module and a registry entry. Source health and
+- The current adult total is **45** entries, all marked 18+. The admin
+  `/adult on` / `/adult off` switch is the global master control; regular users
+  also need Premium and an explicit `/usettings` opt-in.
+- Each source has an independent module and registry entry. A dedicated module
+  contains its own search/series/sources parsing; the shared helpers only
+  provide HTTP, HTML, and stream extraction utilities. Source health and
   failures are isolated so one unavailable site does not break the others.
 
 The source registry is loaded by `animedl/scraper/site_registry.py`; the
 upstream video adapters are in `animedl/scraper/upstream/`.
+
+### Engine and UI improvements
+
+- **Bounded HTTP retries/backoff** for transient 429/5xx and network failures
+  in the shared scraper client, with capped `Retry-After` handling.
+- **Concurrent search** with a shared deadline, 40 lanes, per-source timeouts,
+  a 150-result diverse cap (at least two results per contributing source), and
+  failure isolation so slow or dead sources never block results.
+- **TTL caching** for search (120 s), series (600 s), episode sources (600 s),
+  and source lists (300 s), plus a series cache in the site engine.
+- **Stream ranking** deduplicates URLs, drops known ad hosts, and prefers
+  direct/HLS playable streams with the best quality first.
+- **Richer result metadata** (poster/cover, year, rating, status, episode
+  count, genres, description) is preserved by the catalog and web API.
+- **Source health/status UI**: enabled/disabled counts, disabled reasons,
+  health filters, source picker in anime search, loading skeletons, retry
+  states, richer result cards, and mobile/theme polish across the console and
+  Telegram Mini App.
+
+### Live audit notes
+
+The audit probed every registered source over public HTTP/API endpoints only
+(no credentials, paywalls, or login bypass). Sources whose domains are parked,
+expired, TLS-broken, behind a Cloudflare challenge, timed out consistently, or
+repurposed were disabled with a reason in `animedl/scraper/anime_sites.py`
+(`DEAD_SOURCES`). A few live sites remain intermittent or return no results for
+some queries (for example donghua-only catalogs queried with a Japanese title,
+or anti-bot pages that rate-limit); they remain enabled and isolated. Adult
+sites are listed but gated by the existing global and per-user 18+ controls.
 
 ## Download and UI stack
 

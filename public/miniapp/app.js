@@ -179,10 +179,13 @@ async function loadSources() {
         state.adultAllowed = res.body.adult_allowed;
         const box = byId("schips");
         box.textContent = "";
-        const list = [{ key: "all", name: "All sites", adult: false }, ...res.body.sources];
+        const enabledSources = res.body.sources.filter((src) => !src.disabled && src.enabled !== false);
+        const list = [{ key: "all", name: "All sites", adult: false }, ...enabledSources];
         for (const src of list) {
-            const b = make("button", "chip" + (src.adult ? " adult" : ""), (src.adult ? "🔞 " : "") + src.name);
+            const b = make("button", "chip" + (src.adult ? " adult" : "") + (src.disabled ? " disabled" : ""), (src.adult ? "🔞 " : "") + src.name);
             b.type = "button";
+            if (src.disabled_reason)
+                b.title = `Disabled: ${src.disabled_reason}`;
             b.setAttribute("role", "radio");
             b.setAttribute("aria-checked", String(src.key === state.source));
             b.addEventListener("click", () => {
@@ -232,6 +235,9 @@ function resultCard(r) {
     const shade = make("div", "poster-shade");
     shade.appendChild(make("div", "t", r.title || "Untitled"));
     shade.appendChild(make("div", "s", (r.source || "AnimeDL") + (r.type ? " · " + r.type : "")));
+    const meta = [r.year, r.rating ? `★ ${r.rating}` : "", r.episode_count ? `${r.episode_count} ep` : ""].filter(Boolean).join(" · ");
+    if (meta)
+        shade.appendChild(make("div", "m", meta));
     card.appendChild(shade);
     return card;
 }
@@ -309,7 +315,7 @@ function runSearch(q) {
                 else if (ev.event === "done") {
                     grid.querySelectorAll(".skeleton").forEach((n) => n.remove());
                     if (!found)
-                        out.insertBefore(make("p", "note", `No results for “${q}”.`), grid);
+                        out.insertBefore(make("p", "note", `No results for “${q}”. Try another title or switch source.`), grid);
                     setLive(`${found} result${found === 1 ? "" : "s"} · done`, true);
                 }
                 else if (ev.event === "error") {

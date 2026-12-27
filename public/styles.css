@@ -889,6 +889,7 @@ input:focus, select:focus { outline: none; border-color: var(--acc); box-shadow:
 
 /* Motion preferences */
 @media (prefers-reduced-motion: reduce) {
+  .skeleton-block, .skeleton-line { animation: none; }
   *, *::before, *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
@@ -975,6 +976,8 @@ main:focus { outline: none; }
 .source-row.state-shaky { background: color-mix(in srgb, var(--warn) 5%, transparent); }
 .source-row.state-down { background: color-mix(in srgb, var(--bad) 5%, transparent); }
 .source-row.state-restricted { background: color-mix(in srgb, var(--premium) 4%, transparent); }
+.source-row.state-disabled { background: color-mix(in srgb, var(--bad) 4%, transparent); opacity: .82; }
+.source-row.state-disabled .source-emoji { filter: grayscale(.4); }
 .source-emoji { width: 28px; height: 28px; font-size: 18px; border-radius: 9px; background: var(--surface-3); }
 .source-row .row-title { display: flex; align-items: center; gap: 7px; }
 .source-row .row-title .chip { font-size: 9px; padding: 2px 6px; }
@@ -1055,8 +1058,13 @@ input[type="url"]:focus { outline: none; border-color: var(--acc); box-shadow: 0
 
 /* ═══════════════════════ Anime search & rich details ═══════════════════════ */
 .anime-composer { gap: 14px; }
-.anime-form { display: flex; gap: 10px; align-items: stretch; }
-.anime-form input { flex: 1; min-width: 0; }
+.anime-form { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; }
+.anime-form input { flex: 1 1 260px; min-width: 0; }
+.anime-form select {
+  flex: 0 1 220px; min-width: 0; padding: 10px 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit;
+}
+.anime-form select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .anime-results { display: grid; gap: 12px; }
 .anime-results-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .anime-results-head > div { display: grid; gap: 3px; min-width: 0; }
@@ -1076,7 +1084,27 @@ input[type="url"]:focus { outline: none; border-color: var(--acc); box-shadow: 0
 }
 .anime-result-body { display: grid; gap: 5px; min-width: 0; flex: 1; }
 .anime-result-body b { font-size: var(--fs-sm); overflow-wrap: anywhere; line-height: 1.45; }
-.anime-result-body small { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.anime-result-body small { color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; line-height: 1.5; }
+.anime-result-poster {
+  flex: 0 0 54px; width: 54px; height: 76px; border-radius: 9px; overflow: hidden;
+  background: var(--surface-2); border: 1px solid var(--border); display: grid; place-items: center;
+}
+.anime-result-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.anime-result-fallback { font-size: 20px; font-weight: 800; color: var(--accent); }
+.anime-result-tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.anime-result-tags .chip { font-size: 9.5px; padding: 2px 6px; }
+.anime-result-tags .source-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.anime-result-skeleton { pointer-events: none; }
+.anime-result-skeleton .anime-result-poster { border-style: dashed; }
+.skeleton-block, .skeleton-line {
+  display: block; background: linear-gradient(100deg, var(--surface-2) 30%, var(--surface-3) 50%, var(--surface-2) 70%);
+  background-size: 200% 100%; animation: skeletonShimmer 1.4s linear infinite; border-radius: 6px;
+}
+.skeleton-line { height: 11px; margin: 2px 0; width: 88%; }
+.skeleton-line.wide { width: 100%; height: 15px; }
+.skeleton-line.short { width: 48%; }
+@keyframes skeletonShimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.anime-error .btn { margin-top: 4px; }
 .anime-result-action { flex: 0 0 auto; color: var(--accent); font-size: var(--fs-xs); font-weight: 700; }
 .anime-pagination { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .anime-pagination > span { color: var(--muted); font-size: var(--fs-xs); }
@@ -1108,9 +1136,11 @@ input[type="url"]:focus { outline: none; border-color: var(--acc); box-shadow: 0
 }
 @media (max-width: 600px) {
   .anime-form { flex-direction: column; }
+  .anime-form input, .anime-form select { flex: 1 1 auto; width: 100%; }
   .anime-form .btn { width: 100%; justify-content: center; }
   .anime-results-head { align-items: flex-start; flex-direction: column; }
   .anime-result { padding: 12px; gap: 10px; }
+  .anime-result-poster { flex-basis: 46px; width: 46px; height: 64px; }
   .anime-result-action { display: none; }
   .anime-detail-hero, .anime-detail-hero.has-image { gap: 12px; }
   .anime-cover, .anime-cover-fallback { width: 82px; height: 118px; flex-basis: 82px; }

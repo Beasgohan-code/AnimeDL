@@ -629,6 +629,7 @@ def _current_sources(force: bool = False) -> list[dict]:
                      "label": SOURCE_LABELS.get(key, (key, ""))[0],
                      "host": SOURCE_LABELS.get(key, ("", ""))[1],
                      "state": "unknown", "health": "unknown", "adult": False,
+                     "enabled": True, "disabled": False, "disabled_reason": "",
                      "engine": "legacy", "probed": False, "ok": False,
                      "reachable": False, "note": "not probed yet", "breaker": False}
                     for key in fallback_ids
@@ -647,7 +648,8 @@ def _current_sources(force: bool = False) -> list[dict]:
                 # Never let a probe result overwrite registry metadata such as
                 # adult permission or the display label.
                 for key, value in result.items():
-                    if key not in {"id", "key", "label", "name", "host", "base_url", "adult", "engine"}:
+                    if key not in {"id", "key", "label", "name", "host", "base_url", "adult", "engine",
+                                   "enabled", "disabled", "disabled_reason"}:
                         item[key] = value
         return items
 
@@ -667,6 +669,8 @@ def _source_summary(items: list[dict]) -> dict:
         "restricted": sum(1 for item in items if item.get("state") == "restricted"),
         "probed": sum(1 for item in items if item.get("probed")),
         "adult": sum(1 for item in items if item.get("adult")),
+        "disabled": sum(1 for item in items if item.get("disabled") or item.get("enabled") is False),
+        "enabled": sum(1 for item in items if not (item.get("disabled") or item.get("enabled") is False)),
     }
 
 

@@ -171,6 +171,10 @@ def build_source_inventory(labels: dict | None = None) -> list[dict[str, Any]]:
         if adult:
             state = "restricted"
             registry_state = "restricted"
+        enabled = bool(raw.get("enabled", not raw.get("disabled", False)))
+        if site is not None:
+            enabled = bool(getattr(site, "enabled", True))
+        disabled_reason = str(raw.get("disabled_reason") or (getattr(site, "disabled_reason", "") if site is not None else "") or "")
         provider_keys = {"hianime", "allanime", "gogo", "zangetsu", "tokyoinsider",
                          "animepahe", "aniwave", "aniworld", "animeworldind", "animegg",
                          "consumet", "aniwatchapi"}
@@ -193,6 +197,9 @@ def build_source_inventory(labels: dict | None = None) -> list[dict[str, Any]]:
             "host": host,
             "base_url": str(raw.get("base_url") or ""),
             "adult": adult,
+            "enabled": enabled,
+            "disabled": not enabled,
+            "disabled_reason": disabled_reason,
             "engine": engine,
             "priority": key in {"hianime", "allanime", "animegg", "aniwave", "aniworld", "animeworldind", "zangetsu", "gogo", "tokyoinsider", "animepahe", "animetsu", "aniwatch", "consumet", "aniwatchapi"},
             "state": state,
@@ -224,6 +231,8 @@ def source_health_summary(items: Iterable[dict[str, Any]]) -> dict[str, int]:
         **counts,
         "probed": sum(1 for item in items if item.get("probed")),
         "adult": sum(1 for item in items if item.get("adult")),
+        "disabled": sum(1 for item in items if item.get("disabled") or item.get("enabled") is False),
+        "enabled": sum(1 for item in items if not (item.get("disabled") or item.get("enabled") is False)),
     }
 
 
@@ -273,6 +282,10 @@ def probe_source(entry: dict[str, Any], query: str = "naruto", timeout: float = 
         "probe": "error", "latency_ms": None, "note": "not probed",
         "breaker": False, "last_checked": int(time.time()),
     }
+    if entry.get("disabled") or entry.get("enabled") is False:
+        reason = str(entry.get("disabled_reason") or "disabled after live audit")
+        result.update(probe="skipped", note=f"disabled source · {reason}"[:180], probed=False)
+        return result
     if entry.get("adult"):
         try:
             from animedl.scraper.catalog import adult_enabled

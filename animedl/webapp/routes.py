@@ -149,7 +149,10 @@ async def h_users(request):
 
 
 _SEARCH_DEADLINE = 8.0
-_SEARCH_FIELDS = ("id", "title", "source", "type", "cover", "provider")
+_SEARCH_FIELDS = (
+    "id", "title", "source", "type", "cover", "provider",
+    "year", "rating", "status", "episode_count", "description",
+)
 
 
 async def _adult_allowed() -> bool:
@@ -167,8 +170,14 @@ def _public_result(row: dict) -> dict:
     out = {}
     for field in _SEARCH_FIELDS:
         value = row.get(field)
-        out[field] = str(value)[:300] if value is not None else ""
+        limit = 1200 if field == "description" else 300
+        out[field] = str(value)[:limit] if value is not None else ""
     out["adult"] = bool(row.get("adult"))
+    genres = row.get("genres")
+    if isinstance(genres, (list, tuple)):
+        out["genres"] = [str(item)[:40] for item in genres[:12] if str(item).strip()]
+    else:
+        out["genres"] = []
     if out["cover"] and not out["cover"].startswith("https://"):
         out["cover"] = ""  # only https images are loaded by the page
     return out
@@ -181,7 +190,11 @@ def _source_keys(source: str, adult_ok: bool) -> list[str] | None:
     if not source or source == "all":
         return None
     rows = catalog.source_rows(include_adult=True)
-    allowed = {str(r.get("key")) for r in rows if adult_ok or not r.get("adult")}
+    allowed = {
+        str(r.get("key")) for r in rows
+        if (adult_ok or not r.get("adult"))
+        and r.get("enabled", not r.get("disabled", False))
+    }
     if source not in allowed:
         raise ValueError("unknown_source")
     return [source]
@@ -194,13 +207,27 @@ async def h_sources(request):
     from animedl.scraper import catalog
 
     adult_ok = await _adult_allowed()
-    rows = [
-        {"key": str(r.get("key")), "name": str(r.get("name") or r.get("key"))[:64],
-         "adult": bool(r.get("adult"))}
-        for r in catalog.source_rows(include_adult=True)
-        if adult_ok or not r.get("adult")
-    ]
-    return _json({"ok": True, "adult_allowed": adult_ok, "sources": rows})
+    rows = []
+    for r in catalog.source_rows(include_adult=True):
+        if r.get("adult") and not adult_ok:
+            continue
+        enabled = bool(r.get("enabled", not r.get("disabled", False)))
+        rows.append({
+            "key": str(r.get("key")),
+            "name": str(r.get("name") or r.get("key"))[:64],
+            "adult": bool(r.get("adult")),
+            "enabled": enabled,
+            "disabled": not enabled,
+            "disabled_reason": str(r.get("disabled_reason") or "")[:160],
+            "health": str(r.get("health") or r.get("status") or "unknown")[:20],
+            "status": str(r.get("status") or "unknown")[:20],
+        })
+    return _json({
+        "ok": True, "adult_allowed": adult_ok,
+        "enabled_count": sum(1 for row in rows if row["enabled"]),
+        "disabled_count": sum(1 for row in rows if not row["enabled"]),
+        "sources": rows,
+    })
 
 
 async def h_search(request):

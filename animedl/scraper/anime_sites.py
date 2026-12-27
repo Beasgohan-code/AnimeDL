@@ -10,6 +10,8 @@ import asyncio
 
 import base64
 
+import concurrent.futures
+
 import html as _htmlmod
 
 import json
@@ -45,6 +47,15 @@ BASE_HEADERS = {
 
 _local = threading.local()
 
+# Dedicated pool so a wave of slow sources cannot starve the thread queue for
+# fast sources (the default asyncio executor is capped at ~32 workers).
+_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=96, thread_name_prefix="animedl-site")
+
+
+def _run_in_pool(func, *args):
+    loop = asyncio.get_running_loop()
+    return loop.run_in_executor(_EXECUTOR, func, *args)
+
 def _session() -> requests.Session:
     session = getattr(_local, "session", None)
     if session is None:
@@ -52,25 +63,50 @@ def _session() -> requests.Session:
         _local.session = session
     return session
 
-def _get(url: str, base: str = "", timeout: int = 15, **kw) -> requests.Response | None:
+_RETRY_STATUS = (429, 500, 502, 503, 504)
+_RETRY_DELAY = 0.25
+
+
+def _request(method: str, url: str, base: str = "", timeout: int = 15, **kw):
+    """HTTP request with bounded retry/backoff for transient failures.
+
+    Only idempotent-safe retries happen here (GET/POST scrapes).  The caller
+    still gets ``None`` when every attempt fails so a dead source can never
+    raise into the catalog.  ``Retry-After`` is honoured up to a small cap so
+    a hostile header cannot stall a search worker.
+    """
     headers = {**BASE_HEADERS, **kw.pop("headers", {})}
     if base:
         headers["Referer"] = base
-    try:
-        return _session().get(url, headers=headers, timeout=timeout, **kw)
-    except Exception as exc:
-        log.debug("GET %s failed: %r", url, exc)
-        return None
+    attempts = max(1, int(kw.pop("_attempts", 2)))
+    delay = _RETRY_DELAY
+    for attempt in range(attempts):
+        try:
+            response = _session().request(method, url, headers=headers, timeout=timeout, **kw)
+            if response is not None and response.status_code in _RETRY_STATUS and attempt + 1 < attempts:
+                wait = delay
+                try:
+                    wait = max(wait, min(1.5, float(response.headers.get("Retry-After", ""))))
+                except (TypeError, ValueError):
+                    pass
+                time.sleep(wait)
+                delay *= 2
+                continue
+            return response
+        except Exception as exc:
+            log.debug("%s %s failed (attempt %s): %r", method, url, attempt + 1, exc)
+            if attempt + 1 < attempts:
+                time.sleep(delay)
+                delay *= 2
+    return None
+
+
+def _get(url: str, base: str = "", timeout: int = 15, **kw) -> requests.Response | None:
+    return _request("GET", url, base=base, timeout=timeout, **kw)
+
 
 def _post(url: str, base: str = "", timeout: int = 15, **kw) -> requests.Response | None:
-    headers = {**BASE_HEADERS, **kw.pop("headers", {})}
-    if base:
-        headers["Referer"] = base
-    try:
-        return _session().post(url, headers=headers, timeout=timeout, **kw)
-    except Exception as exc:
-        log.debug("POST %s failed: %r", url, exc)
-        return None
+    return _request("POST", url, base=base, timeout=timeout, **kw)
 
 def _soup(html: str) -> BeautifulSoup:
     return BeautifulSoup(html or "", "html.parser")
@@ -315,6 +351,14 @@ def _page_meta(soup: BeautifulSoup) -> dict[str, Any]:
         meta["censored"] = False
     elif "censored" in low:
         meta["censored"] = True
+    # Poster/cover from OpenGraph or Twitter cards so search/series rows can
+    # show artwork even when the result card parser only saw a lazy image.
+    for selector in ('meta[property="og:image"]', 'meta[name="twitter:image"]',
+                     'meta[name="twitter:image:src"]'):
+        node = soup.select_one(selector)
+        if node and node.get("content"):
+            meta["cover"] = urljoin("https://x/", node.get("content"))
+            break
     return meta
 
 @dataclass
@@ -327,6 +371,8 @@ class Site:
     sources: Callable[[str, str], list[str]] = field(repr=False, default=None)
     prefix: str = ""
     base_url: str = ""
+    enabled: bool = True
+    disabled_reason: str = ""
 
     def sid(self, raw: str) -> str:
         return f"{self.prefix or self.key}:{raw}"
@@ -1613,9 +1659,14 @@ _generic_site("anitaku", "Anitaku", "https://anitaku.to", "/search.html?keyword=
 
 
 
-def all_sites(adult: bool = False) -> list[Site]:
-    """Return the SFW anime catalog; adult entries are never exposed."""
-    return [s for s in SITES.values() if adult or not s.adult]
+def all_sites(adult: bool = False, include_disabled: bool = False) -> list[Site]:
+    """Return the SFW anime catalog; adult entries are never exposed.
+
+    Disabled sources stay in :data:`SITES` (so the registry and diagnostics
+    still know about them) but are skipped by search unless explicitly asked.
+    """
+    return [s for s in SITES.values()
+            if (adult or not s.adult) and (include_disabled or s.enabled)]
 
 
 SEARCH_LANES = 12
@@ -1697,10 +1748,10 @@ def import_health(data: dict | None) -> None:
 async def search_site(key: str, query: str) -> list[dict[str, Any]]:
     """Search a single configured site by key."""
     site = SITES.get(key)
-    if site is None:
+    if site is None or not site.enabled:
         return []
     try:
-        rows = await asyncio.wait_for(asyncio.to_thread(site.search, query), timeout=15.0)
+        rows = await asyncio.wait_for(_run_in_pool(site.search, query), timeout=15.0)
     except Exception:
         mark_bad(key)
         return []
@@ -1719,17 +1770,87 @@ async def search_site(key: str, query: str) -> list[dict[str, Any]]:
         out.append(item)
     return out[:40]
 
-PRIORITY = ["9anime", "nosub", "aheaven", "aniwavecx", "justanime", "anikage", "animex",
+# Live audit (2026-12-27): sources whose host is parked/expired, refuses
+# plain HTTP with TLS/4xx errors, times out consistently, or was replaced by an
+# unrelated domain.  They stay registered (so diagnostics can show why) but are
+# skipped by search until a future probe shows them alive again.
+DEAD_SOURCES: dict[str, str] = {
+    "animehub": "TLS handshake fails",
+    "animefreak": "TLS handshake fails",
+    "animedao": "TLS handshake fails",
+    "anilinkz": "TLS handshake fails",
+    "animeout": "Cloudflare challenge (403)",
+    "animekage": "Cloudflare challenge (403)",
+    "animekage2": "Cloudflare challenge (403)",
+    "animefan": "request timeout",
+    "animecix": "Cloudflare challenge (403)",
+    "animesonline": "TLS handshake fails",
+    "animefire": "Cloudflare challenge (403)",
+    "animesdrive": "domain parked (for sale)",
+    "animesup": "HTTP 401",
+    "animeonline": "TLS handshake fails",
+    "animeunity": "request timeout",
+    "animeflvio": "request timeout",
+    "animeflv": "request timeout",
+    "animeyt": "request timeout",
+    "animeultima": "HTTP 445",
+    "masteranime": "request timeout",
+    "9animetv": "request timeout",
+    "anitaku_to": "TLS handshake fails",
+    "animetv": "TLS handshake fails",
+    "voiranime": "TLS handshake fails",
+    "hianime": "request timeout",
+    "aniwave": "request timeout",
+    "aniwavenl": "domain placeholder (Coming Soon)",
+    "kaido": "request timeout",
+    "miruro": "Cloudflare challenge (403)",
+    "mirurotv": "Cloudflare challenge (403)",
+    "animixplay": "shut down (Goodbye page)",
+    "animesaturn_tv": "TLS handshake fails",
+    "watchanime": "maintenance page",
+    "anipm": "domain moved to anipm.pk",
+    "animeflv_net": "request timeout",
+    "jkanime": "Cloudflare challenge (403)",
+    "animesonlinebr": "domain parked (ANIMALOG)",
+    "animeyume": "TLS handshake fails",
+    "animevsub": "HTTP 401",
+    "animego": "HTTP 500",
+    "gogoanime3": "HTTP 401",
+    "gogoanimehd": "request timeout",
+    "anitaku": "TLS handshake fails",
+    "aniwatch": "HTTP 404 (domain retired)",
+    "h4you": "Cloudflare challenge (403)",
+    "hplus": "domain parked (for sale)",
+    "hshare": "request timeout",
+    "hx": "TLS handshake fails",
+    "hon": "request timeout",
+    "hfreak": "Cloudflare challenge (403)",
+    "hvn": "TLS handshake fails",
+    "ohentai": "Cloudflare challenge (403)",
+    "hstream_tv": "TLS handshake fails",
+    "hzilla": "link directory, not a streaming source",
+    "hworld_com": "domain repurposed (unrelated blog)",
+}
+
+
+def disabled_sources() -> dict[str, str]:
+    return {key: reason for key, reason in DEAD_SOURCES.items() if key in SITES}
+
+
+PRIORITY = ["animekaizoku", "anikotocz", "monoschinos", "animeav1", "tioanime",
+            "animesdigital", "animexin", "donghuastream", "hentaisea", "hstreamtv",
+            "hmoon", "hhd", "hanimetv", "hvideotv", "9anime", "nosub", "aheaven", "aniwavecx", "justanime", "anikage", "animex",
             "anidream", "animetake", "aniv", "anikototv", "animesugecz", "hianimero", "hanime"]
 
 async def search_all(query: str, adult: bool = False, progress=None,
                      deadline: float = 12.0, on_found=None, keys=None) -> list[dict[str, Any]]:
     """Search every configured site in parallel and return partial results in time.
 
-    Sites that failed twice recently are skipped for a while (health cooldown).
-    Each site has its own timeout and the whole search has a deadline, so slow or
-    dead sites never block the results that are already available. When `keys`
-    is given, only those sites are searched (the user's picked sources).
+    Sites that failed twice recently are skipped for a while (health cooldown),
+    and sources marked disabled by the live audit are never queried.  Each site
+    has its own timeout and the whole search has a deadline, so slow or dead
+    sites never block the results that are already available. When `keys` is
+    given, only those sites are searched (the user's picked sources).
     """
     sites = all_sites(adult=adult)
     if keys:
@@ -1747,7 +1868,7 @@ async def search_all(query: str, adult: bool = False, progress=None,
         nonlocal done
         async with gate:
             try:
-                rows = await asyncio.wait_for(asyncio.to_thread(site.search, query), timeout=8.0)
+                rows = await asyncio.wait_for(_run_in_pool(site.search, query), timeout=8.0)
             except Exception:
                 mark_bad(site.key)
                 rows = []
@@ -1815,16 +1936,59 @@ def find_site(sid: str) -> Site | None:
     prefix = sid.split(":", 1)[0]
     return SITES.get(prefix)
 
+# Small in-process TTL cache so repeated series/episode lookups (Telegram
+# pagination, web UI detail opens, retries) do not re-hit the source page.
+_SERIES_CACHE: dict[str, tuple[float, dict[str, Any] | None]] = {}
+_SERIES_CACHE_TTL = 600.0
+_SERIES_CACHE_MAX = 512
+
+
+def clear_cache() -> None:
+    _SERIES_CACHE.clear()
+
+
+def _cache_get(key: str):
+    item = _SERIES_CACHE.get(key)
+    if not item:
+        return False, None
+    expires, value = item
+    if expires < time.time():
+        _SERIES_CACHE.pop(key, None)
+        return False, None
+    return True, value
+
+
+def _cache_set(key: str, value) -> None:
+    if len(_SERIES_CACHE) >= _SERIES_CACHE_MAX:
+        now = time.time()
+        for stale in [k for k, (exp, _) in _SERIES_CACHE.items() if exp < now][:128]:
+            _SERIES_CACHE.pop(stale, None)
+        if len(_SERIES_CACHE) >= _SERIES_CACHE_MAX:
+            _SERIES_CACHE.clear()
+    _SERIES_CACHE[key] = (time.time() + _SERIES_CACHE_TTL, value)
+
+
 async def series_for(sid: str) -> dict[str, Any] | None:
     site = find_site(sid)
     if site is None:
         return None
     raw = sid.split(":", 1)[1]
-    return await asyncio.to_thread(site.series, raw)
+    cache_key = f"{sid}|{id(site.series)}"
+    hit, cached = _cache_get(cache_key)
+    if hit:
+        return cached
+    try:
+        info = await _run_in_pool(site.series, raw)
+    except Exception as exc:
+        log.debug("series %s failed: %r", sid, exc)
+        info = None
+    if info:
+        _cache_set(cache_key, info)
+    return info
 
 async def streams_for(sid: str, ep: str, hash_: str = "") -> list[str]:
     site = find_site(sid)
-    if site is None:
+    if site is None or not site.enabled:
         return []
     info = await series_for(sid)
     match = next((e for e in (info or {}).get("episodes", []) if str(e.get("num")) == str(ep)), None)
@@ -1832,7 +1996,45 @@ async def streams_for(sid: str, ep: str, hash_: str = "") -> list[str]:
         return []
     ep_url = match.get("url") or ""
     h = match.get("hash") or hash_
-    return await asyncio.to_thread(site.sources, ep_url, h)
+    try:
+        found = await _run_in_pool(site.sources, ep_url, h)
+    except Exception as exc:
+        log.debug("sources %s ep %s failed: %r", sid, ep, exc)
+        return []
+    return _rank_streams(found or [])
+
+
+_STREAM_QUALITY_RX = re.compile(r"(2160|1440|1080|720|480|360|4k|fhd|hd|sd)", re.I)
+
+
+def _stream_score(url: str) -> tuple:
+    low = (url or "").lower()
+    direct = any(ext in low for ext in (".m3u8", ".mp4", ".webm"))
+    hls = ".m3u8" in low
+    quality = 0
+    m = _STREAM_QUALITY_RX.search(low)
+    if m:
+        token = m.group(1).lower()
+        quality = {"2160": 6, "4k": 6, "1440": 5, "1080": 5, "fhd": 5, "720": 4,
+                   "hd": 3, "480": 3, "360": 2, "sd": 1}.get(token, 0)
+    embed = any(x in low for x in ("/embed", "/e/", "player", "/play"))
+    ad = any(x in low for x in _AD_HOSTS)
+    return (0 if ad else 1, 1 if direct else 0, 1 if hls else 0, quality,
+            0 if embed else 1, -len(url), url)
+
+
+def _rank_streams(urls: list[str]) -> list[str]:
+    """Deduplicate and order streams: direct/HLS first, best quality first."""
+    cleaned = []
+    seen = set()
+    for raw in urls or []:
+        url = _clean_found_url(str(raw or ""))
+        if not url.startswith("http") or url in seen or _url_is_junk(url):
+            continue
+        seen.add(url)
+        cleaned.append(url)
+    cleaned.sort(key=_stream_score, reverse=True)
+    return cleaned[:16]
 
 
 PRIORITY = [key for key in PRIORITY if key in SITES]

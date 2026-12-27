@@ -7,11 +7,15 @@ scrapers, while giving the bot one consistent result shape.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import functools
 import json
 import logging
 import re
 import shutil
 import subprocess
+import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote, unquote, urljoin, urlsplit
@@ -22,7 +26,7 @@ from . import site_registry as _site_registry  # loads each individual scraper m
 from . import anime_sites
 from .upstream_adapter import install_upstream
 
-# Add the newer video adapters after the individual 127-site registry is loaded.
+# Add the newer video adapters after the individual site registry is loaded.
 install_upstream()
 
 log = logging.getLogger(__name__)
@@ -36,9 +40,61 @@ ANIMEPAHE_BASE = "https://animepahe.com"
 ANIMEPAHE_MIRRORS = (
     ANIMEPAHE_BASE, "https://animepahe.si", "https://animepahe.ru",
 )
-SEARCH_LANES = 12
-SEARCH_TIMEOUT = 8.0
+SEARCH_LANES = 40
+SEARCH_TIMEOUT = 4.5
 SEARCH_DEADLINE = 12.0
+SEARCH_CACHE_TTL = 120.0
+SERIES_CACHE_TTL = 600.0
+SOURCES_CACHE_TTL = 300.0
+_CACHE_MAX = 1024
+
+_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=96, thread_name_prefix="animedl-catalog")
+
+
+async def _in_pool(func, *args, **kwargs):
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_EXECUTOR, functools.partial(func, *args, **kwargs))
+
+
+_cache_lock = threading.Lock()
+_cache: dict[tuple, tuple[float, Any]] = {}
+
+
+def _cache_get(key: tuple):
+    now = time.time()
+    with _cache_lock:
+        item = _cache.get(key)
+        if not item:
+            return False, None
+        expires, value = item
+        if expires < now:
+            _cache.pop(key, None)
+            return False, None
+        return True, value
+
+
+def _cache_set(key: tuple, value: Any, ttl: float) -> None:
+    now = time.time()
+    with _cache_lock:
+        if len(_cache) >= _CACHE_MAX:
+            for stale in [k for k, (exp, _) in _cache.items() if exp < now][:256]:
+                _cache.pop(stale, None)
+            if len(_cache) >= _CACHE_MAX:
+                _cache.clear()
+        _cache[key] = (now + ttl, value)
+
+
+def clear_caches() -> None:
+    """Drop every TTL cache (tests, owner diagnostics, manual refresh)."""
+    with _cache_lock:
+        _cache.clear()
+
+
+def cache_stats() -> dict[str, int]:
+    now = time.time()
+    with _cache_lock:
+        live = sum(1 for exp, _ in _cache.values() if exp >= now)
+        return {"entries": live, "limit": _CACHE_MAX}
 
 
 class SearchBatch(list):
@@ -84,7 +140,12 @@ def _result(row: dict[str, Any], key: str | None = None) -> dict[str, Any] | Non
         return None
     sid = str(row["id"])
     prefix = sid.split(":", 1)[0] if ":" in sid else key or "allanime"
-    return {
+    cover = str(
+        row.get("cover") or row.get("poster") or row.get("thumbnail")
+        or row.get("image") or row.get("cover_url") or row.get("thumb") or ""
+    )
+    site = anime_sites.SITES.get(prefix)
+    result = {
         **row,
         "id": sid,
         "title": _clean(row.get("title"))[:160],
@@ -92,17 +153,19 @@ def _result(row: dict[str, Any], key: str | None = None) -> dict[str, Any] | Non
             row.get("url") or row.get("canonical") or row.get("canonical_url")
             or row.get("link") or row.get("id") or ""
         ),
-        "cover": str(
-            row.get("cover") or row.get("poster") or row.get("thumbnail")
-            or row.get("image") or row.get("cover_url") or row.get("thumb") or ""
-        ),
-        "source": _clean(row.get("source") or key or prefix),
+        "cover": cover,
+        "poster": cover,
+        "source": _clean(row.get("source") or (site.name if site else "") or key or prefix),
         "site": prefix,
-        "adult": bool(row.get("adult") or (
-            anime_sites.SITES.get(prefix) and anime_sites.SITES[prefix].adult)),
+        "adult": bool(row.get("adult") or (site and site.adult)),
         "type": row.get("type") or "ANIME",
         "catalog": True,
     }
+    # Keep optional metadata that scrapers already provide, bounded for UI use.
+    for field in ("year", "rating", "status", "description", "genres"):
+        if row.get(field) not in (None, "", [], {}):
+            result[field] = row[field]
+    return result
 
 
 def _allanime_gql(query: str, variables: dict[str, Any]) -> dict | None:
@@ -286,9 +349,18 @@ async def search_site(key: str, query: str, allow_adult: bool | None = None) -> 
     site = anime_sites.SITES.get(key)
     if site and site.adult and not _adult_permission(allow_adult):
         return []
+    if site is not None and not getattr(site, "enabled", True):
+        return SearchBatch([], error="disabled: " + (getattr(site, "disabled_reason", "") or "source disabled"))
     provider_keys = _provider_source_keys()
     legacy_keys = _legacy_source_keys()
     provider_backed = key in provider_keys or key in legacy_keys
+    cache_key = None
+    if site is not None and not provider_backed:
+        cache_key = ("search", key, query.casefold(), id(anime_sites.SITES),
+                     id(site.search), bool(site.adult))
+        hit, cached = _cache_get(cache_key)
+        if hit:
+            return SearchBatch(list(cached))
     try:
         if key in provider_keys:
             from anime_sources import search_provider
@@ -306,10 +378,10 @@ async def search_site(key: str, query: str, allow_adult: bool | None = None) -> 
             except (TypeError, ValueError):
                 strict = True
             if strict:
-                rows = await asyncio.to_thread(
+                rows = await _in_pool(
                     search_provider, key, query, raise_errors=True)
             else:
-                rows = await asyncio.to_thread(search_provider, key, query)
+                rows = await _in_pool(search_provider, key, query)
             rows = [
                 {**raw, "source": SOURCE_NAMES.get(key, key), "provider": key,
                  "catalog": False}
@@ -318,7 +390,7 @@ async def search_site(key: str, query: str, allow_adult: bool | None = None) -> 
         elif key in legacy_keys:
             from .search import search_anime
 
-            rows = await asyncio.to_thread(search_anime, query, key)
+            rows = await _in_pool(search_anime, query, key)
             rows = [
                 {**raw, "source": key, "provider": key, "catalog": False}
                 for raw in rows or [] if isinstance(raw, dict)
@@ -326,9 +398,9 @@ async def search_site(key: str, query: str, allow_adult: bool | None = None) -> 
         elif key == "allanime":
             # Retained for callers that explicitly use the old private
             # adapter; normal AllAnime searches take the provider branch above.
-            rows = await asyncio.to_thread(_allanime_search, query)
+            rows = await _in_pool(_allanime_search, query)
         elif key == "animepahe":
-            rows = await asyncio.to_thread(_pahe_search, query)
+            rows = await _in_pool(_pahe_search, query)
         elif site is not None:
             rows = await anime_sites.search_site(key, query)
         else:
@@ -359,7 +431,12 @@ async def search_site(key: str, query: str, allow_adult: bool | None = None) -> 
             anime_sites.mark_good(key)
         else:
             anime_sites.mark_bad(key)
-    return out[:40]
+    out = out[:40]
+    if cache_key is not None:
+        # Cache successful non-empty rows for a short TTL.  Empty results are
+        # only cached briefly so a source that recovers is picked up quickly.
+        _cache_set(cache_key, out, SEARCH_CACHE_TTL if out else 20.0)
+    return out
 
 
 def _search_text(value: Any) -> str:
@@ -430,7 +507,8 @@ async def search_all(query: str, keys: list[str] | None = None,
     legacy_keys = _legacy_source_keys()
     all_available = provider_keys + [
         key for key, site in anime_sites.SITES.items()
-        if (enabled or not site.adult) and key not in provider_keys + legacy_keys
+        if (enabled or not site.adult) and getattr(site, "enabled", True)
+        and key not in provider_keys + legacy_keys
     ] + [
         key for key in legacy_keys
         if enabled or not getattr(anime_sites.SITES.get(key), "adult", False)
@@ -515,14 +593,17 @@ async def search_all(query: str, keys: list[str] | None = None,
         except Exception as exc:
             return SearchBatch([], error=_search_error(exc))
 
-    async def run_batch(batch: list[str], batch_end: float):
+    async def run_queue(queue: list[str], queue_end: float):
         nonlocal done
-        queue = list(batch)
         pending = {}
+        lanes = max(1, int(SEARCH_LANES))
         try:
             while queue or pending:
-                while queue and len(pending) < SEARCH_LANES:
-                    left = batch_end - loop.time()
+                # Launch as soon as a lane frees up.  Each request gets the
+                # smaller of SEARCH_TIMEOUT and the remaining global deadline,
+                # so one slow source never consumes another source's turn.
+                while queue and len(pending) < lanes:
+                    left = queue_end - loop.time()
                     if left <= 0:
                         break
                     key = queue.pop(0)
@@ -530,7 +611,7 @@ async def search_all(query: str, keys: list[str] | None = None,
                     pending[task] = key
                 if not pending:
                     break
-                left = batch_end - loop.time()
+                left = queue_end - loop.time()
                 if left <= 0:
                     break
                 finished, _ = await asyncio.wait(
@@ -580,22 +661,46 @@ async def search_all(query: str, keys: list[str] | None = None,
                 if not task.done():
                     task.cancel()
 
-    # Give the prioritized group a bounded first pass, then give every remaining
-    # source a chance with the rest of the same deadline.  Do not stop early
-    # merely because the first group found matches: a later source may own the
-    # exact title the user asked for.
-    first = active[:SEARCH_LANES]
-    first_end = min(end, loop.time() + SEARCH_TIMEOUT)
-    await run_batch(first, first_end)
-    if len(active) > len(first):
-        await run_batch(active[len(first):], end)
+    # One priority-ordered queue with SEARCH_LANES concurrent workers.  Every
+    # source gets a chance within the shared deadline (no fixed first/tail
+    # split that starved later sources once the registry grew past 100).
+    await run_queue(list(active), end)
     # Async progress callbacks (notably Telegram edits) are allowed to finish
     # after the source deadline, but never after the search result is returned.
     while callback_tasks:
         await asyncio.gather(*list(callback_tasks), return_exceptions=True)
     if on_found is None:
         out = rank_search_results(query, out)
+        out = _diverse_cap(out, 150)
     return SearchBatch(out[:150], errors=source_errors)
+
+
+def _diverse_cap(rows: list[dict[str, Any]], limit: int = 150,
+                 per_source: int = 2) -> list[dict[str, Any]]:
+    """Keep the ranked order but guarantee every contributing source is visible.
+
+    With 100+ sources a flat top-N cut can drop an entire source that returned
+    good but slightly longer titles.  Reserve the first ``per_source`` rows of
+    each site before filling the remaining slots in rank order.
+    """
+    if len(rows) <= limit:
+        return rows
+    counts: dict[str, int] = {}
+    picked: set[int] = set()
+    for index, row in enumerate(rows):
+        site = str(row.get("site") or row.get("source") or "")
+        if counts.get(site, 0) < per_source:
+            counts[site] = counts.get(site, 0) + 1
+            picked.add(index)
+            if len(picked) >= limit:
+                break
+    if len(picked) < limit:
+        for index in range(len(rows)):
+            if index not in picked:
+                picked.add(index)
+                if len(picked) >= limit:
+                    break
+    return [row for index, row in enumerate(rows) if index in picked]
 
 
 async def series(sid: str, allow_adult: bool | None = None) -> dict[str, Any] | None:
@@ -607,13 +712,19 @@ async def series(sid: str, allow_adult: bool | None = None) -> dict[str, Any] | 
     if not sid:
         return None
     if sid == "allanime" or (":" not in sid and sid.isdigit()):
-        return await asyncio.to_thread(_allanime_series, sid)
+        return await _in_pool(_allanime_series, sid)
     if sid.startswith("pahe:"):
-        return await asyncio.to_thread(_pahe_series, sid[5:])
+        return await _in_pool(_pahe_series, sid[5:])
     site = anime_sites.find_site(sid)
     enabled = _adult_permission(allow_adult)
     if site and site.adult and not enabled:
         return None
+    if site is not None and not getattr(site, "enabled", True):
+        return None
+    cache_key = ("series", sid, enabled, id(site.series) if site else 0)
+    hit, cached = _cache_get(cache_key)
+    if hit:
+        return dict(cached) if cached else None
     info = await anime_sites.series_for(sid)
     if not info:
         return None
@@ -621,7 +732,16 @@ async def series(sid: str, allow_adult: bool | None = None) -> dict[str, Any] | 
     info["id"] = sid
     if site:
         info["adult"] = bool(info.get("adult") or site.adult)
+        info.setdefault("source", site.name)
     info["episodes"] = [dict(row) for row in (info.get("episodes") or []) if row.get("url")]
+    # Metadata/poster normalization for cards and detail pages.
+    cover = info.get("cover") or info.get("poster") or info.get("image") or ""
+    if cover:
+        info["cover"] = cover
+        info["poster"] = cover
+    if info["episodes"]:
+        info["episode_count"] = len(info["episodes"])
+    _cache_set(cache_key, info, SERIES_CACHE_TTL)
     return info
 
 
@@ -642,16 +762,68 @@ async def episode_sources(sid: str, episode: str,
                       if str(row.get("num")) == str(episode)), None)
         return [match["url"]] if match and match.get("url") else []
     if sid == "allanime" or (":" not in sid and sid.isdigit()):
-        return await asyncio.to_thread(_allanime_sources, sid, str(episode))
+        return await _in_pool(_allanime_sources, sid, str(episode))
     if site is None:
         return []
+    if not getattr(site, "enabled", True):
+        return []
+    cache_key = ("sources", sid, str(episode), enabled, id(site.sources))
+    hit, cached = _cache_get(cache_key)
+    if hit:
+        return list(cached)
     found = await anime_sites.streams_for(sid, str(episode))
     if found:
-        return [str(url) for url in found if str(url).startswith("http")]
+        ranked = rank_streams([str(url) for url in found if str(url).startswith("http")])
+        _cache_set(cache_key, ranked, SOURCES_CACHE_TTL)
+        return ranked
     info = await series(sid, allow_adult=enabled)
     match = next((row for row in (info or {}).get("episodes", [])
                   if str(row.get("num")) == str(episode)), None)
-    return [match["url"]] if match and match.get("url") else []
+    fallback = [match["url"]] if match and match.get("url") else []
+    if fallback:
+        _cache_set(cache_key, fallback, SOURCES_CACHE_TTL)
+    return fallback
+
+
+_QUALITY_RX = re.compile(r"(2160|1440|1080|720|480|360|4k|fhd|hd|sd)", re.I)
+_STREAM_QUALITY_SCORE = {
+    "2160": 6, "4k": 6, "1440": 5, "1080": 5, "fhd": 5, "720": 4,
+    "hd": 3, "480": 3, "360": 2, "sd": 1,
+}
+
+
+def stream_quality(url: str) -> str:
+    """Best-effort quality label from a media URL (empty when unknown)."""
+    match = _QUALITY_RX.search(str(url or "").lower())
+    return match.group(1).upper() if match else ""
+
+
+def _stream_rank_key(url: str) -> tuple:
+    low = str(url or "").lower()
+    direct = any(ext in low for ext in (".m3u8", ".mp4", ".webm"))
+    hls = ".m3u8" in low
+    embed = any(x in low for x in ("/embed", "/e/", "player", "/play"))
+    quality = _STREAM_QUALITY_SCORE.get(stream_quality(low).lower(), 0)
+    return (1 if direct else 0, 1 if hls else 0, quality, 0 if embed else 1,
+            -len(low), low)
+
+
+def rank_streams(urls: list[str]) -> list[str]:
+    """Deduplicate and rank playable URLs: direct HLS/MP4, best quality first."""
+    out, seen = [], set()
+    for raw in urls or []:
+        url = str(raw or "").strip()
+        if not url.startswith("http") or url in seen:
+            continue
+        low = url.lower()
+        if any(host in low for host in (
+                "adsterra", "propellerads", "popcash", "exoclick", "juicyads",
+                "hilltopads", "onclickads", "doubleclick", "googletagmanager")):
+            continue
+        seen.add(url)
+        out.append(url)
+    out.sort(key=_stream_rank_key, reverse=True)
+    return out[:24]
 
 
 def catalog_series_url(sid: str) -> str:
@@ -862,20 +1034,46 @@ def source_rows(include_adult: bool = True) -> list[dict[str, Any]]:
     rows = []
     seen = set()
 
-    def add(key: str, name: str, adult: bool = False, base_url: str = ""):
+    def add(key: str, name: str, adult: bool = False, base_url: str = "",
+            enabled: bool = True, reason: str = ""):
         if key in seen or (not include_adult and adult):
             return
         seen.add(key)
+        state = "disabled" if not enabled else anime_sites.health_state(key)
         rows.append({"key": key, "name": name, "adult": bool(adult),
-                     "base_url": base_url})
+                     "base_url": base_url, "enabled": bool(enabled),
+                     "disabled": not enabled, "disabled_reason": reason,
+                     "status": state, "health": state,
+                     "health_rank": 2 if not enabled else anime_sites.health_rank(key)})
 
     for key in _provider_source_keys():
+        site = anime_sites.SITES.get(key)
         add(key, SOURCE_NAMES.get(key, key),
             base_url=ALLANIME_WEB_BASE if key == "allanime" else
-            ANIMEPAHE_BASE if key == "animepahe" else "")
+            ANIMEPAHE_BASE if key == "animepahe" else "",
+            enabled=bool(getattr(site, "enabled", True)),
+            reason=str(getattr(site, "disabled_reason", "") or ""))
     for key, site in anime_sites.SITES.items():
         if key not in seen:
-            add(key, site.name, site.adult, site.base_url)
+            add(key, site.name, site.adult, site.base_url,
+                getattr(site, "enabled", True),
+                getattr(site, "disabled_reason", ""))
     for key in _legacy_source_keys():
         add(key, SOURCE_NAMES.get(key, key))
     return rows
+
+
+def source_health() -> dict[str, Any]:
+    """Counts for UI health badges (enabled/disabled/good/shaky/down)."""
+    rows = source_rows(include_adult=True)
+    enabled = [r for r in rows if r.get("enabled", True)]
+    return {
+        "total": len(rows),
+        "enabled": len(enabled),
+        "disabled": len(rows) - len(enabled),
+        "good": sum(1 for r in enabled if r.get("status") == "good"),
+        "shaky": sum(1 for r in enabled if r.get("status") == "shaky"),
+        "down": sum(1 for r in enabled if r.get("status") == "down"),
+        "adult": sum(1 for r in rows if r.get("adult")),
+        "cache": cache_stats(),
+    }

@@ -305,10 +305,14 @@
             <div class="card-title"><span class="title-emoji" aria-hidden="true">🔍</span><svg aria-hidden="true"><use href="#i-search"/></svg> Anime search</div>
             <span class="chip acc">Rich details</span>
           </div>
-          <p class="rich-lead">Search every configured source. Tap any result to open its complete metadata and episode preview.</p>
+          <p class="rich-lead">Search every enabled source in parallel, or narrow to one source. Tap any result to open its complete metadata and episode preview.</p>
           <form class="anime-form" id="animeSearchForm">
             <label class="sr-only" for="animeQuery">Anime title</label>
             <input type="text" id="animeQuery" placeholder="e.g. Frieren: Beyond Journey’s End" maxlength="120" autocomplete="off" required>
+            <label class="sr-only" for="animeSourceFilter">Source</label>
+            <select id="animeSourceFilter" aria-label="Limit search to a source">
+              <option value="all">🌐 All enabled sources</option>
+            </select>
             <button type="submit" class="btn primary" id="btnAnimeSearch"><svg aria-hidden="true"><use href="#i-search"/></svg> Search anime</button>
           </form>
           <div class="link-form-note"><span aria-hidden="true">✨</span> Results stay read-only here; use Telegram to choose episodes and download.</div>
@@ -335,11 +339,12 @@
               <option value="down">🔴 Down</option>
               <option value="unknown">❓ Not probed</option>
               <option value="restricted">🔒 Restricted</option>
+              <option value="disabled">⛔ Disabled</option>
             </select>
             <span class="chip" id="sourceVisibleCount">0 shown</span>
           </div>
           <div class="list source-list" id="sourceList"></div>
-          <div class="card-hint">Health is shown for the complete configured registry. “Not probed” is never reported as healthy; probing runs only when you ask.</div>
+          <div class="card-hint">Health is shown for the complete configured registry. Disabled sources failed the live audit and are skipped during search; “Not probed” is never reported as healthy.</div>
         </article>
 
         <div class="grid cols-2">

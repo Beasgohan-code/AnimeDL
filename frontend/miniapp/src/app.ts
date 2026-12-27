@@ -37,9 +37,9 @@ interface Window {
 
 interface PublicUser { id: number; first_name: string; username: string }
 interface SessionResponse { ok: boolean; token: string; user: PublicUser; is_admin: boolean }
-interface Source { key: string; name: string; adult: boolean }
+interface Source { key: string; name: string; adult: boolean; enabled?: boolean; disabled?: boolean; disabled_reason?: string; health?: string }
 interface SourcesResponse { ok: boolean; adult_allowed: boolean; sources: Source[] }
-interface SearchResult { id: string; title: string; source: string; type: string; cover: string; provider: string; adult: boolean }
+interface SearchResult { id: string; title: string; source: string; type: string; cover: string; provider: string; adult: boolean; year?: string; rating?: string; status?: string; episode_count?: string }
 interface Episode { index: number; number: string; title: string }
 interface Details { description: string; status: string; type: string; year: string; score: string; source: string; genres: string[] }
 interface SeriesResponse { ok: boolean; title: string; cover: string; adult: boolean; details: Details; episode_count: number; episodes: Episode[] }
@@ -247,10 +247,12 @@ async function loadSources(): Promise<void> {
     state.adultAllowed = res.body.adult_allowed;
     const box = byId("schips");
     box.textContent = "";
-    const list: Source[] = [{ key: "all", name: "All sites", adult: false }, ...res.body.sources];
+    const enabledSources = res.body.sources.filter((src) => !src.disabled && src.enabled !== false);
+    const list: Source[] = [{ key: "all", name: "All sites", adult: false }, ...enabledSources];
     for (const src of list) {
-      const b = make("button", "chip" + (src.adult ? " adult" : ""), (src.adult ? "🔞 " : "") + src.name);
+      const b = make("button", "chip" + (src.adult ? " adult" : "") + (src.disabled ? " disabled" : ""), (src.adult ? "🔞 " : "") + src.name);
       b.type = "button";
+      if (src.disabled_reason) b.title = `Disabled: ${src.disabled_reason}`;
       b.setAttribute("role", "radio");
       b.setAttribute("aria-checked", String(src.key === state.source));
       b.addEventListener("click", () => {
@@ -299,6 +301,8 @@ function resultCard(r: SearchResult): HTMLElement {
   const shade = make("div", "poster-shade");
   shade.appendChild(make("div", "t", r.title || "Untitled"));
   shade.appendChild(make("div", "s", (r.source || "AnimeDL") + (r.type ? " · " + r.type : "")));
+  const meta = [r.year, r.rating ? `★ ${r.rating}` : "", r.episode_count ? `${r.episode_count} ep` : ""].filter(Boolean).join(" · ");
+  if (meta) shade.appendChild(make("div", "m", meta));
   card.appendChild(shade);
   return card;
 }
@@ -365,7 +369,7 @@ function runSearch(q: string): void {
             setLive(`Searching sources ${ev.data.done}/${ev.data.total} · ${found} found`, false);
           } else if (ev.event === "done") {
             grid.querySelectorAll(".skeleton").forEach((n) => n.remove());
-            if (!found) out.insertBefore(make("p", "note", `No results for “${q}”.`), grid);
+            if (!found) out.insertBefore(make("p", "note", `No results for “${q}”. Try another title or switch source.`), grid);
             setLive(`${found} result${found === 1 ? "" : "s"} · done`, true);
           } else if (ev.event === "error") {
             setLive("Search stopped: sources unavailable", true);

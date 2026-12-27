@@ -126,6 +126,20 @@ from . import site_aniwatch as _module_aniwatch
 from . import site_9animehd as _module_9animehd
 from . import site_gogoanimehd as _module_gogoanimehd
 from . import site_anitaku as _module_anitaku
+from . import site_animekaizoku as _module_animekaizoku
+from . import site_anikotocz as _module_anikotocz
+from . import site_monoschinos as _module_monoschinos
+from . import site_animeav1 as _module_animeav1
+from . import site_tioanime as _module_tioanime
+from . import site_animesdigital as _module_animesdigital
+from . import site_animexin as _module_animexin
+from . import site_donghuastream as _module_donghuastream
+from . import site_hentaisea as _module_hentaisea
+from . import site_hentaistream as _module_hstreamtv
+from . import site_hentaimoon as _module_hmoon
+from . import site_hentaihd as _module_hhd
+from . import site_hentaianimetv as _module_hanimetv
+from . import site_hentaivideotv as _module_hvideotv
 MODULES = [
     _module_9anime,
     _module_nosub,
@@ -254,4 +268,18 @@ MODULES = [
     _module_9animehd,
     _module_gogoanimehd,
     _module_anitaku,
+    _module_animekaizoku,
+    _module_anikotocz,
+    _module_monoschinos,
+    _module_animeav1,
+    _module_tioanime,
+    _module_animesdigital,
+    _module_animexin,
+    _module_donghuastream,
+    _module_hentaisea,
+    _module_hstreamtv,
+    _module_hmoon,
+    _module_hhd,
+    _module_hanimetv,
+    _module_hvideotv,
 ]

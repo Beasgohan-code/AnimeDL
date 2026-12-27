@@ -118,6 +118,7 @@
     sourceQuery: "",
     sourceFilter: "all",
     animeQuery: "",
+    animeSource: "all",
     animeResults: [],
     animePage: 0,
     animePageSize: 12,
@@ -163,8 +164,8 @@
     previewLink: (url) => API.call("/api/v1/links/preview", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }),
     }),
-    animeSearch: (query) => API.call("/api/v1/anime/search", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ q: query }),
+    animeSearch: (query, source = "all") => API.call("/api/v1/anime/search", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ q: query, source }),
     }),
     animeDetails: (result) => API.call("/api/v1/anime/details", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ result }),
@@ -718,6 +719,26 @@
     </article>`;
   }
 
+  function renderAnimeSourceFilter() {
+    const select = $("#animeSourceFilter");
+    if (!select) return;
+    const sources = (state.data?.sources || []).filter((source) => !source.adult && !(source.disabled || source.enabled === false));
+    const current = sources.some((source) => source.key === state.animeSource) ? state.animeSource : "all";
+    state.animeSource = current;
+    select.innerHTML = `<option value="all">🌐 All enabled sources (${sources.length})</option>` +
+      sources.map((source) => `<option value="${esc(source.key)}">${esc(source.label || source.name || source.key)}</option>`).join("");
+    select.value = current;
+  }
+
+  function animeCardMeta(result) {
+    const bits = [];
+    if (result.type) bits.push(String(result.type).toUpperCase());
+    if (result.year) bits.push(String(result.year));
+    if (result.rating) bits.push(`★ ${result.rating}`);
+    if (result.episode_count) bits.push(`${result.episode_count} ep`);
+    return bits;
+  }
+
   function renderAnimeResults() {
     const host = $("#animeSearchResults");
     const detailsHost = $("#animeDetails");
@@ -728,7 +749,8 @@
     }
     detailsHost.innerHTML = "";
     if (state.animeLoading) {
-      host.innerHTML = `<div class="empty"><span class="empty-emoji loading-emoji" aria-hidden="true">🔍</span><b>Searching sources…</b><span>${esc(state.animeQuery)}</span></div>`;
+      host.innerHTML = `<div class="anime-results-head"><div><b>${esc(state.animeQuery)}</b><span>Searching enabled sources in parallel…</span></div><span class="chip acc">Live search</span></div>
+        <div class="anime-result-grid" aria-busy="true">${Array.from({ length: 6 }, () => `<div class="anime-result anime-result-skeleton" aria-hidden="true"><span class="anime-result-poster skeleton-block"></span><span class="anime-result-body"><span class="skeleton-line wide"></span><span class="skeleton-line"></span><span class="skeleton-line short"></span></span></div>`).join("")}</div>`;
       return;
     }
     if (!state.animeQuery) {
@@ -736,7 +758,7 @@
       return;
     }
     if (!state.animeResults.length) {
-      host.innerHTML = `<div class="empty"><span class="empty-emoji" aria-hidden="true">🔎</span><b>No matching anime</b><span>${esc(state.animeError || "Try another title or check the source settings in Telegram.")}</span></div>`;
+      host.innerHTML = `<div class="empty anime-error"><span class="empty-emoji" aria-hidden="true">🔎</span><b>No matching anime</b><span>${esc(state.animeError || "Try another title or pick a different source.")}</span>${state.animeQuery ? `<button type="button" class="btn sm ghost" data-anime-retry>↻ Try again</button>` : ""}</div>`;
       return;
     }
     const pageCount = Math.max(1, Math.ceil(state.animeResults.length / state.animePageSize));
@@ -748,9 +770,16 @@
         const index = start + offset;
         const title = result.title || result.id || "Untitled";
         const source = result.source || result.site || result.provider || "AnimeDL";
+        const image = safeWebUrl(result.cover || result.poster || result.image);
+        const meta = animeCardMeta(result);
+        const synopsis = result.description ? String(result.description).replace(/\s+/g, " ").trim().slice(0, 150) : "";
         return `<button type="button" class="anime-result" data-anime-index="${index}">
-          <span class="anime-result-number">${index + 1}</span>
-          <span class="anime-result-body"><b>${esc(title)}</b><small>${esc(source)} · ${esc(result.type || "ANIME")}</small></span>
+          <span class="anime-result-poster">${image ? `<img src="${esc(image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="anime-result-fallback" aria-hidden="true">${esc((title || "?").charAt(0).toUpperCase())}</span>`}</span>
+          <span class="anime-result-body">
+            <b>${esc(title)}</b>
+            <span class="anime-result-tags"><span class="chip acc source-chip">${esc(source)}</span>${meta.map((item) => `<span class="chip">${esc(item)}</span>`).join("")}${result.adult ? `<span class="chip warn">🔞 18+</span>` : ""}</span>
+            ${synopsis ? `<small>${esc(synopsis)}</small>` : `<small>${esc(source)} · ${esc(result.type || "ANIME")}</small>`}
+          </span>
           <span class="anime-result-action">Details →</span>
         </button>`;
       }).join("")}</div>
@@ -758,12 +787,13 @@
   }
 
   function renderAnime() {
+    renderAnimeSourceFilter();
     const status = $("#animeSearchStatus");
     if (status) {
       if (state.animeLoading) status.textContent = `Searching for “${state.animeQuery}”…`;
       else if (state.animeDetails) status.textContent = "Full details for the selected result.";
       else if (state.animeQuery) status.textContent = `${state.animeResults.length} result(s) for “${state.animeQuery}”.`;
-      else status.textContent = "Search across the configured anime sources.";
+      else status.textContent = "Search across enabled anime sources, or pick one above.";
     }
     renderAnimeResults();
   }
@@ -779,11 +809,13 @@
     state.animeDetails = null;
     state.animeError = "";
     state.animeLoading = true;
+    const filter = $("#animeSourceFilter");
+    if (filter) state.animeSource = filter.value || "all";
     renderAnime();
     const button = $("#btnAnimeSearch");
     if (button) { button.disabled = true; button.setAttribute("aria-busy", "true"); }
     try {
-      const response = await API.animeSearch(query);
+      const response = await API.animeSearch(query, state.animeSource || "all");
       if (requestId !== state.animeSearchSeq) return;
       state.animeResults = Array.isArray(response.results) ? response.results : [];
       if (!state.animeResults.length) state.animeError = "No results were returned by the configured sources.";
@@ -822,9 +854,10 @@
 
   /* ----------------------------------------------------------------- sources */
   const SOURCE_FAIL_HINT = "unreachable";
-  const SOURCE_EMOJI = { good: "✅", shaky: "🟡", down: "🔴", restricted: "🔒", unknown: "❓" };
+  const SOURCE_EMOJI = { good: "✅", shaky: "🟡", down: "🔴", restricted: "🔒", unknown: "❓", disabled: "⛔" };
 
   function sourceState(source) {
+    if (source.disabled || source.enabled === false) return "disabled";
     if (source.state) return source.state;
     if (source.adult) return "restricted";
     if (!source.probed && (source.probe === "not_probed" || /not probed/i.test(source.note || ""))) return "unknown";
@@ -842,11 +875,13 @@
       return (!query || haystack.includes(query)) && (filter === "all" || stateName === filter);
     });
 
+    const disabledCount = health.disabled ?? sources.filter((source) => sourceState(source) === "disabled").length;
+    const enabledCount = health.enabled ?? Math.max(0, (health.total ?? sources.length) - disabledCount);
     const kpis = [
-      { label: "Configured", value: health.total ?? sources.length, note: "complete registry", emoji: "🗂️", kind: "" },
+      { label: "Configured", value: health.total ?? sources.length, note: `${enabledCount} enabled · ${disabledCount} disabled`, emoji: "🗂️", kind: "" },
       { label: "Healthy", value: health.good || 0, note: `${health.probed || 0} live probes`, emoji: "✅", kind: "ok" },
       { label: "Attention", value: (health.shaky || 0) + (health.down || 0), note: `${health.down || 0} down · ${health.shaky || 0} shaky`, emoji: "🟡", kind: "warn" },
-      { label: "Not probed", value: health.unknown || 0, note: `${health.restricted || 0} restricted`, emoji: "❓", kind: "" },
+      { label: "Not probed", value: health.unknown || 0, note: `${health.restricted || 0} restricted · ${disabledCount} disabled`, emoji: "❓", kind: "" },
     ];
     $("#sourceKpis").innerHTML = kpis.map((kpi) => `
       <article class="card kpi rich-card source-kpi ${kpi.kind}">
@@ -866,18 +901,19 @@
       list.innerHTML = visible.map((source) => {
         const stateName = sourceState(source);
         const label = source.label || source.name || source.id;
-        const note = source.note || (source.probed ? (source.ok ? "reachable" : SOURCE_FAIL_HINT) : "not probed yet");
+        const disabled = stateName === "disabled";
+        const note = disabled ? `disabled · ${source.disabled_reason || "failed live audit"}` : (source.note || (source.probed ? (source.ok ? "reachable" : SOURCE_FAIL_HINT) : "not probed yet"));
         return `<div class="row source-row state-${esc(stateName)}" data-source-id="${esc(source.id)}">
           <span class="source-emoji" aria-hidden="true">${SOURCE_EMOJI[stateName] || "❓"}</span>
           <div class="row-main">
-            <div class="row-title">${esc(label)} ${source.adult ? `<span class="chip warn">🔒 18+</span>` : ""}</div>
+            <div class="row-title">${esc(label)} ${source.adult ? `<span class="chip warn">🔒 18+</span>` : ""} ${disabled ? `<span class="chip bad">⛔ disabled</span>` : ""}</div>
             <div class="row-sub">${esc(note)}${source.host ? ` · ${esc(source.host)}` : ""}</div>
           </div>
           <div class="row-meta">
             ${source.latency_ms != null ? `<span class="chip">${Math.round(source.latency_ms)} ms</span>` : ""}
             ${source.breaker ? `<span class="chip warn">breaker open</span>` : ""}
-            <span class="chip ${stateName === "good" ? "ok" : stateName === "down" ? "bad" : stateName === "shaky" ? "warn" : ""}">${SOURCE_EMOJI[stateName] || "❓"} ${esc(stateName)}</span>
-            <button type="button" class="btn sm ghost source-probe" data-source-probe="${esc(source.id)}" aria-label="Probe ${esc(label)}">↻</button>
+            <span class="chip ${stateName === "good" ? "ok" : stateName === "down" || stateName === "disabled" ? "bad" : stateName === "shaky" ? "warn" : ""}">${SOURCE_EMOJI[stateName] || "❓"} ${esc(stateName)}</span>
+            ${disabled ? "" : `<button type="button" class="btn sm ghost source-probe" data-source-probe="${esc(source.id)}" aria-label="Probe ${esc(label)}">↻</button>`}
           </div>
         </div>`;
       }).join("");
@@ -900,7 +936,8 @@
       : `<div class="empty"><span class="empty-emoji" aria-hidden="true">🛠️</span><b>Service health unavailable</b><span>Download status will appear here when the service reports in.</span></div>`;
 
     $("#configBody").innerHTML = kvRowsInner([
-      ["Anime sources", `${esc((health.good || 0))} healthy / ${esc(health.total ?? sources.length)}`],
+      ["Anime sources", `${esc((health.good || 0))} healthy / ${esc(enabledCount)} enabled / ${esc(health.total ?? sources.length)} total`],
+      ["Disabled sources", `${esc(disabledCount)} skipped during search`],
       ["Anime catalog", esc(d.catalog?.sources ?? sources.length)],
       ["Live probes", esc(health.probed || 0)],
       ["Mongo", d.session?.mongo ? `<span class="ok-t">connected</span>` : `<span class="warn-t">unknown</span>`],
@@ -926,6 +963,8 @@
       down: sources.filter((source) => sourceState(source) === "down").length,
       unknown: sources.filter((source) => sourceState(source) === "unknown").length,
       restricted: sources.filter((source) => sourceState(source) === "restricted").length,
+      disabled: sources.filter((source) => sourceState(source) === "disabled").length,
+      enabled: sources.filter((source) => sourceState(source) !== "disabled").length,
       probed: sources.filter((source) => source.probed).length,
     };
   }
@@ -1540,6 +1579,10 @@
       event.preventDefault();
       searchAnime($("#animeQuery").value);
     });
+    $("#animeSourceFilter")?.addEventListener("change", (event) => {
+      state.animeSource = event.target.value || "all";
+      if (state.animeQuery && !state.animeLoading) searchAnime(state.animeQuery);
+    });
     $("#btnLinkRefresh")?.addEventListener("click", loadLinkHistory);
 
     // Preview and probe buttons are rendered inside lists, so use one delegated
@@ -1561,6 +1604,11 @@
       const animeResult = event.target.closest("[data-anime-index]");
       if (animeResult) {
         openAnimeDetails(Number(animeResult.dataset.animeIndex));
+        return;
+      }
+      const animeRetry = event.target.closest("[data-anime-retry]");
+      if (animeRetry) {
+        searchAnime(state.animeQuery);
         return;
       }
       const animeBack = event.target.closest("[data-anime-back]");
