@@ -283,6 +283,7 @@ function setLive(text: string, finished: boolean): void {
 
 function resultCard(r: SearchResult): HTMLElement {
   const card = make("div", "poster");
+  card.title = [r.title, r.source, r.year, r.rating ? `★ ${r.rating}` : ""].filter(Boolean).join(" · ");
   card.tabIndex = 0;
   card.setAttribute("role", "button");
   card.addEventListener("click", () => openSeries(r.id, r.title, r.cover));

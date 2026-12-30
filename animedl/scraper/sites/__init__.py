@@ -1,4 +1,11 @@
 """Individually registered anime source modules."""
+from . import site_anichin as _module_anichin
+from . import site_animekhor as _module_animekhor
+from . import site_anime4i as _module_anime4i
+from . import site_donghuafun as _module_donghuafun
+from . import site_hianime_io as _module_hianime_io
+from . import site_hentaipulse as _module_hentaipulse
+from . import site_animeflv_at as _module_animeflv_at
 from . import site_9anime as _module_9anime
 from . import site_nosub as _module_nosub
 from . import site_aheaven as _module_aheaven
@@ -282,4 +289,11 @@ MODULES = [
     _module_hhd,
     _module_hanimetv,
     _module_hvideotv,
+    _module_anichin,
+    _module_animekhor,
+    _module_anime4i,
+    _module_donghuafun,
+    _module_hianime_io,
+    _module_hentaipulse,
+    _module_animeflv_at,
 ]

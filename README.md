@@ -5,15 +5,25 @@ operations dashboard retained. **No manhua, manga, or manhwa sources are include
 
 ## Anime catalog
 
-- **141 individual scraper modules** in `animedl/scraper/sites/site_*.py`.
+- **148 individual scraper modules** in `animedl/scraper/sites/site_*.py`.
 - Four additional non-duplicate upstream video adapters.
-- AllAnime and AnimePahe built-ins, plus legacy alias entries, for **154
-  catalog entries** total (145 registered site entries + provider/legacy keys).
-- **99 sources enabled** and **55 disabled** after a live audit of every
+- AllAnime and AnimePahe built-ins, plus legacy alias entries, for **161
+  catalog entries** total (152 registered site entries + provider/legacy keys).
+- **107 sources enabled** and **54 disabled** after a live audit of every
   registered source. Disabled sources remain in the registry for diagnostics
   but are skipped by search, series, and stream resolution until a future probe
   proves them alive again.
-- **14 new dedicated scrapers** added during the overhaul:
+- **Round 2 additions** (each with its own dedicated scraper module):
+  - New keys: `anichin` (Anichin), `animekhor` (AnimeKhor), `anime4i` (Anime4i),
+    `donghuafun` (DonghuaFun), `hianime_io` (HiAnime.io), `animeflv_at`
+    (AnimeFLV.at), and `hentaipulse` (HentaiPulse.com, adult).
+  - Upgraded legacy placeholders into full dedicated modules with real source
+    extraction: `hgasm` (HentaiGasm), `hbros` (HentaiBros), `hcity`
+    (HentaiCity), and `hmama` (HentaiMama) — all marked adult.
+  - Re-enabled `anipm` after its domain moved to `anipm.pk`, replacing the
+    retired generic adapter with a JSON-API module (search, series, playback
+    bootstrap/session stream resolution).
+- **14 new dedicated scrapers** added in round 1:
   - SFW: `animekaizoku` (AnimeKaizoku), `anikotocz` (Anikoto.cz),
     `monoschinos` (MonosChinos), `animeav1` (AnimeAV1), `tioanime` (TioAnime),
     `animesdigital` (AnimesDigital), `animexin` (AnimeXin), and
@@ -38,9 +48,15 @@ upstream video adapters are in `animedl/scraper/upstream/`.
 
 - **Bounded HTTP retries/backoff** for transient 429/5xx and network failures
   in the shared scraper client, with capped `Retry-After` handling.
-- **Concurrent search** with a shared deadline, 40 lanes, per-source timeouts,
-  a 150-result diverse cap (at least two results per contributing source), and
-  failure isolation so slow or dead sources never block results.
+- **Concurrent search** with a shared deadline, 56 lanes, 4 s per-source
+  timeouts, a 150-result diverse cap (at least two results per contributing
+  source), and failure isolation so slow or dead sources never block results.
+- **Smarter ranking/dedupe** normalizes titles for duplicate detection and
+  prefers richer metadata (poster, year, rating, genres, description) when
+  relevance is tied.
+- **Stream quality/fallback** unescapes HTML entities, folds near-duplicate
+  query variants, drops ad/chat/recaptcha hosts, and orders direct HLS/MP4
+  streams by quality before embeds.
 - **TTL caching** for search (120 s), series (600 s), episode sources (600 s),
   and source lists (300 s), plus a series cache in the site engine.
 - **Stream ranking** deduplicates URLs, drops known ad hosts, and prefers

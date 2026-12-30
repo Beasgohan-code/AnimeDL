@@ -257,7 +257,8 @@ def YouTubeDL(url: str, loop=None):
         "overwrites": True,
         "progress_hooks": [_make_progress_hook(loop)],
         "writesubtitles": True,
-        "subtitleslangs": ["en", "en-US", "en-GB"],
+        "writeautomaticsub": True,
+        "subtitleslangs": ["en", "en-US", "en-GB", "en-orig", "english"],
         "extractor_args": {
             "subtitlesformat": "srt",
             "generic": {"impersonate": ["chrome"]},

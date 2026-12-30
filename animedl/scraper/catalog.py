@@ -40,9 +40,9 @@ ANIMEPAHE_BASE = "https://animepahe.com"
 ANIMEPAHE_MIRRORS = (
     ANIMEPAHE_BASE, "https://animepahe.si", "https://animepahe.ru",
 )
-SEARCH_LANES = 40
-SEARCH_TIMEOUT = 4.5
-SEARCH_DEADLINE = 12.0
+SEARCH_LANES = 56
+SEARCH_TIMEOUT = 4.0
+SEARCH_DEADLINE = 11.0
 SEARCH_CACHE_TTL = 120.0
 SERIES_CACHE_TTL = 600.0
 SOURCES_CACHE_TTL = 300.0
@@ -422,7 +422,7 @@ async def search_site(key: str, query: str, allow_adult: bool | None = None) -> 
                 "source": raw.get("source") or key,
                 "type": raw.get("type") or "ANIME",
             })
-        marker = (row["title"].lower(), row["source"].lower(), row["id"])
+        marker = (_search_text(row["title"]), row["source"].lower(), row["id"])
         if marker not in seen:
             seen.add(marker)
             out.append(row)
@@ -444,6 +444,24 @@ def _search_text(value: Any) -> str:
     import unicodedata
     value = unicodedata.normalize("NFKC", str(value or "")).casefold()
     return " ".join(re.findall(r"\w+", value, flags=re.UNICODE))
+
+
+def _metadata_score(row: dict[str, Any]) -> int:
+    """Prefer richer result cards when relevance is otherwise tied."""
+    score = 0
+    if row.get("cover") or row.get("poster"):
+        score += 2
+    if row.get("description"):
+        score += 1
+    if row.get("year"):
+        score += 1
+    if row.get("rating"):
+        score += 1
+    if row.get("episode_count"):
+        score += 1
+    if row.get("genres"):
+        score += 1
+    return score
 
 
 def rank_search_results(query: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -478,7 +496,8 @@ def rank_search_results(query: str, rows: list[dict[str, Any]]) -> list[dict[str
                 tier = 5
         return (
             tier, -coverage, abs(len(title) - len(query_key)),
-            len(title), str(row.get("source") or row.get("site") or ""),
+            -_metadata_score(row), len(title),
+            str(row.get("source") or row.get("site") or ""),
             str(row.get("id") or ""),
         )
 
@@ -809,18 +828,30 @@ def _stream_rank_key(url: str) -> tuple:
 
 
 def rank_streams(urls: list[str]) -> list[str]:
-    """Deduplicate and rank playable URLs: direct HLS/MP4, best quality first."""
-    out, seen = [], set()
+    """Deduplicate and rank playable URLs: direct HLS/MP4, best quality first.
+
+    URLs are HTML-unescaped (``&amp;`` appears in scraped iframes), known ad and
+    chat/recaptcha hosts are dropped, and near-duplicate query variants are
+    folded so a noisy source cannot fill the fallback list with one stream.
+    """
+    import html as _html
+
+    out, seen, seen_base = [], set(), set()
     for raw in urls or []:
-        url = str(raw or "").strip()
-        if not url.startswith("http") or url in seen:
+        url = _html.unescape(str(raw or "")).strip()
+        if not url.startswith("http") or any(ch in url for ch in ('"', "'", " ", "\n")):
             continue
         low = url.lower()
         if any(host in low for host in (
                 "adsterra", "propellerads", "popcash", "exoclick", "juicyads",
-                "hilltopads", "onclickads", "doubleclick", "googletagmanager")):
+                "hilltopads", "onclickads", "doubleclick", "googletagmanager",
+                "adtng.com", "a-ads.com", "cbox.ws", "recaptcha", "about:blank")):
+            continue
+        base = low.split("?", 1)[0].rstrip("/")
+        if url in seen or base in seen_base:
             continue
         seen.add(url)
+        seen_base.add(base)
         out.append(url)
     out.sort(key=_stream_rank_key, reverse=True)
     return out[:24]

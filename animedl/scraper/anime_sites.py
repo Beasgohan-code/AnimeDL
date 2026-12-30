@@ -1808,7 +1808,6 @@ DEAD_SOURCES: dict[str, str] = {
     "animixplay": "shut down (Goodbye page)",
     "animesaturn_tv": "TLS handshake fails",
     "watchanime": "maintenance page",
-    "anipm": "domain moved to anipm.pk",
     "animeflv_net": "request timeout",
     "jkanime": "Cloudflare challenge (403)",
     "animesonlinebr": "domain parked (ANIMALOG)",
@@ -1839,7 +1838,10 @@ def disabled_sources() -> dict[str, str]:
 
 PRIORITY = ["animekaizoku", "anikotocz", "monoschinos", "animeav1", "tioanime",
             "animesdigital", "animexin", "donghuastream", "hentaisea", "hstreamtv",
-            "hmoon", "hhd", "hanimetv", "hvideotv", "9anime", "nosub", "aheaven", "aniwavecx", "justanime", "anikage", "animex",
+            "hmoon", "hhd", "hanimetv", "hvideotv",
+            "anichin", "animekhor", "anime4i", "donghuafun", "anipm", "hianime_io",
+            "animeflv_at", "hentaipulse", "hgasm", "hbros", "hcity", "hmama",
+            "9anime", "nosub", "aheaven", "aniwavecx", "justanime", "anikage", "animex",
             "anidream", "animetake", "aniv", "anikototv", "animesugecz", "hianimero", "hanime"]
 
 async def search_all(query: str, adult: bool = False, progress=None,
@@ -2026,12 +2028,21 @@ def _stream_score(url: str) -> tuple:
 def _rank_streams(urls: list[str]) -> list[str]:
     """Deduplicate and order streams: direct/HLS first, best quality first."""
     cleaned = []
-    seen = set()
+    seen, seen_base = set(), set()
     for raw in urls or []:
-        url = _clean_found_url(str(raw or ""))
-        if not url.startswith("http") or url in seen or _url_is_junk(url):
+        url = _htmlmod.unescape(_clean_found_url(str(raw or ""))).strip()
+        if not url.startswith("http") or any(ch in url for ch in ('"', "'", " ", "\\n")):
+            continue
+        if url in seen or _url_is_junk(url):
+            continue
+        low = url.lower()
+        if any(host in low for host in ("adtng.com", "a-ads.com", "cbox.ws", "recaptcha")):
+            continue
+        base = low.split("?", 1)[0].rstrip("/")
+        if base in seen_base:
             continue
         seen.add(url)
+        seen_base.add(base)
         cleaned.append(url)
     cleaned.sort(key=_stream_score, reverse=True)
     return cleaned[:16]

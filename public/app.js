@@ -872,7 +872,10 @@
     const visible = sources.filter((source) => {
       const stateName = sourceState(source);
       const haystack = `${source.label || ""} ${source.name || ""} ${source.id || ""} ${source.host || ""}`.toLowerCase();
-      return (!query || haystack.includes(query)) && (filter === "all" || stateName === filter);
+      const matchesFilter = filter === "all" || stateName === filter
+        || (filter === "enabled" && stateName !== "disabled")
+        || (filter === "adult" && Boolean(source.adult));
+      return (!query || haystack.includes(query)) && matchesFilter;
     });
 
     const disabledCount = health.disabled ?? sources.filter((source) => sourceState(source) === "disabled").length;
